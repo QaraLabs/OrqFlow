@@ -1,0 +1,40 @@
+# Examples
+
+## Orders Mini
+
+Path: `examples/orders-mini`
+
+- `workflow.orq`: feature showcase workflow contract.
+- `gen/ordersv1`: committed generated Go integration package.
+- `backend.go`: tiny receiver backend using generated server helpers.
+- `README.md`: example-specific instructions.
+
+Run everything:
+
+```bash
+task example APPROVE=y
+```
+
+Run only the receiver backend:
+
+```bash
+go run ./examples/orders-mini
+```
+
+## Current Showcase
+
+`examples/orders-mini/workflow.orq` intentionally demonstrates every workflow feature currently implemented in the runtime/modeler:
+
+- service cube execution (`ValidateOrder`, `PriceOrder`).
+- receive waits (`CreateOrderReceiver`, `ApproveOrderReceiver`).
+- explicit graph edges with `->`.
+- edge annotations with `note`.
+- block colors.
+- design-only no-op `task` blocks.
+- exclusive gateway routes with ordered `when` conditions and one `default` route.
+- `if/else` shorthand gateway.
+- `kill` token terminal.
+- `finish` request terminal.
+- persisted modeler coordinates in `layout CreateOrderFlow`.
+
+The example does not claim support for planned-but-unimplemented blocks such as timers, retries, boundary events, parallel joins, inclusive joins, or subprocesses.

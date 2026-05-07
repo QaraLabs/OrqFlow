@@ -1,0 +1,119 @@
+package app
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/database"
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/httpapi"
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/mockserver"
+	appruntime "github.com/QaraLabs/OrqFlow/apps/backend/internal/runtime"
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/system"
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+)
+
+type Runtime struct {
+	Config     config.Config
+	Logger     *slog.Logger
+	LogBuffer  *system.LogBuffer
+	Store      *database.Store
+	Service    *appruntime.Service
+	HTTPServer *http.Server
+	MockServer *mockserver.Server
+	Mock       *mockserver.Controller
+}
+
+const (
+	logBufferCapacity = 200
+	shutdownTimeout   = 5 * time.Second
+)
+
+func Build(ctx context.Context) (*Runtime, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	logBuffer := system.NewLogBuffer(logBufferCapacity)
+	logger := slog.New(system.NewBufferHandler(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: parseLogLevel(cfg.LogLevel)}), logBuffer))
+	store, err := database.Open(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			_ = store.Close()
+		}
+	}()
+	definition, sourceContract, err := workflow.LoadDefinitionFile(cfg.WorkflowSource)
+	if err != nil {
+		return nil, err
+	}
+	embeddedMock := mockserver.New(cfg.MockAddr, func() (workflow.WorkflowVersion, error) {
+		return store.ActiveVersion(context.Background())
+	})
+	mockController := mockserver.NewController(embeddedMock, cfg.MockEnabled)
+	executor := mockserver.NewHTTPExecutor(cfg.MockAddr, mockController.Enabled)
+	service := appruntime.NewService(store, executor)
+	service.SetRuntimeProviders(mockController.Status, logBuffer.Entries, mockController.Start, mockController.Stop)
+	if err := service.Bootstrap(ctx, definition, sourceContract); err != nil {
+		return nil, err
+	}
+	if _, err := service.PublishWorkflow(ctx, definition, sourceContract); err != nil {
+		return nil, err
+	}
+	handler := httpapi.New(service)
+	runtime := &Runtime{Config: cfg, Logger: logger, LogBuffer: logBuffer, Store: store, Service: service, HTTPServer: &http.Server{Addr: cfg.HTTPAddr, Handler: handler}, MockServer: embeddedMock, Mock: mockController}
+	success = true
+	return runtime, nil
+}
+
+func parseLogLevel(value string) slog.Level {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(value)); err != nil {
+		return slog.LevelInfo
+	}
+	return level
+}
+
+func (r *Runtime) Serve(ctx context.Context) error {
+	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	r.Logger.Info("starting OrqFlow runtime", "httpAddr", r.Config.HTTPAddr, "storageDriver", r.Config.StorageDriver)
+	if r.Mock != nil && r.Mock.Enabled() {
+		if err := r.Mock.Start(); err != nil {
+			return err
+		}
+		r.Logger.Info("mock server started", "addr", r.Config.MockAddr)
+	}
+	go runner(ctx, r.Service, r.Config.WatchInterval)
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer shutdownCancel()
+		_ = r.HTTPServer.Shutdown(shutdownCtx)
+		if r.MockServer != nil {
+			_ = r.Mock.Stop(shutdownCtx)
+		}
+	}()
+	return r.HTTPServer.ListenAndServe()
+}
+
+func runner(ctx context.Context, service *appruntime.Service, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = service.AdvanceAll(ctx)
+		}
+	}
+}

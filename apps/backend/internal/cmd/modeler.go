@@ -1,0 +1,137 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/modeler"
+	"github.com/joho/godotenv"
+	"github.com/spf13/cobra"
+)
+
+func newModelerCommand() *cobra.Command {
+	var workflowPath string
+	var addr string
+	var noOpen bool
+	cmd := &cobra.Command{
+		Use:   "modeler",
+		Short: "Open the local workflow modeler for editing .orq layout",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			resolved, projectRoot, err := resolveModelerWorkflow(workflowPath)
+			if err != nil {
+				return err
+			}
+			webDir := filepath.Join(projectRoot, "apps", "web", "dist")
+			if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
+				webDir = ""
+			}
+			server := &http.Server{Addr: addr, Handler: modeler.New(resolved, webDir).Handler()}
+			url := modelerURL(addr)
+			if !noOpen {
+				_ = openBrowser(url)
+			}
+			fmt.Printf("OrqFlow modeler editing %s\n", resolved)
+			fmt.Printf("Modeler API listening on %s\n", url)
+			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&workflowPath, "workflow", "", "path to workflow .orq file")
+	cmd.Flags().StringVar(&addr, "addr", ":17402", "modeler listen address")
+	cmd.Flags().BoolVar(&noOpen, "no-open", false, "do not open a browser")
+	return cmd
+}
+
+func modelerURL(addr string) string {
+	if strings.HasPrefix(addr, ":") {
+		return "http://localhost" + addr + "/modeler"
+	}
+	if strings.Contains(addr, ":") {
+		return "http://" + addr + "/modeler"
+	}
+	return "http://localhost:" + addr + "/modeler"
+}
+
+func resolveModelerWorkflow(explicit string) (string, string, error) {
+	if explicit != "" {
+		abs, err := filepath.Abs(explicit)
+		if err != nil {
+			return "", "", err
+		}
+		if err := ensureFile(abs); err != nil {
+			return "", "", err
+		}
+		return abs, filepath.Dir(abs), nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", "", err
+	}
+	envPath, err := findUp(cwd, ".env")
+	if err != nil {
+		return "", "", fmt.Errorf("workflow file is required: pass --workflow or run from a project with .env")
+	}
+	env, err := godotenv.Read(envPath)
+	if err != nil {
+		return "", "", err
+	}
+	workflowFile := env["ORQFLOW_WORKFLOW_FILE"]
+	if workflowFile == "" {
+		return "", "", fmt.Errorf("ORQFLOW_WORKFLOW_FILE is required in %s", envPath)
+	}
+	projectRoot := filepath.Dir(envPath)
+	if !filepath.IsAbs(workflowFile) {
+		workflowFile = filepath.Join(projectRoot, workflowFile)
+	}
+	if err := ensureFile(workflowFile); err != nil {
+		return "", "", err
+	}
+	return workflowFile, projectRoot, nil
+}
+
+func findUp(start, name string) (string, error) {
+	dir := start
+	for {
+		candidate := filepath.Join(dir, name)
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", os.ErrNotExist
+		}
+		dir = parent
+	}
+}
+
+func ensureFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory", path)
+	}
+	return nil
+}
+
+func openBrowser(url string) error {
+	ctx := context.Background()
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.CommandContext(ctx, "open", url).Start()
+	case "windows":
+		return exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", url).Start()
+	default:
+		return exec.CommandContext(ctx, "xdg-open", url).Start()
+	}
+}

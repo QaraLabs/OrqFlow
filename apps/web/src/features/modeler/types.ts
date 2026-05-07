@@ -1,0 +1,121 @@
+export type ValidationIssue = {
+  type: string;
+  path: string;
+  value?: string;
+  message: string;
+  fix: string;
+};
+
+export type RequestEvent = {
+  eventId: string;
+  executionId?: string;
+  type: string;
+  message: string;
+  payload?: Record<string, unknown>;
+  correlationId?: string;
+  occurredAt: string;
+};
+
+export type Execution = {
+  executionId: string;
+  parentExecutionId?: string;
+  blockId: string;
+  status: string;
+  waitingTopic?: string;
+  updatedAt: string;
+  startedAt: string;
+};
+
+export type BlockState = {
+  blockId: string;
+  status: string;
+  executionId?: string;
+  activatedAt?: string;
+  completedAt?: string;
+  lastError?: string;
+  waitingTopic?: string;
+};
+
+export type Request = {
+  requestId: string;
+  workflowVersion: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  revision: number;
+  context: Record<string, unknown>;
+  blocks: Record<string, BlockState>;
+  activeExecutions: Execution[];
+  incident?: {
+    executionId: string;
+    blockId: string;
+    reason: string;
+    createdAt: string;
+  };
+  events?: RequestEvent[];
+};
+
+export type WorkflowBlock = {
+  id: string;
+  title: string;
+  kind: string;
+  description?: string;
+  deprecated?: string;
+  outgoing?: WorkflowEdge[];
+  topic?: string;
+  duration?: string;
+  retry?: {
+    maxAttempts: number;
+    backoff?: string;
+  };
+  color?: "white" | "black" | "blue" | "green" | "amber" | "purple";
+  layout?: {
+    x: number;
+    y: number;
+  };
+};
+
+export type WorkflowEdge = {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+  condition?: string;
+  default?: boolean;
+  annotation?: string;
+  layout?: {
+    annotationX?: number;
+    annotationY?: number;
+  };
+};
+
+export type WorkflowDoc = {
+  name: string;
+  version: string;
+  description?: string;
+  entry?: {
+    description?: string;
+    example?: Record<string, unknown>;
+    schema?: Record<string, unknown>;
+  };
+  blocks: WorkflowBlock[];
+};
+
+export type RuntimeSummary = {
+  activeRequests: number;
+  completedRequests: number;
+  incidentRequests: number;
+  workflowDefinition: WorkflowDoc;
+  watcher: {
+    healthy: boolean;
+    sourceVersion?: string;
+    effectiveVersion?: string;
+    lastError?: string;
+    contractVersion?: string;
+    contractUpdatedAt?: string;
+    validationIssues?: ValidationIssue[];
+  };
+  recentEvents: RequestEvent[];
+};
+
+export type Modal = null | "request-details" | "issues" | "runtime" | "block";

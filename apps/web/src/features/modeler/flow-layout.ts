@@ -1,0 +1,356 @@
+import type { WorkflowBlock } from "./types";
+
+export type CanvasNode = {
+  block: WorkflowBlock;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type RoutedEdge = {
+  id: string;
+  from: string;
+  to: string;
+  path: string;
+  label?: string;
+  condition?: string;
+  default?: boolean;
+  annotation?: string;
+  labelX: number;
+  labelY: number;
+  annotationX: number;
+  annotationY: number;
+  defaultMarker?: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  };
+};
+
+const CARD_WIDTH = 256;
+const CARD_HEIGHT = 182;
+const EVENT_SIZE = 78;
+const GATEWAY_SIZE = 88;
+const X_GAP = 520;
+const Y_GAP = 260;
+const MIN_EDGE_GAP = 132;
+const MIN_TEXT_EDGE_GAP = 286;
+const NODE_PADDING = 38;
+const PORT_STUB = 36;
+const AUTO_LAYOUT_ORIGIN = { x: 130, y: 132 };
+const HALF = 2;
+const LAYER_INCREMENT = 1;
+const COUNT_INCREMENT = 1;
+const LABEL_Y_OFFSET = 10;
+const ANNOTATION_FROM_SOURCE_X = 24;
+const ANNOTATION_FROM_MID_X = 18;
+const ANNOTATION_TARGET_PADDING = 210;
+const ANNOTATION_Y_OFFSET = 24;
+const ANNOTATION_STACK_GAP = 8;
+const OUTGOING_PORT_GAP = 20;
+const INCOMING_PORT_GAP = 14;
+const DEFAULT_MARKER_DISTANCE = 28;
+const DEFAULT_MARKER_INLINE_OFFSET = 2;
+const DEFAULT_MARKER_FORWARD_OFFSET = 18;
+const DEFAULT_MARKER_BACKWARD_OFFSET = 13;
+const DEFAULT_MARKER_TRAILING_OFFSET = 11;
+const SNAP_GRID_SIZE = 22;
+
+export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
+  const auto = autoLayout(blocks);
+  const nodes = blocks.map((block) => {
+    const fallback = auto.get(block.id) ?? AUTO_LAYOUT_ORIGIN;
+    return {
+      block,
+      x: block.layout?.x ?? fallback.x,
+      y: block.layout?.y ?? fallback.y,
+      ...nodeSize(block.kind),
+    };
+  });
+  applyHorizontalTextSpacing(nodes);
+  avoidNodeOverlaps(nodes);
+  return nodes;
+}
+
+export function nodeSize(kind: string) {
+  if (isGateway(kind)) {
+    return { width: GATEWAY_SIZE, height: GATEWAY_SIZE };
+  }
+  if (isEvent(kind)) {
+    return { width: EVENT_SIZE, height: EVENT_SIZE };
+  }
+  return { width: CARD_WIDTH, height: CARD_HEIGHT };
+}
+
+export function autoLayout(blocks: WorkflowBlock[]) {
+  const positions = new Map<string, { x: number; y: number }>();
+  const byId = new Map(blocks.map((block) => [block.id, block]));
+  const layerById = new Map<string, number>();
+  const start = blocks.find((block) => block.id === "start") ?? blocks[0];
+  if (!start) {
+    return positions;
+  }
+  const queue: WorkflowBlock[] = [start];
+  layerById.set(start.id, 0);
+  for (let index = 0; index < queue.length; index++) {
+    const block = queue[index];
+    const layer = layerById.get(block.id) ?? 0;
+    for (const outgoing of block.outgoing ?? []) {
+      const next = byId.get(outgoing.to);
+      if (!next) {
+        continue;
+      }
+      const nextLayer = Math.max(layerById.get(next.id) ?? 0, layer + LAYER_INCREMENT);
+      if (!layerById.has(next.id) || nextLayer !== layerById.get(next.id)) {
+        layerById.set(next.id, nextLayer);
+        queue.push(next);
+      }
+    }
+  }
+  for (const block of blocks) {
+    if (!layerById.has(block.id)) {
+      layerById.set(block.id, layerById.size);
+    }
+  }
+  const layers = new Map<number, WorkflowBlock[]>();
+  for (const block of blocks) {
+    const layer = layerById.get(block.id) ?? 0;
+    layers.set(layer, [...(layers.get(layer) ?? []), block]);
+  }
+  for (const [layer, items] of layers) {
+    const offset = ((items.length - COUNT_INCREMENT) * Y_GAP) / HALF;
+    items.forEach((block, index) => {
+      positions.set(block.id, {
+        x: AUTO_LAYOUT_ORIGIN.x + layer * X_GAP,
+        y: AUTO_LAYOUT_ORIGIN.y + index * Y_GAP - offset,
+      });
+    });
+  }
+  return positions;
+}
+
+export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
+  const byId = new Map(nodes.map((node) => [node.block.id, node]));
+  const incomingCount = new Map<string, number>();
+  for (const node of nodes) {
+    for (const outgoing of node.block.outgoing ?? []) {
+      incomingCount.set(outgoing.to, (incomingCount.get(outgoing.to) ?? 0) + COUNT_INCREMENT);
+    }
+  }
+  const incomingIndex = new Map<string, number>();
+  return nodes.flatMap((source) => {
+    return (source.block.outgoing ?? []).flatMap((outgoing, outgoingIndex) => {
+      const target = byId.get(outgoing.to);
+      if (!target) {
+        return [];
+      }
+      const index = incomingIndex.get(target.block.id) ?? 0;
+      incomingIndex.set(target.block.id, index + COUNT_INCREMENT);
+      const total = incomingCount.get(target.block.id) ?? COUNT_INCREMENT;
+      const sourcePoint = sourcePort(source, target, outgoingIndex, source.block.outgoing?.length ?? COUNT_INCREMENT);
+      const targetPoint = targetPort(target, source, index, total);
+      const gap = targetPoint.x - sourcePoint.x;
+      const midX = Math.round((sourcePoint.x + targetPoint.x) / HALF);
+      const labelY = Math.round((sourcePoint.y + targetPoint.y) / HALF) - LABEL_Y_OFFSET;
+      const annotationX =
+        outgoing.layout?.annotationX ??
+        (gap >= MIN_TEXT_EDGE_GAP
+          ? sourcePoint.x + ANNOTATION_FROM_SOURCE_X
+          : Math.min(midX + ANNOTATION_FROM_MID_X, target.x - ANNOTATION_TARGET_PADDING));
+      return [
+        {
+          id: outgoing.id || `${source.block.id}->${target.block.id}`,
+          from: source.block.id,
+          to: target.block.id,
+          label: outgoing.label,
+          condition: outgoing.condition,
+          default: outgoing.default,
+          annotation: outgoing.annotation,
+          labelX: midX,
+          labelY,
+          annotationX,
+          annotationY: outgoing.layout?.annotationY ?? labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP,
+          defaultMarker: outgoing.default ? defaultMarker(sourcePoint) : undefined,
+          path: orthogonalPath(sourcePoint, targetPoint),
+        },
+      ];
+    });
+  });
+}
+
+function avoidNodeOverlaps(nodes: CanvasNode[]) {
+  for (let pass = 0; pass < nodes.length * nodes.length; pass++) {
+    let shifted = false;
+    const ordered = [...nodes].sort((a, b) => a.x - b.x || a.y - b.y);
+    for (let index = 0; index < ordered.length; index++) {
+      for (let nextIndex = index + COUNT_INCREMENT; nextIndex < ordered.length; nextIndex++) {
+        const current = ordered[index];
+        const next = ordered[nextIndex];
+        if (!rectsOverlap(current, next, NODE_PADDING)) {
+          continue;
+        }
+        next.y = current.y + current.height + NODE_PADDING;
+        shifted = true;
+      }
+    }
+    if (!shifted) {
+      return;
+    }
+  }
+}
+
+function rectsOverlap(a: CanvasNode, b: CanvasNode, padding: number) {
+  return (
+    a.x - padding < b.x + b.width + padding &&
+    a.x + a.width + padding > b.x - padding &&
+    a.y - padding < b.y + b.height + padding &&
+    a.y + a.height + padding > b.y - padding
+  );
+}
+
+function applyHorizontalTextSpacing(nodes: CanvasNode[]) {
+  const byId = new Map(nodes.map((node) => [node.block.id, node]));
+  for (let pass = 0; pass < nodes.length; pass++) {
+    let shifted = false;
+    for (const source of nodes) {
+      for (const edge of source.block.outgoing ?? []) {
+        const target = byId.get(edge.to);
+        if (!target || target.x <= source.x) {
+          continue;
+        }
+        const requiredGap = edgeNeedsTextSpace(edge) ? MIN_TEXT_EDGE_GAP : MIN_EDGE_GAP;
+        const actualGap = target.x - (source.x + source.width);
+        if (actualGap >= requiredGap) {
+          continue;
+        }
+        shiftSubgraph(nodes, target.block.id, requiredGap - actualGap);
+        shifted = true;
+      }
+    }
+    if (!shifted) {
+      break;
+    }
+  }
+}
+
+function edgeNeedsTextSpace(edge: NonNullable<WorkflowBlock["outgoing"]>[number]) {
+  return Boolean(edge.annotation || edge.label || edge.condition || edge.default);
+}
+
+function shiftSubgraph(nodes: CanvasNode[], rootId: string, deltaX: number) {
+  const byId = new Map(nodes.map((node) => [node.block.id, node]));
+  const root = byId.get(rootId);
+  if (!root) {
+    return;
+  }
+  const visited = new Set<string>();
+  const queue = [rootId];
+  for (let index = 0; index < queue.length; index++) {
+    const node = byId.get(queue[index]);
+    if (!node || visited.has(node.block.id)) {
+      continue;
+    }
+    visited.add(node.block.id);
+    for (const edge of node.block.outgoing ?? []) {
+      const next = byId.get(edge.to);
+      if (next && next.x >= root.x) {
+        queue.push(next.block.id);
+      }
+    }
+  }
+  for (const node of nodes) {
+    if (visited.has(node.block.id) || node.x > root.x) {
+      node.x += deltaX;
+    }
+  }
+}
+
+function outgoingOffset(index: number, total: number) {
+  return (index - (total - COUNT_INCREMENT) / HALF) * OUTGOING_PORT_GAP;
+}
+
+type Port = { x: number; y: number; dx: number; dy: number };
+
+function sourcePort(source: CanvasNode, target: CanvasNode, index: number, total: number): Port {
+  const side = sideToward(source, target);
+  return portOnSide(source, side, outgoingOffset(index, total));
+}
+
+function targetPort(target: CanvasNode, source: CanvasNode, index: number, total: number): Port {
+  const side = sideToward(target, source);
+  return portOnSide(target, side, (index - (total - COUNT_INCREMENT) / HALF) * INCOMING_PORT_GAP);
+}
+
+function sideToward(from: CanvasNode, to: CanvasNode) {
+  const fromCenter = centerOf(from);
+  const toCenter = centerOf(to);
+  const dx = toCenter.x - fromCenter.x;
+  const dy = toCenter.y - fromCenter.y;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0 ? "right" : "left";
+  }
+  return dy >= 0 ? "bottom" : "top";
+}
+
+function portOnSide(node: CanvasNode, side: string, offset: number): Port {
+  switch (side) {
+    case "left":
+      return { x: node.x, y: node.y + node.height / HALF + offset, dx: -1, dy: 0 };
+    case "top":
+      return { x: node.x + node.width / HALF + offset, y: node.y, dx: 0, dy: -1 };
+    case "bottom":
+      return { x: node.x + node.width / HALF + offset, y: node.y + node.height, dx: 0, dy: 1 };
+    default:
+      return { x: node.x + node.width, y: node.y + node.height / HALF + offset, dx: 1, dy: 0 };
+  }
+}
+
+function centerOf(node: CanvasNode) {
+  return { x: node.x + node.width / HALF, y: node.y + node.height / HALF };
+}
+
+function orthogonalPath(source: Port, target: Port) {
+  const sourceStub = { x: source.x + source.dx * PORT_STUB, y: source.y + source.dy * PORT_STUB };
+  const targetStub = { x: target.x + target.dx * PORT_STUB, y: target.y + target.dy * PORT_STUB };
+  if (source.dy === 0 && target.dy === 0) {
+    const midX = Math.round((sourceStub.x + targetStub.x) / HALF);
+    return `M ${source.x} ${source.y} L ${sourceStub.x} ${sourceStub.y} L ${midX} ${sourceStub.y} L ${midX} ${targetStub.y} L ${targetStub.x} ${targetStub.y} L ${target.x} ${target.y}`;
+  }
+  if (source.dx === 0 && target.dx === 0) {
+    const midY = Math.round((sourceStub.y + targetStub.y) / HALF);
+    return `M ${source.x} ${source.y} L ${sourceStub.x} ${sourceStub.y} L ${sourceStub.x} ${midY} L ${targetStub.x} ${midY} L ${targetStub.x} ${targetStub.y} L ${target.x} ${target.y}`;
+  }
+  return `M ${source.x} ${source.y} L ${sourceStub.x} ${sourceStub.y} L ${targetStub.x} ${sourceStub.y} L ${targetStub.x} ${targetStub.y} L ${target.x} ${target.y}`;
+}
+
+function defaultMarker(point: Port) {
+  const base = { x: point.x + point.dx * DEFAULT_MARKER_DISTANCE, y: point.y + point.dy * DEFAULT_MARKER_DISTANCE };
+  if (point.dx !== 0) {
+    return {
+      x1: base.x + point.dx * DEFAULT_MARKER_INLINE_OFFSET,
+      y1: base.y - DEFAULT_MARKER_BACKWARD_OFFSET,
+      x2: base.x + point.dx * DEFAULT_MARKER_FORWARD_OFFSET,
+      y2: base.y + DEFAULT_MARKER_TRAILING_OFFSET,
+    };
+  }
+  return {
+    x1: base.x - DEFAULT_MARKER_BACKWARD_OFFSET,
+    y1: base.y + point.dy * DEFAULT_MARKER_INLINE_OFFSET,
+    x2: base.x + DEFAULT_MARKER_TRAILING_OFFSET,
+    y2: base.y + point.dy * DEFAULT_MARKER_FORWARD_OFFSET,
+  };
+}
+
+function isGateway(kind: string) {
+  return kind === "exclusive_gateway" || kind === "parallel_gateway" || kind === "inclusive_gateway";
+}
+
+function isEvent(kind: string) {
+  return kind === "start" || kind === "finish" || kind === "kill" || kind === "timer";
+}
+
+export function snap(value: number) {
+  return Math.round(value / SNAP_GRID_SIZE) * SNAP_GRID_SIZE;
+}

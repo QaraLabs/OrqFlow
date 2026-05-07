@@ -1,0 +1,51 @@
+# Commands
+
+The root `Taskfile.yml` is the source of truth. Run `task` or `task --list` to list public commands.
+
+## Public Commands
+
+- `task setup`: install JS workspace dependencies.
+- `task build`: generate the example contract and build Go binaries plus web assets.
+- `task check`: validate contracts, run Go tests, run `go vet`, run `golangci-lint`, lint web code, and type-check web code.
+- `task test`: regenerate contracts, run Go tests, and run web tests.
+- `task bench`: run the workflow create-and-complete benchmark.
+- `task soak`: run the concurrent workflow reliability smoke test.
+- `task dev`: run the web dev server.
+- `task example`: prepare local runtime files and start the example processes; prompts before overwriting `.env`, `workflow.orq`, `workflow.yaml`, or `workflow.yml`.
+- `task example APPROVE=y`: reset local runtime files without prompting and start the example processes.
+- `task init`: create local `.env` and `workflow.orq` files.
+- `task serve`: run the OrqFlow runtime.
+- `task modeler`: run the local workflow layout modeler.
+- `task validate`: validate a local workflow file.
+- `task clean APPROVE=y`: remove local runtime/build artifacts.
+
+Internal tasks start with `_` and are intentionally hidden from `task --list`.
+
+## Direct CLIs
+
+`task build` writes binaries to `bin/`. Use the binaries directly for low-level compiler/runtime operations when needed:
+
+```bash
+./bin/orqc check --in examples/orders-mini/workflow.orq
+./bin/orqc generate --in examples/orders-mini/workflow.orq --out examples/orders-mini/gen
+./bin/orqflow serve
+```
+
+## Example Session
+
+`task example` copies `.env.example` to `.env`, copies `examples/orders-mini/workflow.orq` to root `workflow.orq`, removes `.orqflow`, and starts the example through `npm-run-all2`. If local runtime files already exist, it asks for confirmation before overwriting them. Use `task example APPROVE=y` to skip the prompt.
+
+The parallel processes are:
+
+- `./bin/orqflow serve`: runtime API, operator UI backend, mock server.
+- `go run ./examples/orders-mini`: receiver backend.
+- `pnpm --filter @orqflow/web dev`: web UI on `http://localhost:5173`.
+
+The underlying npm scripts are:
+
+```bash
+pnpm run example
+pnpm run example:runtime
+pnpm run example:worker
+pnpm run example:web
+```

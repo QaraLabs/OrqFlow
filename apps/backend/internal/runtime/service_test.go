@@ -1,0 +1,489 @@
+package runtime
+
+import (
+	"context"
+	"testing"
+
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+)
+
+func TestRuntimeProvidersAndWorkflowAccessors(t *testing.T) {
+	ctx := context.Background()
+	service := benchmarkService(t)
+	service.SetRuntimeProviders(
+		func() MockState { return MockState{Enabled: true} },
+		func() []LogEntry { return []LogEntry{{Level: "INFO", Message: "ready"}} },
+		func() error { return nil },
+		func(context.Context) error { return nil },
+	)
+
+	if !service.MockState().Enabled {
+		t.Fatalf("expected mock state provider result")
+	}
+	if logs := service.RecentLogs(); len(logs) != 1 || logs[0].Message != "ready" {
+		t.Fatalf("unexpected logs: %+v", logs)
+	}
+	if err := service.StartMock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.StopMock(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ActiveWorkflow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.WatcherStatus(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.PublishWorkflow(ctx, benchmarkDefinition(), "benchmark-updated"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTimerBlockWaitsThenAdvances(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:    "TimerFlow",
+		Version: "v1.0.0",
+		Entry:   workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "cooldown")}},
+			{ID: "cooldown", Kind: workflow.BlockKindTimer, Duration: "0s", Outgoing: []workflow.FlowEdgeSpec{edge("cooldown", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waiting.ActiveExecutions[0]; got.Status != workflow.ExecutionStatusWaiting || got.WakeUpAt == nil {
+		t.Fatalf("expected timer waiting execution, got %+v", got)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	advanced, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := advanced.ActiveExecutions[0]; got.BlockID != "done" || got.Status != workflow.ExecutionStatusActive {
+		t.Fatalf("expected timer to activate done, got %+v", got)
+	}
+}
+
+func TestServiceRetrySchedulesAndRetries(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:    "RetryFlow",
+		Version: "v1.0.0",
+		Entry:   workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "flaky")}},
+			{ID: "flaky", Kind: workflow.BlockKindService, Topic: "flaky", Retry: &workflow.RetryPolicy{MaxAttempts: 2, Backoff: "0s"}, Outgoing: []workflow.FlowEdgeSpec{edge("flaky", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	executor := &failOnceExecutor{}
+	service := NewService(repo, executor)
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waiting.ActiveExecutions[0]; got.Status != workflow.ExecutionStatusWaiting || got.Attempts != 1 || got.WakeUpAt == nil {
+		t.Fatalf("expected retry waiting execution, got %+v", got)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	retried, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executor.calls != 2 || retried.ActiveExecutions[0].BlockID != "done" {
+		t.Fatalf("expected retry to succeed on done, calls=%d request=%+v", executor.calls, retried)
+	}
+}
+
+func TestHandleReceiveCompletesWaitingExecution(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:    "ReceiveFlow",
+		Version: "v1.0.0",
+		Entry: workflow.EntrySpec{Schema: map[string]any{
+			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
+		}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "approval")}},
+			{ID: "approval", Kind: workflow.BlockKindReceive, Topic: "approval-received", Outgoing: []workflow.FlowEdgeSpec{edge("approval", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, noopExecutor{})
+
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waiting.ActiveExecutions) != 1 || waiting.ActiveExecutions[0].Status != workflow.ExecutionStatusWaiting {
+		t.Fatalf("expected waiting execution, got %+v", waiting.ActiveExecutions)
+	}
+
+	received, err := service.HandleReceive(ctx, request.RequestID, waiting.ActiveExecutions[0].ExecutionID, "approval-received", map[string]any{"approved": true}, "receive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := workflow.Get(received.Context, "approved"); !ok || value != true {
+		t.Fatalf("receive payload was not merged into context: %+v", received.Context)
+	}
+	if received.ActiveExecutions[0].BlockID != "done" || received.ActiveExecutions[0].Status != workflow.ExecutionStatusActive {
+		t.Fatalf("expected execution activated on done block, got %+v", received.ActiveExecutions[0])
+	}
+}
+
+func TestRequestAdvancesOnPinnedWorkflowVersionAfterPublish(t *testing.T) {
+	ctx := context.Background()
+	oldDefinition := workflow.WorkflowDefinition{
+		Name:    "PinnedFlow",
+		Version: "v1.0.0",
+		Entry: workflow.EntrySpec{Schema: map[string]any{
+			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
+		}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "old-service")}},
+			{ID: "old-service", Kind: workflow.BlockKindService, Topic: "old-service", Outgoing: []workflow.FlowEdgeSpec{edge("old-service", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	newDefinition := workflow.WorkflowDefinition{
+		Name:    "PinnedFlow",
+		Version: "v1.0.0",
+		Entry: workflow.EntrySpec{Schema: map[string]any{
+			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
+		}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "inserted-service")}},
+			{ID: "inserted-service", Kind: workflow.BlockKindService, Topic: "inserted-service", Outgoing: []workflow.FlowEdgeSpec{edge("inserted-service", "old-service")}},
+			{ID: "old-service", Kind: workflow.BlockKindService, Topic: "old-service", Outgoing: []workflow.FlowEdgeSpec{edge("old-service", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, oldDefinition)
+	service := NewService(repo, noopExecutor{})
+
+	oldRequest, err := service.CreateRequest(ctx, map[string]any{}, "old-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := service.PublishWorkflow(ctx, newDefinition, "benchmark-with-inserted-service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if published.Version != "v1.0.0-2" {
+		t.Fatalf("expected revisioned workflow version, got %q", published.Version)
+	}
+	newRequest, err := service.CreateRequest(ctx, map[string]any{}, "new-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := service.AdvanceRequest(ctx, oldRequest.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	oldAfterAdvance, err := service.GetRequest(ctx, oldRequest.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldAfterAdvance.ActiveExecutions[0].BlockID != "old-service" {
+		t.Fatalf("old request should stay on original graph, got %+v", oldAfterAdvance.ActiveExecutions[0])
+	}
+
+	if err := service.AdvanceRequest(ctx, newRequest.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	newAfterAdvance, err := service.GetRequest(ctx, newRequest.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newAfterAdvance.ActiveExecutions[0].BlockID != "inserted-service" {
+		t.Fatalf("new request should use active graph, got %+v", newAfterAdvance.ActiveExecutions[0])
+	}
+}
+
+func TestHandleReceiveUsesPinnedWorkflowVersionAfterPublish(t *testing.T) {
+	ctx := context.Background()
+	oldDefinition := workflow.WorkflowDefinition{
+		Name:    "PinnedReceiveFlow",
+		Version: "v1.0.0",
+		Entry: workflow.EntrySpec{Schema: map[string]any{
+			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
+		}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "approval")}},
+			{ID: "approval", Kind: workflow.BlockKindReceive, Topic: "approval-v1", Outgoing: []workflow.FlowEdgeSpec{edge("approval", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	newDefinition := workflow.WorkflowDefinition{
+		Name:    "PinnedReceiveFlow",
+		Version: "v1.0.0",
+		Entry: workflow.EntrySpec{Schema: map[string]any{
+			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
+		}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "approval")}},
+			{ID: "approval", Kind: workflow.BlockKindReceive, Topic: "approval-v2", Outgoing: []workflow.FlowEdgeSpec{edge("approval", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, oldDefinition)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting.ActiveExecutions[0].WaitingTopic != "approval-v1" {
+		t.Fatalf("expected old waiting topic, got %+v", waiting.ActiveExecutions[0])
+	}
+	if _, err := service.PublishWorkflow(ctx, newDefinition, "benchmark-with-new-receive-topic"); err != nil {
+		t.Fatal(err)
+	}
+
+	received, err := service.HandleReceive(ctx, request.RequestID, waiting.ActiveExecutions[0].ExecutionID, "approval-v1", map[string]any{"approved": true}, "receive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if received.ActiveExecutions[0].BlockID != "done" {
+		t.Fatalf("expected old graph next block, got %+v", received.ActiveExecutions[0])
+	}
+}
+
+func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
+	ctx := context.Background()
+	service := benchmarkService(t)
+	request, err := service.CreateRequest(ctx, benchmarkPayload("customer-1"), "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cancelled, err := service.ApplyOperatorAction(ctx, request.RequestID, OperatorAction{Action: string(OperatorActionCancel), ExpectedRevision: request.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.Status != workflow.RequestStatusCancelled {
+		t.Fatalf("expected cancelled request, got %s", cancelled.Status)
+	}
+
+	repo := newBenchmarkRepo(t, benchmarkDefinition())
+	service = NewService(repo, failingExecutor{})
+	request, err = service.CreateRequest(ctx, benchmarkPayload("customer-2"), "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	incident, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if incident.Status != workflow.RequestStatusIncidentRestartable {
+		t.Fatalf("expected incident, got %+v", incident)
+	}
+
+	restarted, err := service.ApplyOperatorAction(ctx, request.RequestID, OperatorAction{Action: string(OperatorActionRestart), ExecutionID: incident.Incident.ExecutionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.Status != workflow.RequestStatusActive || restarted.Incident != nil {
+		t.Fatalf("expected restarted active request, got %+v", restarted)
+	}
+}
+
+func TestTopicUsagesReportsDeprecatedAndPinnedActiveRequests(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:    "TopicFlow",
+		Version: "v1.0.0",
+		Entry: workflow.EntrySpec{Schema: map[string]any{
+			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
+		}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "approval")}},
+			{ID: "approval", Title: "ApproveOrderReceiver", Kind: workflow.BlockKindReceive, Topic: "approve-order-receiver", Deprecated: "Use ApproveOrderReceiverV2", Outgoing: []workflow.FlowEdgeSpec{edge("approval", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	repo.versions[repo.activeVersion] = mustVersionWithSource(t, repo.versions[repo.activeVersion], `syntax = "orq/v1";
+package demo.orders.v1;
+option sdk = "go";
+
+command ApproveOrder {
+  id: string = 1;
+}
+
+receiver ApproveOrderReceiver {
+  @deprecated(reason="Use ApproveOrderReceiverV2")
+  accepts ApproveOrder;
+}
+
+cube ValidateOrder {
+  @deprecated(reason="Use ValidateOrderV2")
+  input ApproveOrder;
+  output ApproveOrder;
+}
+`)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+
+	usages, err := service.TopicUsages(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTopic := map[string]TopicUsage{}
+	for _, usage := range usages {
+		byTopic[usage.Topic] = usage
+	}
+	if got := byTopic["approve-order-receiver"]; got.SafeToRemove || got.WaitingRequests != 1 || got.Deprecated != "Use ApproveOrderReceiverV2" {
+		t.Fatalf("unexpected receiver usage: %+v", got)
+	}
+	if got := byTopic["validate-order"]; !got.SafeToRemove || got.Deprecated != "Use ValidateOrderV2" {
+		t.Fatalf("unexpected unused deprecated cube usage: %+v", got)
+	}
+}
+
+func TestTeleportRequestCanSwitchWorkflowVersion(t *testing.T) {
+	ctx := context.Background()
+	oldDefinition := workflow.WorkflowDefinition{
+		Name:    "TeleportFlow",
+		Version: "v1.0.0",
+		Entry:   workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "old-review")}},
+			{ID: "old-review", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{edge("old-review", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	newDefinition := workflow.WorkflowDefinition{
+		Name:    "TeleportFlow",
+		Version: "v1.0.0",
+		Entry:   workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "manual-review")}},
+			{ID: "manual-review", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{edge("manual-review", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, oldDefinition)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := service.PublishWorkflow(ctx, newDefinition, "teleport-v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	teleported, err := service.TeleportRequest(ctx, request.RequestID, TeleportInput{TargetWorkflowVersion: published.Version, TargetBlockID: "manual-review"}, "teleport")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if teleported.WorkflowVersion != published.Version || len(teleported.ActiveExecutions) != 1 {
+		t.Fatalf("unexpected teleported request: %+v", teleported)
+	}
+	latest := teleported.ActiveExecutions[0]
+	if latest.BlockID != "manual-review" || latest.Status != workflow.ExecutionStatusActive {
+		t.Fatalf("unexpected teleported execution: %+v", latest)
+	}
+	if got, _ := workflow.Get(teleported.Context, "_orqflow.workflow.version"); got != published.Version {
+		t.Fatalf("workflow.version not updated: %+v", teleported.Context)
+	}
+}
+
+func mustVersionWithSource(t *testing.T, version WorkflowVersion, source string) WorkflowVersion {
+	t.Helper()
+	version.SourceContract = source
+	return version
+}
+
+type failingExecutor struct{}
+
+func (failingExecutor) Execute(context.Context, WorkflowVersion, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+	return nil, errExecutorFailure
+}
+
+func (failingExecutor) Topics(definition WorkflowDefinition) []string {
+	return nil
+}
+
+type failOnceExecutor struct {
+	calls int
+}
+
+func (e *failOnceExecutor) Execute(context.Context, WorkflowVersion, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+	e.calls++
+	if e.calls == 1 {
+		return nil, errExecutorFailure
+	}
+	return nil, nil
+}
+
+func (*failOnceExecutor) Topics(WorkflowDefinition) []string {
+	return nil
+}

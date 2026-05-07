@@ -1,0 +1,228 @@
+version: '3'
+
+silent: true
+
+vars:
+  BIN: ./bin
+  BUILD_STATE: .orqflow/build
+  EXAMPLE_WORKFLOW: ./examples/orders-mini/workflow.orq
+  EXAMPLE_GEN: ./examples/orders-mini/gen
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+
+  setup:
+    desc: Install JS workspace dependencies
+    cmds:
+      - pnpm install
+
+  build:
+    desc: Generate contracts and build Go binaries plus web assets
+    cmds:
+      - task: _contracts-generate
+      - task: _build-go
+      - task: _build-web
+
+  check:
+    desc: Run the full quality gate
+    cmds:
+      - task: _contracts-check
+      - go test ./...
+      - go vet ./...
+      - golangci-lint run ./...
+      - pnpm --filter @orqflow/web lint
+      - pnpm --filter @orqflow/web type-check
+
+  test:
+    desc: Regenerate contracts and run Go plus web tests
+    cmds:
+      - task: _contracts-generate
+      - go test ./...
+      - pnpm --filter @orqflow/web test
+
+  test-coverage:
+    desc: Run backend coverage report
+    cmds:
+      - mkdir -p .orqflow
+      - go test ./apps/backend/internal/... -coverprofile=.orqflow/backend.coverprofile
+      - go tool cover -func=.orqflow/backend.coverprofile
+
+  fmt:
+    desc: Format Go files
+    cmds:
+      - bash -uc 'git ls-files --cached --others --exclude-standard --deduplicate "*.go" | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | xargs -0 -r gofumpt -l -w'
+      - bash -uc 'git ls-files --cached --others --exclude-standard --deduplicate "*.go" | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | xargs -0 -r gci write'
+
+  bench:
+    desc: Run workflow runtime benchmark
+    cmds:
+      - go test ./apps/backend/internal/runtime -run '^$' -bench BenchmarkCreateAndCompleteRequest -benchmem
+
+  soak:
+    desc: Run workflow runtime soak test
+    cmds:
+      - go test ./apps/backend/internal/runtime -run TestWorkflowSoakCompletesRequestsWithoutIncidents -count=1 -v
+
+  dev:
+    desc: Run the web dev server
+    cmds:
+      - pnpm --filter @orqflow/web dev
+
+  example:
+    desc: Prepare local runtime files and run the bundled example
+    vars:
+      APPROVE: '{{.APPROVE | default ""}}'
+    cmds:
+      - task: _build-orqflow
+      - task: _contracts-generate
+      - |
+        if [ "{{.APPROVE}}" != "y" ] && [ "{{.APPROVE}}" != "yes" ]; then
+          existing="";
+          for file in .env workflow.orq workflow.yaml workflow.yml; do
+            if [ -e "$file" ]; then existing="${existing} ${file}"; fi;
+          done;
+          if [ -n "${existing}" ]; then
+            if [ ! -t 0 ]; then echo "Refusing to overwrite:${existing}. Run: task example APPROVE=y"; exit 1; fi;
+            read -r -p "Overwrite local runtime files (${existing# })? [y/N] " answer;
+            case "$answer" in y|Y|yes|YES) ;; *) echo 'Cancelled.'; exit 1;; esac;
+          fi;
+        fi
+      - cp .env.example .env
+      - cp {{.EXAMPLE_WORKFLOW}} workflow.orq
+      - rm -rf .orqflow
+      - echo 'Starting OrqFlow example with npm-run-all2.'
+      - echo 'Open http://localhost:5173 after Vite is ready.'
+      - pnpm run example
+
+  demo:
+    desc: Drive the running bundled example through the HTTP API
+    cmds:
+      - go run ./examples/orders-mini/cmd/run-demo
+
+  init:
+    desc: Create local runtime files
+    cmds:
+      - task: _build-orqflow
+      - '{{.BIN}}/orqflow init'
+
+  serve:
+    desc: Run the OrqFlow runtime
+    cmds:
+      - task: _build-orqflow
+      - '{{.BIN}}/orqflow serve {{.CLI_ARGS}}'
+
+  modeler:
+    desc: Run the local workflow layout modeler
+    cmds:
+      - task: _build-orqflow
+      - task: _build-web
+      - '{{.BIN}}/orqflow modeler {{.CLI_ARGS}}'
+
+  validate:
+    desc: Validate a workflow file
+    vars:
+      WORKFLOW: '{{.WORKFLOW | default "workflow.orq"}}'
+    cmds:
+      - task: _build-orqflow
+      - '{{.BIN}}/orqflow validate --workflow {{.WORKFLOW}}'
+
+  orqflow:
+    desc: Run the local orqflow binary after building it
+    cmds:
+      - task: _build-orqflow
+      - '{{.BIN}}/orqflow {{.CLI_ARGS}}'
+
+  orqc:
+    desc: Run the local orqc binary after building it
+    cmds:
+      - task: _build-orqc
+      - '{{.BIN}}/orqc {{.CLI_ARGS}}'
+
+  clean:
+    desc: Remove local runtime and build artifacts
+    vars:
+      APPROVE: '{{.APPROVE | default ""}}'
+    cmds:
+      - |
+        if [ "{{.APPROVE}}" != "y" ] && [ "{{.APPROVE}}" != "yes" ]; then
+          echo 'Refusing to clean. Run: task clean APPROVE=y';
+          exit 1;
+        fi
+      - rm -rf .orqflow bin dist apps/web/dist apps/web/tsconfig.tsbuildinfo apps/**/.turbo .turbo tmp coverage .vite
+      - rm -f .env workflow.* *.db *.sqlite *.sqlite3 *.db-shm *.db-wal *.sqlite-shm *.sqlite-wal *.coverprofile coverage.out
+
+  _build-go:
+    internal: true
+    cmds:
+      - task: _build-orqflow
+      - task: _build-orqc
+
+  _build-orqflow:
+    internal: true
+    cmds:
+      - mkdir -p {{.BIN}} {{.BUILD_STATE}}
+      - |
+        bash -uc '
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          stamp="{{.BUILD_STATE}}/orqflow.sha256";
+          if [ -x "{{.BIN}}/orqflow" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
+            echo "orqflow is up to date";
+          else
+            go build -o {{.BIN}}/orqflow ./cmd/orqflow && printf "%s" "${hash}" > "${stamp}";
+          fi
+        '
+
+  _build-orqc:
+    internal: true
+    cmds:
+      - mkdir -p {{.BIN}} {{.BUILD_STATE}}
+      - |
+        bash -uc '
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          stamp="{{.BUILD_STATE}}/orqc.sha256";
+          if [ -x "{{.BIN}}/orqc" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
+            echo "orqc is up to date";
+          else
+            go build -o {{.BIN}}/orqc ./cmd/orqc && printf "%s" "${hash}" > "${stamp}";
+          fi
+        '
+
+  _build-web:
+    internal: true
+    cmds:
+      - mkdir -p {{.BUILD_STATE}}
+      - |
+        bash -uc '
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate apps/web package.json pnpm-lock.yaml pnpm-workspace.yaml | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          stamp="{{.BUILD_STATE}}/web.sha256";
+          if [ -f "apps/web/dist/index.html" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
+            echo "web is up to date";
+          else
+            pnpm --filter @orqflow/web build && printf "%s" "${hash}" > "${stamp}";
+          fi
+        '
+
+  _contracts-check:
+    internal: true
+    cmds:
+      - task: _build-orqc
+      - '{{.BIN}}/orqc check --in {{.EXAMPLE_WORKFLOW}}'
+
+  _contracts-generate:
+    internal: true
+    cmds:
+      - task: _contracts-check
+      - mkdir -p {{.BUILD_STATE}}
+      - |
+        bash -uc '
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate {{.EXAMPLE_WORKFLOW}} packages/go/orqcontract packages/go/orqgen cmd/orqc go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          stamp="{{.BUILD_STATE}}/contracts-generate.sha256";
+          if [ -f "{{.EXAMPLE_GEN}}/ordersv1/contract.gen.go" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
+            echo "example contract code is up to date";
+          else
+            {{.BIN}}/orqc generate --in {{.EXAMPLE_WORKFLOW}} --out {{.EXAMPLE_GEN}} && printf "%s" "${hash}" > "${stamp}";
+          fi
+        '

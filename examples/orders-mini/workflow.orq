@@ -1,0 +1,221 @@
+// Example Orq Contract.
+//
+// This file is intentionally verbose. It is both a real input for `orqc` and a
+// compact tutorial for the contract model used by OrqFlow.
+//
+// Compatibility model:
+// - topics generated from receiver/cube names are stable backend API;
+// - existing field tags, names, types, and repeated markers are stable API;
+// - breaking handler changes use a new V2 receiver/cube/topic;
+// - old declarations stay generated and are marked deprecated until old pinned
+//   requests are drained.
+
+// Contract language version. This is the syntax parsed by `orqc`, not the
+// business workflow version.
+syntax = "orq/v1";
+
+// Globally unique domain namespace for the contract.
+package commerce.orders.v1;
+
+// `go_package` is the Go import path and package name for generated code.
+// It follows the same `module/path;package` convention as proto generators.
+option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1";
+
+// The contract itself is intended to be language-independent. `sdk` selects the
+// generator target for this repository. For now `go` is required and supported;
+// future targets can extend this option, for example `java` or `csharp`.
+option sdk = "go";
+
+// Aliases keep domain names stable even when the wire type is scalar.
+type UUID = string @format("uuid");
+type Money = decimal @scale(2);
+
+// Entities describe durable domain objects and relations between them.
+// Field numbers are part of the compatibility contract.
+entity Customer {
+  id: UUID = 1;
+  email: string = 2 @pii @unique;
+  name: string = 3;
+}
+
+entity Product {
+  id: UUID = 1;
+  sku: string = 2 @unique;
+  title: string = 3;
+}
+
+// Relations are named, typed navigation edges. They are generated as helper
+// methods in SDKs and can also be used by verifiers/modelers.
+entity Order {
+  id: UUID = 1;
+  customer_id: UUID = 2;
+  status: OrderStatus = 3;
+  total: Money = 4;
+
+  relation customer: Customer by customer_id -> Customer.id;
+  relation items: OrderItem[] by id -> OrderItem.order_id;
+}
+
+entity OrderItem {
+  id: UUID = 1;
+  order_id: UUID = 2;
+  product_id: UUID = 3;
+  quantity: int32 = 4;
+  price: Money = 5;
+
+  relation order: Order by order_id -> Order.id;
+  relation product: Product by product_id -> Product.id;
+}
+
+// Enum numeric values are stable. Add new values instead of renumbering old
+// ones.
+enum OrderStatus {
+  pending = 0;
+  paid = 1;
+  cancelled = 2;
+}
+
+// Events are facts emitted by receivers/cubes and recorded by the runtime.
+event OrderCreated {
+  order_id: UUID = 1;
+  customer_id: UUID = 2;
+  total: Money = 3;
+}
+
+// Commands are inbound API messages. They are the typed input to receivers.
+command CreateOrder {
+  customer_id: UUID = 1;
+  items: CreateOrderItem[] = 2;
+}
+
+command ApproveOrder {
+  approved_by: UUID = 1;
+  comment: string = 2;
+}
+
+command ApproveOrderV2 {
+  approved_by: UUID = 1;
+  approved: bool = 2;
+  comment: string = 3;
+}
+
+type CreateOrderItem {
+  product_id: UUID = 1;
+  quantity: int32 = 2 @min(1);
+}
+
+// Receivers are integration entrypoints. Generated Go code creates a typed
+// interface, a Func adapter, an HTTP server route, and a client method.
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+  returns OrderCreated;
+
+  idempotency_key = customer_id;
+  timeout = 5s;
+
+  emits OrderCreated;
+}
+
+receiver ApproveOrderReceiver {
+  @deprecated(reason="Use ApproveOrderReceiverV2")
+  accepts ApproveOrder;
+  returns OrderCreated;
+
+  timeout = 24h;
+}
+
+receiver ApproveOrderReceiverV2 {
+  accepts ApproveOrderV2;
+
+  timeout = 24h;
+}
+
+// Cubes are isolated deterministic workflow steps. They declare typed input and
+// output so the compiler can validate flow wiring and generated adapters.
+cube ValidateOrder {
+  @deprecated(reason="Use ValidateOrderV2")
+  input CreateOrder;
+  output CreateOrder;
+
+  uses Customer;
+  uses Product;
+
+  error CustomerNotFound;
+  error ProductNotFound;
+}
+
+cube ValidateOrderV2 {
+  input CreateOrder;
+  output CreateOrder;
+
+  uses Customer;
+  uses Product;
+
+  error CustomerNotFound;
+  error ProductNotFound;
+}
+
+cube PriceOrder {
+  input CreateOrder;
+  output Order;
+
+  uses Product;
+  uses OrderItem;
+
+  retry {
+    max_attempts = 3;
+    backoff = 1s;
+  }
+}
+
+// Showcase flow for every workflow feature currently implemented by OrqFlow:
+// service cubes, retry policies, timer waits, receive waits, explicit graph
+// edges, task no-op blocks, exclusive gateways, if/else gateways, edge
+// annotations, block colors, kill, finish, deprecated declarations, and modeler
+// layout.
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+
+  step validate_v2 = ValidateOrderV2 color blue -> price note "Validate request before pricing";
+  step price = PriceOrder color blue -> route_order note "Pricing result drives routing";
+
+  exclusive route_order color purple {
+    when customer_id != "" -> approval_timer note "Known customer requires approval after a timer";
+    when items != null -> auto_approve note "Fallback automated path";
+    default -> skip_notify note "No usable order data";
+  }
+
+  timer approval_timer = 1s color amber -> approval_v2 note "Short SLA timer before human approval";
+  receive approval_v2 = ApproveOrderReceiverV2 color amber -> review_note note "Operator approved the order";
+  task auto_approve color green -> review_note note "No-op design task for straight-through flow";
+  kill skip_notify color black;
+
+  task review_note color amber;
+
+  if customer_id != "" {
+    -> done note "Valid customer reaches global finish";
+  } else {
+    -> impossible note "Defensive token-only terminal";
+  }
+
+  returns price.output;
+
+  kill impossible color black;
+  finish done color green;
+}
+
+// Local UI layout. The modeler rewrites only coordinates in this block.
+layout CreateOrderFlow {
+  block start at 0,0;
+  block validate-v2 at 520,0;
+  block price at 1040,0;
+  block route-order at 1560,0;
+  block approval-timer at 2080,-260;
+  block approval-v2 at 2600,-260;
+  block auto-approve at 2080,0;
+  block skip-notify at 2080,180;
+  block review-note at 3120,-90;
+  block if-14 at 3640,-90;
+  block impossible at 4160,80;
+  block done at 4160,-180;
+}

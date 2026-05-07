@@ -1,0 +1,45 @@
+# Modeler
+
+The modeler is a local workflow layout editor. It is separate from `serve` so the runtime UI remains read-only.
+
+## Start
+
+```bash
+task modeler
+```
+
+Resolution order:
+
+- `--workflow <path>` if provided.
+- Nearest upward `.env` with `ORQFLOW_WORKFLOW_FILE`.
+- Error if neither exists.
+
+## Save Model
+
+- Layout is stored in the `.orq` file as a top-level `layout <FlowName>` block.
+- Save uses a source hash to detect concurrent file changes.
+- The backend validates the modified source before writing.
+- Writes are atomic and preserve non-layout file content.
+
+## Canvas Rules
+
+- Default layout flows left to right and may grow the canvas to avoid collisions.
+- Edges are BPMN-like orthogonal paths with arrowheads and perpendicular stubs at node ports.
+- Edge annotations are rendered as callouts near the line. Hovering or clicking an annotation highlights the same line and both connected blocks.
+- Clicking a conditional line opens a small popover with the route condition. Default routes use a slash marker on the line instead of a `default` text label.
+- Start, finish, kill, and timer nodes render as compact event circles.
+- Exclusive, parallel, and inclusive gateways render as compact diamonds.
+- Service, receive, and task nodes render as rounded task cards.
+- Multiple incoming and outgoing lines are offset to avoid overlap.
+- The default example is expected to render without node, line-label, or annotation overlap.
+
+## Supported Metadata
+
+The modeler reads runtime graph metadata from the workflow definition:
+
+- `block.outgoing[]`: graph edges.
+- `edge.condition`: route condition shown on click.
+- `edge.default`: default-route slash marker.
+- `edge.annotation`: annotation callout shown on the canvas.
+- `block.color`: visual palette value (`white`, `black`, `blue`, `green`, `amber`, `purple`).
+- `block.layout`: persisted node coordinates from the `.orq` layout block.

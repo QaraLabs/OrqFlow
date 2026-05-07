@@ -1,0 +1,43 @@
+.env
+/workflow.orq
+.orqflow/
+.codex
+
+# Build outputs and local binaries.
+bin/
+dist/
+apps/**/dist/
+apps/**/.turbo/
+.turbo/
+
+# Dependencies and package-manager caches.
+node_modules/
+coverage/
+tmp/
+.pnpm-store/
+.npm/
+.vite/
+.eslintcache
+
+# Local databases and runtime state.
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.db-shm
+*.db-wal
+
+# Test, profile, and compiler artifacts.
+*.coverprofile
+coverage.out
+*.test
+*.out
+*.prof
+*.tsbuildinfo
+*.log
+
+# Example generated integration code is committed intentionally.
+!examples/**/*.orq
+!examples/orders-mini/gen/
+!examples/orders-mini/gen/**

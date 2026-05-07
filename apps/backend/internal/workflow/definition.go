@@ -1,0 +1,567 @@
+package workflow
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
+)
+
+type WorkflowDefinition struct {
+	Name        string      `json:"name"`
+	Version     string      `json:"version"`
+	Description string      `json:"description,omitempty"`
+	Entry       EntrySpec   `json:"entry"`
+	Blocks      []BlockSpec `json:"blocks"`
+}
+
+const defaultWorkflowVersion = "v1.0.0"
+
+type BlockKind string
+
+const (
+	BlockKindStart            BlockKind = "start"
+	BlockKindDefault          BlockKind = "default"
+	BlockKindTask             BlockKind = "task"
+	BlockKindService          BlockKind = "service"
+	BlockKindReceive          BlockKind = "receive"
+	BlockKindExclusiveGateway BlockKind = "exclusive_gateway"
+	BlockKindParallelGateway  BlockKind = "parallel_gateway"
+	BlockKindInclusiveGateway BlockKind = "inclusive_gateway"
+	BlockKindTimer            BlockKind = "timer"
+	BlockKindSubprocess       BlockKind = "subprocess"
+	BlockKindKill             BlockKind = "kill"
+	BlockKindFinish           BlockKind = "finish"
+)
+
+type BlockColor string
+
+const (
+	BlockColorWhite  BlockColor = "white"
+	BlockColorBlack  BlockColor = "black"
+	BlockColorBlue   BlockColor = "blue"
+	BlockColorGreen  BlockColor = "green"
+	BlockColorAmber  BlockColor = "amber"
+	BlockColorPurple BlockColor = "purple"
+)
+
+type GatewayMode string
+
+const GatewayModeExclusive GatewayMode = "exclusive"
+
+type EntrySpec struct {
+	Description string         `json:"description,omitempty"`
+	Example     map[string]any `json:"example,omitempty"`
+	Schema      map[string]any `json:"schema,omitempty"`
+}
+
+type BlockSpec struct {
+	ID          string         `json:"id"`
+	Title       string         `json:"title"`
+	Kind        BlockKind      `json:"kind"`
+	Description string         `json:"description,omitempty"`
+	Outgoing    []FlowEdgeSpec `json:"outgoing,omitempty"`
+	Topic       string         `json:"topic,omitempty"`
+	Duration    string         `json:"duration,omitempty"`
+	Retry       *RetryPolicy   `json:"retry,omitempty"`
+	Layout      *BlockLayout   `json:"layout,omitempty"`
+	Color       BlockColor     `json:"color,omitempty"`
+	Gateway     *GatewaySpec   `json:"gateway,omitempty"`
+	Deprecated  string         `json:"deprecated,omitempty"`
+}
+
+type RetryPolicy struct {
+	MaxAttempts int    `json:"maxAttempts"`
+	Backoff     string `json:"backoff,omitempty"`
+}
+
+type GatewaySpec struct {
+	Mode GatewayMode `json:"mode,omitempty"`
+}
+
+type FlowEdgeSpec struct {
+	ID         string      `json:"id"`
+	From       string      `json:"from"`
+	To         string      `json:"to"`
+	Label      string      `json:"label,omitempty"`
+	Condition  string      `json:"condition,omitempty"`
+	IsDefault  bool        `json:"default,omitempty"`
+	Annotation string      `json:"annotation,omitempty"`
+	Layout     *EdgeLayout `json:"layout,omitempty"`
+}
+
+type BlockLayout struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+type EdgeLayout struct {
+	AnnotationX *int `json:"annotationX,omitempty"`
+	AnnotationY *int `json:"annotationY,omitempty"`
+}
+
+func LoadDefinitionFile(path string) (WorkflowDefinition, string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return WorkflowDefinition{}, "", err
+	}
+	return LoadDefinitionBytes(content, path)
+}
+
+func LoadDefinitionBytes(content []byte, _ ...string) (WorkflowDefinition, string, error) {
+	return LoadDefinitionFromContractBytes(content)
+}
+
+func LoadDefinitionFromContractBytes(content []byte) (WorkflowDefinition, string, error) {
+	doc, err := orqcontract.ParseBytes(content)
+	if err != nil {
+		return WorkflowDefinition{}, string(content), err
+	}
+	if err := orqcontract.Validate(doc); err != nil {
+		return WorkflowDefinition{}, string(content), err
+	}
+	definition, err := DefinitionFromContract(doc)
+	if err != nil {
+		return WorkflowDefinition{}, string(content), err
+	}
+	issues := ValidateDefinition(definition)
+	if len(issues) > 0 {
+		return definition, string(content), ValidationErrors{Issues: issues}
+	}
+	return definition, string(content), nil
+}
+
+func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, error) {
+	if len(doc.Flows) == 0 {
+		return WorkflowDefinition{}, fmt.Errorf("contract must declare at least one flow for runtime")
+	}
+	flow := doc.Flows[0]
+	definition := WorkflowDefinition{
+		Name:        flow.Name,
+		Version:     defaultWorkflowVersion,
+		Description: fmt.Sprintf("Runtime flow generated from %s", doc.Package),
+		Entry:       entryFromContract(doc, flow),
+	}
+	entryReceiver := receiverByName(doc, flow.Receiver)
+	blocks := []BlockSpec{{ID: "start", Title: titleFromReceiver(flow.Receiver), Kind: BlockKindStart, Description: "Contract receiver entrypoint", Color: BlockColorWhite, Deprecated: entryReceiver.Deprecated}}
+	previous := "start"
+	for _, step := range flow.Steps {
+		id := kebab(step.Name)
+		if id == "" {
+			return WorkflowDefinition{}, fmt.Errorf("flow %s contains empty step name", flow.Name)
+		}
+		if previous != "" {
+			blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, edge(previous, id))
+		}
+		color := BlockColor(step.Color)
+		if color == "" {
+			color = BlockColorWhite
+		}
+		switch step.Kind {
+		case "receive":
+			receiver := receiverByName(doc, step.Receiver)
+			blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Receive message %s", step.Receiver), Topic: kebab(step.Receiver), Color: color, Deprecated: receiver.Deprecated})
+		case "task":
+			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTask, Description: "Design task", Color: color})
+		case "timer":
+			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTimer, Description: fmt.Sprintf("Timer %s", step.Duration), Duration: step.Duration, Color: color})
+		case "kill":
+			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindKill, Description: "Kill current token", Color: color})
+			previous = ""
+			continue
+		case "finish":
+			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindFinish, Description: "Contract flow completed", Color: color})
+			previous = ""
+			continue
+		case "exclusive_gateway":
+			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindExclusiveGateway, Description: "Exclusive gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeExclusive}}
+			for routeIndex, route := range step.Routes {
+				target := kebab(route.Target)
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
+					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
+					From:       id,
+					To:         target,
+					Condition:  route.Condition,
+					IsDefault:  route.IsDefault,
+					Annotation: route.Annotation,
+				})
+			}
+			blocks = append(blocks, gateway)
+			previous = ""
+			continue
+		default:
+			cube := cubeByName(doc, step.Cube)
+			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: kebab(step.Cube), Retry: retryFromContract(cube.Retry), Color: color, Deprecated: cube.Deprecated})
+		}
+		if step.Next != "" {
+			blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, annotatedEdge(id, kebab(step.Next), step.Note))
+			previous = ""
+			continue
+		}
+		previous = id
+	}
+	if previous != "" {
+		blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, edge(previous, "finish"))
+		blocks = append(blocks, BlockSpec{ID: "finish", Title: "Finish", Kind: BlockKindFinish, Description: "Contract flow completed", Color: BlockColorWhite})
+	}
+	if previous == "start" && len(blocks) == 1 {
+		blocks[0].Outgoing = []FlowEdgeSpec{edge("start", "finish")}
+		blocks = append(blocks, BlockSpec{ID: "finish", Title: "Finish", Kind: BlockKindFinish, Description: "Contract flow completed", Color: BlockColorWhite})
+	}
+	if err := applyLayout(doc, flow.Name, blocks); err != nil {
+		return WorkflowDefinition{}, err
+	}
+	definition.Blocks = blocks
+	return definition, nil
+}
+
+const routeIDIndexBase = 1
+
+func titleFromID(id string) string {
+	parts := strings.FieldsFunc(id, func(r rune) bool { return r == '-' || r == '_' })
+	for index, part := range parts {
+		if part == "" {
+			continue
+		}
+		parts[index] = strings.ToUpper(part[:1]) + part[1:]
+	}
+	return strings.Join(parts, " ")
+}
+
+func edge(from, to string) FlowEdgeSpec {
+	return FlowEdgeSpec{ID: from + "->" + to, From: from, To: to}
+}
+
+func annotatedEdge(from, to, annotation string) FlowEdgeSpec {
+	edge := edge(from, to)
+	edge.Annotation = annotation
+	return edge
+}
+
+func applyLayout(doc *orqcontract.Document, flowName string, blocks []BlockSpec) error {
+	blockIndexes := make(map[string]int, len(blocks))
+	for index, block := range blocks {
+		blockIndexes[block.ID] = index
+	}
+	for _, layout := range doc.Layouts {
+		if layout.Flow != flowName {
+			continue
+		}
+		for _, item := range layout.Blocks {
+			index, ok := blockIndexes[item.BlockID]
+			if !ok {
+				return fmt.Errorf("layout %s references unknown block %s", layout.Flow, item.BlockID)
+			}
+			blocks[index].Layout = &BlockLayout{X: item.X, Y: item.Y}
+		}
+	}
+	return nil
+}
+
+func titleFromReceiver(receiver string) string {
+	if receiver == "" {
+		return "Start"
+	}
+	return receiver
+}
+
+func entryFromContract(doc *orqcontract.Document, flow orqcontract.Flow) EntrySpec {
+	receiver := receiverByName(doc, flow.Receiver)
+	command := structByName(doc, receiver.Accepts)
+	return EntrySpec{Description: fmt.Sprintf("Payload accepted by %s", receiver.Name), Example: exampleForStruct(doc, command), Schema: schemaForStruct(doc, command)}
+}
+
+func receiverByName(doc *orqcontract.Document, name string) orqcontract.Receiver {
+	for _, receiver := range doc.Receivers {
+		if receiver.Name == name {
+			return receiver
+		}
+	}
+	return orqcontract.Receiver{Name: name}
+}
+
+func cubeByName(doc *orqcontract.Document, name string) orqcontract.Cube {
+	for _, cube := range doc.Cubes {
+		if cube.Name == name {
+			return cube
+		}
+	}
+	return orqcontract.Cube{Name: name}
+}
+
+func retryFromContract(policy *orqcontract.RetryPolicy) *RetryPolicy {
+	if policy == nil {
+		return nil
+	}
+	return &RetryPolicy{MaxAttempts: policy.MaxAttempts, Backoff: policy.Backoff}
+}
+
+func structByName(doc *orqcontract.Document, name string) orqcontract.Struct {
+	for _, st := range doc.Structs {
+		if st.Name == name {
+			return st
+		}
+	}
+	return orqcontract.Struct{Name: name}
+}
+
+func exampleForStruct(doc *orqcontract.Document, st orqcontract.Struct) map[string]any {
+	example := map[string]any{}
+	for _, field := range st.Fields {
+		value := exampleForType(doc, field.Type)
+		if field.Type.Repeated {
+			value = []any{value}
+		}
+		example[field.Name] = value
+	}
+	return example
+}
+
+func exampleForType(doc *orqcontract.Document, ref orqcontract.TypeRef) any {
+	switch scalarName(doc, ref.Name) {
+	case "bool":
+		return true
+	case "int", "int32", "int64", "uint", "uint32", "uint64":
+		return exampleIntegerValue
+	case "float32", "float64", "decimal":
+		return exampleDecimalValue
+	default:
+		if st := structByName(doc, ref.Name); st.Name != "" && len(st.Fields) > 0 {
+			return exampleForStruct(doc, st)
+		}
+		return strings.ToLower(ref.Name) + "_example"
+	}
+}
+
+const (
+	exampleIntegerValue = 1
+	exampleDecimalValue = "100.00"
+)
+
+func schemaForStruct(doc *orqcontract.Document, st orqcontract.Struct) map[string]any {
+	properties := map[string]any{}
+	required := make([]any, 0, len(st.Fields))
+	for _, field := range st.Fields {
+		properties[field.Name] = schemaForType(doc, field.Type)
+		required = append(required, field.Name)
+	}
+	return map[string]any{SchemaKeyType: string(SchemaTypeObject), SchemaKeyRequired: required, SchemaKeyProperties: properties}
+}
+
+func schemaForType(doc *orqcontract.Document, ref orqcontract.TypeRef) map[string]any {
+	if ref.Repeated {
+		item := ref
+		item.Repeated = false
+		return map[string]any{SchemaKeyType: string(SchemaTypeArray), SchemaKeyItems: schemaForType(doc, item)}
+	}
+	if st := structByName(doc, ref.Name); st.Name != "" && len(st.Fields) > 0 {
+		return schemaForStruct(doc, st)
+	}
+	switch scalarName(doc, ref.Name) {
+	case "bool":
+		return map[string]any{SchemaKeyType: string(SchemaTypeBoolean)}
+	case "int", "int32", "int64", "uint", "uint32", "uint64":
+		return map[string]any{SchemaKeyType: string(SchemaTypeInteger)}
+	case "float32", "float64":
+		return map[string]any{SchemaKeyType: string(SchemaTypeNumber)}
+	default:
+		return map[string]any{SchemaKeyType: string(SchemaTypeString)}
+	}
+}
+
+func scalarName(doc *orqcontract.Document, name string) string {
+	for _, alias := range doc.Aliases {
+		if alias.Name == name {
+			return alias.TargetType.Name
+		}
+	}
+	return name
+}
+
+func kebab(name string) string {
+	var out strings.Builder
+	previousDash := false
+	for i, r := range name {
+		if r == '_' || r == '-' || r == '.' || r == '/' {
+			if out.Len() > 0 && !previousDash {
+				out.WriteByte('-')
+				previousDash = true
+			}
+			continue
+		}
+		if i > 0 && unicode.IsUpper(r) && out.Len() > 0 && !previousDash {
+			out.WriteByte('-')
+		}
+		out.WriteRune(unicode.ToLower(r))
+		previousDash = false
+	}
+	return strings.Trim(out.String(), "-")
+}
+
+func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
+	issues := make([]ValidationIssue, 0)
+	if definition.Name == "" {
+		issues = append(issues, issue("missing_name", "name", "", "workflow name is required", "set the root name field"))
+	}
+	if definition.Version == "" {
+		issues = append(issues, issue("missing_version", "version", "", "workflow version is required", "set version to vX.Y.Z"))
+	}
+	if !isBaseVersion(definition.Version) {
+		issues = append(issues, issue("invalid_version", "version", definition.Version, "workflow version must use format vX.Y.Z", "use versions like v1.0.0"))
+	}
+	if len(definition.Blocks) == 0 {
+		issues = append(issues, issue("missing_blocks", "blocks", "", "workflow requires at least start and finish blocks", "add start and finish blocks"))
+		return issues
+	}
+
+	blocks := make(map[string]BlockSpec, len(definition.Blocks))
+	startIDs := make([]string, 0)
+	finishIDs := make([]string, 0)
+	terminalIDs := make([]string, 0)
+	terminalKinds := map[BlockKind]bool{BlockKindFinish: true, BlockKindKill: true}
+	allowedColors := map[BlockColor]bool{"": true, BlockColorWhite: true, BlockColorBlack: true, BlockColorBlue: true, BlockColorGreen: true, BlockColorAmber: true, BlockColorPurple: true}
+	for idx, block := range definition.Blocks {
+		path := fmt.Sprintf("blocks[%d]", idx)
+		if block.ID == "" {
+			issues = append(issues, issue("missing_block_id", path+".id", "", "every block requires an id", "add a unique block id"))
+			continue
+		}
+		if _, exists := blocks[block.ID]; exists {
+			issues = append(issues, issue("duplicate_block_id", path+".id", block.ID, fmt.Sprintf("workflow contains duplicate block id %q", block.ID), "keep each block id unique"))
+			continue
+		}
+		blocks[block.ID] = block
+
+		switch block.Kind {
+		case BlockKindStart:
+			startIDs = append(startIDs, block.ID)
+		case BlockKindFinish:
+			finishIDs = append(finishIDs, block.ID)
+			terminalIDs = append(terminalIDs, block.ID)
+		case BlockKindKill:
+			terminalIDs = append(terminalIDs, block.ID)
+		case BlockKindService, BlockKindReceive:
+			if block.Topic == "" {
+				issues = append(issues, issue("missing_topic", path+".topic", block.ID, fmt.Sprintf("block %q requires topic for kind %q", block.ID, block.Kind), "set topic on the block"))
+			}
+		case BlockKindTask, BlockKindExclusiveGateway, BlockKindParallelGateway, BlockKindInclusiveGateway, BlockKindTimer, BlockKindSubprocess, BlockKindDefault:
+		default:
+			issues = append(issues, issue("invalid_kind", path+".kind", string(block.Kind), fmt.Sprintf("block %q uses unsupported kind %q", block.ID, block.Kind), "use one of start, service, receive, task, gateways, timer, subprocess, kill, finish"))
+		}
+
+		if !allowedColors[block.Color] {
+			issues = append(issues, issue("invalid_color", path+".color", string(block.Color), fmt.Sprintf("block %q uses unsupported color %q", block.ID, block.Color), "use white, black, blue, green, amber, or purple"))
+		}
+		if block.Kind == BlockKindTimer && strings.TrimSpace(block.Duration) == "" {
+			issues = append(issues, issue("missing_duration", path+".duration", block.ID, fmt.Sprintf("timer block %q requires a duration", block.ID), "set duration like 10s, 5m, or 1h"))
+		} else if block.Kind == BlockKindTimer {
+			if _, err := time.ParseDuration(block.Duration); err != nil {
+				issues = append(issues, issue("invalid_duration", path+".duration", block.Duration, fmt.Sprintf("timer block %q has invalid duration", block.ID), "set duration like 10s, 5m, or 1h"))
+			}
+		}
+		if block.Retry != nil && block.Retry.Backoff != "" {
+			if _, err := time.ParseDuration(block.Retry.Backoff); err != nil {
+				issues = append(issues, issue("invalid_retry_backoff", path+".retry.backoff", block.Retry.Backoff, fmt.Sprintf("block %q retry backoff is invalid", block.ID), "set backoff like 1s, 30s, or 2m"))
+			}
+		}
+		if block.Retry != nil && block.Retry.MaxAttempts < 1 {
+			issues = append(issues, issue("invalid_retry", path+".retry.maxAttempts", block.ID, fmt.Sprintf("block %q retry maxAttempts must be at least 1", block.ID), "set maxAttempts to 1 or greater"))
+		}
+		if terminalKinds[block.Kind] && len(block.Outgoing) > 0 {
+			issues = append(issues, issue("terminal_has_outgoing", path+".outgoing", block.ID, fmt.Sprintf("terminal block %q must not define outgoing edges", block.ID), "remove outgoing edges from finish and kill blocks"))
+		}
+		if !terminalKinds[block.Kind] && len(block.Outgoing) == 0 {
+			issues = append(issues, issue("missing_outgoing", path+".outgoing", block.ID, fmt.Sprintf("block %q must define at least one outgoing edge", block.ID), "add an outgoing edge to an existing block id"))
+		}
+		if block.Kind == BlockKindExclusiveGateway {
+			defaults := 0
+			for _, outgoing := range block.Outgoing {
+				if outgoing.IsDefault {
+					defaults++
+				} else if strings.TrimSpace(outgoing.Condition) == "" {
+					issues = append(issues, issue("missing_route_condition", path+".outgoing", outgoing.ID, fmt.Sprintf("exclusive gateway %q has a non-default route without condition", block.ID), "set a condition or mark the route as default"))
+				}
+			}
+			if defaults != 1 {
+				issues = append(issues, issue("invalid_default_route_count", path+".outgoing", block.ID, fmt.Sprintf("exclusive gateway %q must define exactly one default route", block.ID), "mark exactly one outgoing edge as default"))
+			}
+		}
+	}
+
+	if len(startIDs) != 1 {
+		sort.Strings(startIDs)
+		issues = append(issues, issue("invalid_start_count", "blocks", fmt.Sprintf("%v", startIDs), fmt.Sprintf("workflow must contain exactly one start block, found %d", len(startIDs)), "keep exactly one start block"))
+	}
+	if len(terminalIDs) == 0 {
+		issues = append(issues, issue("missing_terminal", "blocks", "", "workflow must contain at least one finish or kill block", "add a finish block for request completion or a kill block for token termination"))
+	}
+	if len(startIDs) != 1 || len(terminalIDs) == 0 {
+		return issues
+	}
+
+	edgeIDs := map[string]bool{}
+	for _, block := range definition.Blocks {
+		for edgeIndex, outgoing := range block.Outgoing {
+			path := fmt.Sprintf("blocks.%s.outgoing[%d]", block.ID, edgeIndex)
+			if outgoing.ID == "" {
+				issues = append(issues, issue("missing_edge_id", path+".id", "", fmt.Sprintf("edge from block %q must define an id", block.ID), "set a stable edge id"))
+			} else if edgeIDs[outgoing.ID] {
+				issues = append(issues, issue("duplicate_edge_id", path+".id", outgoing.ID, fmt.Sprintf("workflow contains duplicate edge id %q", outgoing.ID), "keep each edge id unique"))
+			}
+			edgeIDs[outgoing.ID] = true
+			if outgoing.From != block.ID {
+				issues = append(issues, issue("invalid_edge_source", path+".from", outgoing.From, fmt.Sprintf("edge %q source must match block %q", outgoing.ID, block.ID), "set from to the owning block id"))
+			}
+			if _, ok := blocks[outgoing.To]; !ok {
+				issues = append(issues, issue("missing_edge_target", path+".to", outgoing.To, fmt.Sprintf("edge %q references missing target block %q", outgoing.ID, outgoing.To), "point the edge to an existing block id"))
+			}
+		}
+	}
+
+	visited := map[string]bool{}
+	stack := map[string]bool{}
+	var walk func(string, []string)
+	walk = func(blockID string, trail []string) {
+		if stack[blockID] {
+			cycle := append(trail, blockID)
+			issues = append(issues, issue("cycle_detected", "blocks", blockID, fmt.Sprintf("cycle detected: %v", cycle), "remove the backward reference and keep the graph acyclic"))
+			return
+		}
+		if visited[blockID] {
+			return
+		}
+		visited[blockID] = true
+		stack[blockID] = true
+		block := blocks[blockID]
+		for _, outgoing := range block.Outgoing {
+			if _, ok := blocks[outgoing.To]; ok {
+				walk(outgoing.To, append(trail, blockID))
+			}
+		}
+		stack[blockID] = false
+	}
+
+	startID := startIDs[0]
+	walk(startID, nil)
+
+	for blockID := range blocks {
+		if !visited[blockID] {
+			issues = append(issues, issue("unreachable_block", "blocks."+blockID, blockID, fmt.Sprintf("block %q is not reachable from start", blockID), "connect the block into the graph or remove it"))
+		}
+	}
+	for _, finishID := range finishIDs {
+		if !visited[finishID] {
+			issues = append(issues, issue("finish_unreachable", "blocks."+finishID, finishID, fmt.Sprintf("finish block %q is not reachable from start", finishID), "ensure the graph reaches the finish block"))
+		}
+	}
+
+	return issues
+}
+
+func issue(kind, path, value, message, fix string) ValidationIssue {
+	return ValidationIssue{Type: kind, Path: path, Value: value, Message: message, Fix: fix}
+}

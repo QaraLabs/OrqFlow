@@ -1,0 +1,58 @@
+# Orders Mini Example
+
+Self-contained OrqFlow example with a workflow contract, generated Go package, and tiny receiver backend.
+
+## Files
+
+- `workflow.orq`: source `.orq` workflow contract.
+- `gen/ordersv1`: generated Go SDK/server/types package.
+- `backend.go`: receiver backend using the generated package.
+- `cmd/run-demo`: Go API driver that creates requests and moves them through the workflow.
+
+## Regenerate
+
+```bash
+task build
+```
+
+The internal contract generation task writes code into `examples/orders-mini/gen`.
+
+## Run
+
+```bash
+task example
+```
+
+The example prepares local runtime files and starts the OrqFlow runtime, the receiver backend, and the web UI with `npm-run-all2`. If local runtime files already exist, `task example` asks before overwriting them; use `task example APPROVE=y` to reset without a prompt. The receiver exposes active and deprecated topics side-by-side:
+
+```txt
+POST /receivers/create-order-receiver
+POST /receivers/approve-order-receiver      # deprecated v1 handler, kept for pinned old requests
+POST /receivers/approve-order-receiver-v2   # active v2 handler
+```
+
+`workflow.orq` demonstrates the compatibility policy: `ValidateOrder` and `ApproveOrderReceiver` are deprecated but still generated, while the active flow uses `ValidateOrderV2` and `ApproveOrderReceiverV2`.
+
+It also acts as the OrqFlow feature showcase: typed entities/events/commands, aliases, relations, enum stability, receiver timeouts/idempotency, service cubes, cube retry policy, timer wait, receive wait, task blocks, exclusive and if/else gateways, edge annotations, colors, kill/finish terminals, deprecated declarations, version-pinned topics, and modeler layout.
+
+## Drive the Example
+
+Start the example first:
+
+```bash
+task example APPROVE=y
+```
+
+Then in another terminal run:
+
+```bash
+task demo
+```
+
+The demo checks runtime health/readiness, validates the OpenAPI endpoint, confirms invalid input is rejected, creates a manual approval request, waits for the `approve-order-receiver-v2` receive topic, sends approval payload, waits for completion, creates a straight-through request, cancels a request through the operator API, checks operator search/runtime/log endpoints, and prints `/api/v1/operator/topics` deprecation/safe-to-remove state.
+
+You can also run only the receiver backend:
+
+```bash
+go run ./examples/orders-mini
+```

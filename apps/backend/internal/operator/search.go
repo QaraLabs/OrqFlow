@@ -1,0 +1,142 @@
+package operator
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/samber/lo"
+)
+
+const (
+	DefaultPage     = 1
+	DefaultPageSize = 30
+	MaxPageSize     = 100
+)
+
+type SearchInput struct {
+	Tab             string
+	WorkflowVersion string
+	RequestSearch   string
+	ExecutionSearch string
+	Page            int
+	PageSize        int
+}
+
+type RequestsPage struct {
+	Items    []workflow.Request `json:"items"`
+	Total    int                `json:"total"`
+	Page     int                `json:"page"`
+	PageSize int                `json:"pageSize"`
+}
+
+func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
+	page := positive(input.Page, DefaultPage)
+	pageSize := positive(input.PageSize, DefaultPageSize)
+	if pageSize > MaxPageSize {
+		pageSize = MaxPageSize
+	}
+
+	requestSearch := strings.TrimSpace(strings.ToLower(input.RequestSearch))
+	executionSearch := strings.TrimSpace(strings.ToLower(input.ExecutionSearch))
+	filtered := lo.Filter(items, func(item workflow.Request, _ int) bool {
+		return MatchesVersion(item, input.WorkflowVersion) && MatchesTab(item, input.Tab) && MatchesSearch(item, requestSearch, executionSearch)
+	})
+	sort.SliceStable(filtered, func(i, j int) bool {
+		return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
+	})
+
+	start := (page - 1) * pageSize
+	if start > len(filtered) {
+		start = len(filtered)
+	}
+	end := start + pageSize
+	if end > len(filtered) {
+		end = len(filtered)
+	}
+	return RequestsPage{Items: filtered[start:end], Total: len(filtered), Page: page, PageSize: pageSize}
+}
+
+func MatchesVersion(request workflow.Request, version string) bool {
+	version = strings.TrimSpace(version)
+	return version == "" || version == "all" || request.WorkflowVersion == version
+}
+
+func MatchesTab(request workflow.Request, tab string) bool {
+	switch tab {
+	case "active":
+		return !IsTerminal(request)
+	case "incidents":
+		return request.Incident != nil || strings.HasPrefix(string(request.Status), "incident")
+	case "history":
+		return IsTerminal(request)
+	case "all", "":
+		return true
+	default:
+		return true
+	}
+}
+
+func MatchesSearch(request workflow.Request, requestSearch, executionSearch string) bool {
+	requestText := strings.ToLower(strings.Join([]string{
+		request.RequestID,
+		string(request.Status),
+		CurrentStep(request),
+		BusinessKey(request),
+	}, " "))
+	executionParts := make([]string, 0, len(request.ActiveExecutions)+len(request.Blocks))
+	for _, execution := range request.ActiveExecutions {
+		executionParts = append(executionParts, strings.Join([]string{execution.ExecutionID, execution.BlockID, string(execution.Status), execution.WaitingTopic}, " "))
+	}
+	for _, block := range request.Blocks {
+		executionParts = append(executionParts, strings.Join([]string{block.ExecutionID, block.BlockID, string(block.Status), block.WaitingTopic, block.LastError}, " "))
+	}
+	executionText := strings.ToLower(strings.Join(executionParts, " "))
+	return (requestSearch == "" || strings.Contains(requestText, requestSearch)) &&
+		(executionSearch == "" || strings.Contains(executionText, executionSearch))
+}
+
+func CurrentStep(request workflow.Request) string {
+	if request.Incident != nil {
+		return request.Incident.BlockID
+	}
+	if len(request.ActiveExecutions) > 0 {
+		return strings.Join(lo.Map(request.ActiveExecutions, func(execution workflow.ExecutionState, _ int) string {
+			return execution.BlockID
+		}), ", ")
+	}
+	for _, block := range request.Blocks {
+		if block.Status == workflow.BlockRuntimeStatusActive || block.Status == workflow.BlockRuntimeStatusWaiting {
+			return block.BlockID
+		}
+	}
+	if IsTerminal(request) {
+		return "finished"
+	}
+	return "pending"
+}
+
+func BusinessKey(request workflow.Request) string {
+	for _, key := range []string{"customer_id", "business_key", "order_id", "id"} {
+		value := request.Context[key]
+		switch typed := value.(type) {
+		case string:
+			return typed
+		case float64, int, int64:
+			return fmt.Sprint(typed)
+		}
+	}
+	return "n/a"
+}
+
+func IsTerminal(request workflow.Request) bool {
+	return request.Status == workflow.RequestStatusCompleted || request.Status == workflow.RequestStatusCancelled
+}
+
+func positive(value, fallback int) int {
+	if value < 1 {
+		return fallback
+	}
+	return value
+}

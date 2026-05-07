@@ -1,0 +1,19 @@
+# Optional local Postgres helper for OrqFlow.
+#
+# You do not need Docker for the default SQLite workflow.
+# Use this compose file only when ORQFLOW_STORAGE_DRIVER=postgres or when you want local
+# parity with server mode. The backend serve command expects the service name to remain
+# "postgres". The explicit port mapping keeps localhost:5432 working across Linux,
+# macOS, and Docker Desktop setups.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: orqflow
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - ./.orqflow/postgres:/var/lib/postgresql/data

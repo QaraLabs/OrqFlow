@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --background: 0 0% 100%;
+  --foreground: 222 47% 11%;
+  --card: 0 0% 100%;
+  --card-foreground: 222 47% 11%;
+  --primary: 217 91% 45%;
+  --primary-foreground: 210 40% 98%;
+  --secondary: 210 40% 96%;
+  --secondary-foreground: 222 47% 11%;
+  --muted: 210 40% 96%;
+  --muted-foreground: 215 16% 47%;
+  --accent: 210 40% 96%;
+  --accent-foreground: 222 47% 11%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 210 40% 98%;
+  --border: 214 32% 91%;
+  --input: 214 32% 91%;
+  --ring: 217 91% 45%;
+  --radius: 0.75rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: 223 34% 10%;
+  --foreground: 210 40% 98%;
+  --card: 223 28% 14%;
+  --card-foreground: 210 40% 98%;
+  --primary: 198 93% 60%;
+  --primary-foreground: 222 47% 11%;
+  --secondary: 217 24% 18%;
+  --secondary-foreground: 210 40% 96%;
+  --muted: 217 24% 18%;
+  --muted-foreground: 215 20% 65%;
+  --accent: 217 24% 18%;
+  --accent-foreground: 210 40% 98%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 210 40% 98%;
+  --border: 217 24% 22%;
+  --input: 217 24% 22%;
+  --ring: 198 93% 60%;
+}
+
+@layer base {
+  html {
+    @apply bg-background;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: Inter, system-ui, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    min-height: 100vh;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+input,
+textarea,
+select {
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  color-scheme: inherit;
+}

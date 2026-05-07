@@ -1,0 +1,19 @@
+{
+  "name": "orqflow",
+  "private": true,
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@10.17.0",
+  "scripts": {
+    "build": "task build",
+    "check": "task check",
+    "test": "task test",
+    "example": "run-p example:runtime example:worker example:web",
+    "example:runtime": "./bin/orqflow serve",
+    "example:worker": "go run ./examples/orders-mini",
+    "example:demo": "go run ./examples/orders-mini/cmd/run-demo",
+    "example:web": "pnpm --filter @orqflow/web dev"
+  },
+  "devDependencies": {
+    "npm-run-all2": "^8.0.4"
+  }
+}

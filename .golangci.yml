@@ -1,0 +1,17 @@
+run:
+  timeout: 5m
+
+issues:
+  exclude-dirs:
+    - tmp
+    - bin
+    - apps/web
+
+linters:
+  enable:
+    - gofmt
+    - goimports
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused

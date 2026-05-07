@@ -1,0 +1,711 @@
+package orqcontract
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+func ParseFile(path string) (*Document, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBytes(raw)
+}
+
+func ParseBytes(raw []byte) (*Document, error) {
+	doc := &Document{Options: map[string]string{}}
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	for lineNo := 1; scanner.Scan(); lineNo++ {
+		line := strings.TrimSpace(stripComment(scanner.Text()))
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "syntax") {
+			value, err := parseAssignment(line, "syntax")
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", lineNo, err)
+			}
+			doc.Syntax = value
+			continue
+		}
+		if strings.HasPrefix(line, "package") {
+			doc.Package = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(line, "package")), ";")
+			continue
+		}
+		if strings.HasPrefix(line, "option") {
+			name, value, err := parseOption(line)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", lineNo, err)
+			}
+			doc.Options[name] = value
+			continue
+		}
+		kind, name, ok := parseBlockHeader(line)
+		if !ok {
+			return nil, fmt.Errorf("line %d: unexpected statement %q", lineNo, line)
+		}
+		if kind == "alias" {
+			if err := applyBlock(doc, kind, name, nil); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		body, endLine, err := collectBody(scanner, lineNo)
+		if err != nil {
+			return nil, err
+		}
+		lineNo = endLine
+		if err := applyBlock(doc, kind, name, body); err != nil {
+			return nil, err
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+func stripComment(line string) string {
+	inString := false
+	for i := 0; i < len(line)-1; i++ {
+		if line[i] == '"' && (i == 0 || line[i-1] != '\\') {
+			inString = !inString
+		}
+		if !inString && line[i] == '/' && line[i+1] == '/' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func parseAssignment(line string, keyword string) (string, error) {
+	line = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(line, keyword)), ";")
+	parts := strings.SplitN(line, "=", 2)
+	if len(parts) != 2 {
+		return "", fmt.Errorf("expected %s assignment", keyword)
+	}
+	return strings.Trim(strings.TrimSpace(parts[1]), "\""), nil
+}
+
+func parseOption(line string) (string, string, error) {
+	line = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(line, "option")), ";")
+	parts := strings.SplitN(line, "=", 2)
+	if len(parts) != 2 {
+		return "", "", fmt.Errorf("expected option assignment")
+	}
+	return strings.TrimSpace(parts[0]), strings.Trim(strings.TrimSpace(parts[1]), "\""), nil
+}
+
+func parseBlockHeader(line string) (string, string, bool) {
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, "type") && strings.Contains(line, "=") {
+		return "alias", strings.TrimSpace(strings.TrimPrefix(line, "type")), true
+	}
+	if !strings.HasSuffix(line, "{") {
+		return "", "", false
+	}
+	line = strings.TrimSpace(strings.TrimSuffix(line, "{"))
+	parts := strings.Fields(line)
+	if len(parts) != 2 {
+		return "", "", false
+	}
+	switch parts[0] {
+	case "entity", "type", "event", "command", "enum", "receiver", "cube", "flow", "layout":
+		return parts[0], parts[1], true
+	default:
+		return "", "", false
+	}
+}
+
+func collectBody(scanner *bufio.Scanner, startLine int) ([]string, int, error) {
+	var body []string
+	lineNo := startLine
+	depth := 1
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(stripComment(scanner.Text()))
+		if line == "" {
+			continue
+		}
+		depth += strings.Count(line, "{")
+		depth -= strings.Count(line, "}")
+		if depth == 0 {
+			return body, lineNo, nil
+		}
+		body = append(body, line)
+	}
+	return nil, lineNo, fmt.Errorf("line %d: unterminated block", startLine)
+}
+
+func applyBlock(doc *Document, kind, name string, body []string) error {
+	switch kind {
+	case "alias":
+		alias, err := parseAlias(name)
+		if err != nil {
+			return err
+		}
+		doc.Aliases = append(doc.Aliases, alias)
+	case "entity", "type", "event", "command":
+		st, err := parseStruct(StructKind(kind), name, body)
+		if err != nil {
+			return err
+		}
+		doc.Structs = append(doc.Structs, st)
+	case "enum":
+		enum, err := parseEnum(name, body)
+		if err != nil {
+			return err
+		}
+		doc.Enums = append(doc.Enums, enum)
+	case "receiver":
+		receiver, err := parseReceiver(name, body)
+		if err != nil {
+			return err
+		}
+		doc.Receivers = append(doc.Receivers, receiver)
+	case "cube":
+		cube, err := parseCube(name, body)
+		if err != nil {
+			return err
+		}
+		doc.Cubes = append(doc.Cubes, cube)
+	case "flow":
+		flow, err := parseFlow(name, body)
+		if err != nil {
+			return err
+		}
+		doc.Flows = append(doc.Flows, flow)
+	case "layout":
+		layout, err := parseLayout(name, body)
+		if err != nil {
+			return err
+		}
+		doc.Layouts = append(doc.Layouts, layout)
+	}
+	return nil
+}
+
+func parseAlias(line string) (Alias, error) {
+	line = strings.TrimSuffix(line, ";")
+	parts := strings.SplitN(line, "=", 2)
+	if len(parts) != 2 {
+		return Alias{}, fmt.Errorf("invalid type alias")
+	}
+	return Alias{Name: strings.TrimSpace(parts[0]), TargetType: parseTypeRef(stripAttributes(parts[1]))}, nil
+}
+
+func parseStruct(kind StructKind, name string, body []string) (Struct, error) {
+	st := Struct{Kind: kind, Name: name}
+	for _, line := range body {
+		line = strings.TrimSuffix(line, ";")
+		if deprecated, ok, err := parseDeprecatedLine(line); ok || err != nil {
+			if err != nil {
+				return Struct{}, err
+			}
+			st.Deprecated = deprecated
+			continue
+		}
+		if strings.HasPrefix(line, "relation ") {
+			relation, err := parseRelation(strings.TrimSpace(strings.TrimPrefix(line, "relation ")))
+			if err != nil {
+				return Struct{}, err
+			}
+			st.Relations = append(st.Relations, relation)
+			continue
+		}
+		field, err := parseField(line)
+		if err != nil {
+			return Struct{}, err
+		}
+		st.Fields = append(st.Fields, field)
+	}
+	return st, nil
+}
+
+func parseField(line string) (Field, error) {
+	attrs := parseAttributes(line)
+	line = stripAttributes(line)
+	parts := strings.SplitN(line, ":", 2)
+	if len(parts) != 2 {
+		return Field{}, fmt.Errorf("invalid field %q", line)
+	}
+	name := strings.TrimSpace(parts[0])
+	typed := strings.SplitN(parts[1], "=", 2)
+	if len(typed) != 2 {
+		return Field{}, fmt.Errorf("field %s must have numeric tag", name)
+	}
+	tag, err := strconv.Atoi(strings.TrimSpace(typed[1]))
+	if err != nil {
+		return Field{}, fmt.Errorf("field %s has invalid tag: %w", name, err)
+	}
+	return Field{Name: name, Type: parseTypeRef(typed[0]), Tag: tag, Attributes: attrs, Deprecated: deprecatedReason(attrs)}, nil
+}
+
+func parseRelation(line string) (Relation, error) {
+	parts := strings.SplitN(line, " by ", 2)
+	if len(parts) != 2 {
+		return Relation{}, fmt.Errorf("relation must contain by")
+	}
+	left := strings.SplitN(parts[0], ":", 2)
+	if len(left) != 2 {
+		return Relation{}, fmt.Errorf("relation must have name and target")
+	}
+	join := strings.SplitN(parts[1], " -> ", 2)
+	if len(join) != 2 {
+		return Relation{}, fmt.Errorf("relation must contain ->")
+	}
+	remote := strings.SplitN(strings.TrimSpace(join[1]), ".", 2)
+	if len(remote) != 2 {
+		return Relation{}, fmt.Errorf("relation remote side must be Type.field")
+	}
+	return Relation{
+		Name:        strings.TrimSpace(left[0]),
+		Target:      parseTypeRef(left[1]),
+		LocalField:  strings.TrimSpace(join[0]),
+		RemoteType:  strings.TrimSpace(remote[0]),
+		RemoteField: strings.TrimSpace(remote[1]),
+	}, nil
+}
+
+func parseEnum(name string, body []string) (Enum, error) {
+	enum := Enum{Name: name}
+	for _, line := range body {
+		line = strings.TrimSuffix(line, ";")
+		if deprecated, ok, err := parseDeprecatedLine(line); ok || err != nil {
+			if err != nil {
+				return Enum{}, err
+			}
+			enum.Deprecated = deprecated
+			continue
+		}
+		attrs := parseAttributes(line)
+		line = stripAttributes(line)
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) != 2 {
+			return Enum{}, fmt.Errorf("invalid enum value %q", line)
+		}
+		value, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+		if err != nil {
+			return Enum{}, err
+		}
+		enum.Values = append(enum.Values, EnumValue{Name: strings.TrimSpace(parts[0]), Value: value, Deprecated: deprecatedReason(attrs)})
+	}
+	return enum, nil
+}
+
+func parseReceiver(name string, body []string) (Receiver, error) {
+	receiver := Receiver{Name: name}
+	for _, line := range body {
+		line = strings.TrimSuffix(line, ";")
+		switch {
+		case strings.HasPrefix(line, "@deprecated"):
+			deprecated, _, err := parseDeprecatedLine(line)
+			if err != nil {
+				return Receiver{}, err
+			}
+			receiver.Deprecated = deprecated
+		case strings.HasPrefix(line, "accepts "):
+			receiver.Accepts = strings.TrimSpace(strings.TrimPrefix(line, "accepts "))
+		case strings.HasPrefix(line, "returns "):
+			receiver.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
+		case strings.HasPrefix(line, "emits "):
+			receiver.Emits = append(receiver.Emits, strings.TrimSpace(strings.TrimPrefix(line, "emits ")))
+		case strings.HasPrefix(line, "idempotency_key"):
+			value, err := parseAssignment(line, "idempotency_key")
+			if err != nil {
+				return Receiver{}, err
+			}
+			receiver.IdempotencyKey = value
+		case strings.HasPrefix(line, "timeout"):
+			value, err := parseAssignment(line, "timeout")
+			if err != nil {
+				return Receiver{}, err
+			}
+			receiver.Timeout = value
+		default:
+			return Receiver{}, fmt.Errorf("invalid receiver statement %q", line)
+		}
+	}
+	return receiver, nil
+}
+
+func parseCube(name string, body []string) (Cube, error) {
+	cube := Cube{Name: name}
+	for index := 0; index < len(body); index++ {
+		line := body[index]
+		line = strings.TrimSuffix(line, ";")
+		switch {
+		case strings.HasPrefix(line, "@deprecated"):
+			deprecated, _, err := parseDeprecatedLine(line)
+			if err != nil {
+				return Cube{}, err
+			}
+			cube.Deprecated = deprecated
+		case strings.HasPrefix(line, "input "):
+			cube.Input = strings.TrimSpace(strings.TrimPrefix(line, "input "))
+		case strings.HasPrefix(line, "output "):
+			cube.Output = strings.TrimSpace(strings.TrimPrefix(line, "output "))
+		case strings.HasPrefix(line, "uses "):
+			cube.Uses = append(cube.Uses, strings.TrimSpace(strings.TrimPrefix(line, "uses ")))
+		case strings.HasPrefix(line, "error "):
+			cube.Errors = append(cube.Errors, strings.TrimSpace(strings.TrimPrefix(line, "error ")))
+		case line == "retry {":
+			retry, nextIndex, err := parseRetryPolicy(body, index)
+			if err != nil {
+				return Cube{}, err
+			}
+			cube.Retry = retry
+			index = nextIndex
+		default:
+			return Cube{}, fmt.Errorf("invalid cube statement %q", line)
+		}
+	}
+	return cube, nil
+}
+
+func parseRetryPolicy(body []string, index int) (*RetryPolicy, int, error) {
+	policy := &RetryPolicy{}
+	for index++; index < len(body); index++ {
+		line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
+		if line == "}" {
+			return policy, index, nil
+		}
+		switch {
+		case strings.HasPrefix(line, "max_attempts"):
+			value, err := parseAssignment(line, "max_attempts")
+			if err != nil {
+				return nil, index, err
+			}
+			attempts, err := strconv.Atoi(value)
+			if err != nil {
+				return nil, index, fmt.Errorf("retry max_attempts must be numeric: %w", err)
+			}
+			policy.MaxAttempts = attempts
+		case strings.HasPrefix(line, "backoff"):
+			value, err := parseAssignment(line, "backoff")
+			if err != nil {
+				return nil, index, err
+			}
+			policy.Backoff = value
+		default:
+			return nil, index, fmt.Errorf("invalid retry statement %q", line)
+		}
+	}
+	return nil, index, fmt.Errorf("retry policy is unterminated")
+}
+
+func parseFlow(name string, body []string) (Flow, error) {
+	flow := Flow{Name: name}
+	for index := 0; index < len(body); index++ {
+		line := body[index]
+		line = strings.TrimSuffix(line, ";")
+		switch {
+		case strings.HasPrefix(line, "@deprecated"):
+			deprecated, _, err := parseDeprecatedLine(line)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Deprecated = deprecated
+		case strings.HasPrefix(line, "receive "):
+			receiveLine := strings.TrimSpace(strings.TrimPrefix(line, "receive "))
+			receiveLine, color := parseFlowColor(receiveLine)
+			receiveLine, next, note, err := parseFlowTarget(receiveLine)
+			if err != nil {
+				return Flow{}, err
+			}
+			parts := strings.SplitN(receiveLine, "=", 2)
+			if len(parts) == 1 {
+				flow.Receiver = receiveLine
+				continue
+			}
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: "receive", Receiver: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
+		case strings.HasPrefix(line, "step "):
+			stepLine := strings.TrimSpace(strings.TrimPrefix(line, "step "))
+			stepLine, color := parseFlowColor(stepLine)
+			stepLine, next, note, err := parseFlowTarget(stepLine)
+			if err != nil {
+				return Flow{}, err
+			}
+			parts := strings.SplitN(stepLine, "=", 2)
+			if len(parts) != 2 {
+				return Flow{}, fmt.Errorf("invalid flow step %q", line)
+			}
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: "service", Cube: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
+		case strings.HasPrefix(line, "task "):
+			taskLine, color := parseFlowColor(strings.TrimSpace(strings.TrimPrefix(line, "task ")))
+			taskLine, next, note, err := parseFlowTarget(taskLine)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(taskLine), Kind: "task", Color: color, Next: next, Note: note})
+		case strings.HasPrefix(line, "timer "):
+			timerLine := strings.TrimSpace(strings.TrimPrefix(line, "timer "))
+			timerLine, color := parseFlowColor(timerLine)
+			timerLine, next, note, err := parseFlowTarget(timerLine)
+			if err != nil {
+				return Flow{}, err
+			}
+			parts := strings.SplitN(timerLine, "=", 2)
+			if len(parts) != 2 {
+				return Flow{}, fmt.Errorf("invalid timer step %q", line)
+			}
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: "timer", Duration: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
+		case strings.HasPrefix(line, "kill "):
+			killLine, color := parseFlowColor(strings.TrimSpace(strings.TrimPrefix(line, "kill ")))
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(killLine), Kind: "kill", Color: color})
+		case strings.HasPrefix(line, "finish "):
+			finishLine, color := parseFlowColor(strings.TrimSpace(strings.TrimPrefix(line, "finish ")))
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(finishLine), Kind: "finish", Color: color})
+		case strings.HasPrefix(line, "exclusive "):
+			step, nextIndex, err := parseExclusiveFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "if "):
+			step, nextIndex, err := parseIfFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "returns "):
+			flow.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
+		default:
+			return Flow{}, fmt.Errorf("invalid flow statement %q", line)
+		}
+	}
+	return flow, nil
+}
+
+func parseExclusiveFlowStep(body []string, index int) (FlowStep, int, error) {
+	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], "exclusive "), "{"))
+	header, color := parseFlowColor(header)
+	name := strings.TrimSpace(header)
+	if name == "" {
+		return FlowStep{}, index, fmt.Errorf("exclusive gateway requires a name")
+	}
+	step := FlowStep{Name: name, Kind: "exclusive_gateway", Color: color}
+	for index++; index < len(body); index++ {
+		line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
+		if line == "}" {
+			return step, index, nil
+		}
+		route, err := parseRouteLine(line)
+		if err != nil {
+			return FlowStep{}, index, err
+		}
+		step.Routes = append(step.Routes, route)
+	}
+	return FlowStep{}, index, fmt.Errorf("exclusive gateway %s is unterminated", name)
+}
+
+func parseIfFlowStep(body []string, index int) (FlowStep, int, error) {
+	header := strings.TrimSpace(body[index])
+	condition := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(header, "if "), "{"))
+	if condition == "" {
+		return FlowStep{}, index, fmt.Errorf("if requires a condition")
+	}
+	step := FlowStep{Name: fmt.Sprintf("if_%d", index+1), Kind: "exclusive_gateway"}
+	index++
+	if index >= len(body) {
+		return FlowStep{}, index, fmt.Errorf("if is unterminated")
+	}
+	line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
+	ifRoute, err := parseArrowRoute(line)
+	if err != nil {
+		return FlowStep{}, index, err
+	}
+	ifRoute.Condition = condition
+	step.Routes = append(step.Routes, ifRoute)
+	index++
+	if index >= len(body) || strings.TrimSpace(body[index]) != "} else {" {
+		return FlowStep{}, index, fmt.Errorf("if must use '} else {' with a default route")
+	}
+	index++
+	if index >= len(body) {
+		return FlowStep{}, index, fmt.Errorf("else is unterminated")
+	}
+	elseLine := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
+	elseRoute, err := parseArrowRoute(elseLine)
+	if err != nil {
+		return FlowStep{}, index, err
+	}
+	elseRoute.IsDefault = true
+	step.Routes = append(step.Routes, elseRoute)
+	index++
+	if index >= len(body) || strings.TrimSpace(body[index]) != "}" {
+		return FlowStep{}, index, fmt.Errorf("else block is unterminated")
+	}
+	return step, index, nil
+}
+
+func parseRouteLine(line string) (FlowRoute, error) {
+	if strings.HasPrefix(line, "when ") {
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "when "))
+		parts := strings.SplitN(raw, " -> ", 2)
+		if len(parts) != 2 {
+			return FlowRoute{}, fmt.Errorf("route %q must use 'when <condition> -> <target>'", line)
+		}
+		route, err := parseTargetAndNote(parts[1])
+		if err != nil {
+			return FlowRoute{}, err
+		}
+		route.Condition = strings.TrimSpace(parts[0])
+		return route, nil
+	}
+	if strings.HasPrefix(line, "default -> ") {
+		route, err := parseTargetAndNote(strings.TrimSpace(strings.TrimPrefix(line, "default -> ")))
+		if err != nil {
+			return FlowRoute{}, err
+		}
+		route.IsDefault = true
+		return route, nil
+	}
+	if strings.HasPrefix(line, "-> ") {
+		return parseArrowRoute(line)
+	}
+	return FlowRoute{}, fmt.Errorf("invalid route statement %q", line)
+}
+
+func parseArrowRoute(line string) (FlowRoute, error) {
+	if !strings.HasPrefix(line, "-> ") {
+		return FlowRoute{}, fmt.Errorf("route %q must use '-> <target>'", line)
+	}
+	return parseTargetAndNote(strings.TrimSpace(strings.TrimPrefix(line, "-> ")))
+}
+
+func parseTargetAndNote(raw string) (FlowRoute, error) {
+	route := FlowRoute{}
+	parts := strings.SplitN(raw, " note ", 2)
+	route.Target = strings.TrimSpace(parts[0])
+	if route.Target == "" {
+		return FlowRoute{}, fmt.Errorf("route target is required")
+	}
+	if len(parts) == 2 {
+		route.Annotation = strings.Trim(strings.TrimSpace(parts[1]), "\"")
+	}
+	return route, nil
+}
+
+func parseFlowTarget(line string) (string, string, string, error) {
+	parts := strings.SplitN(line, " -> ", 2)
+	if len(parts) == 1 {
+		return strings.TrimSpace(line), "", "", nil
+	}
+	route, err := parseTargetAndNote(parts[1])
+	if err != nil {
+		return "", "", "", err
+	}
+	return strings.TrimSpace(parts[0]), route.Target, route.Annotation, nil
+}
+
+func parseFlowColor(line string) (string, string) {
+	parts := strings.Fields(line)
+	for index := 0; index < len(parts)-1; index++ {
+		if parts[index] == "color" {
+			withoutColor := append([]string{}, parts[:index]...)
+			withoutColor = append(withoutColor, parts[index+2:]...)
+			return strings.Join(withoutColor, " "), parts[index+1]
+		}
+	}
+	return line, ""
+}
+
+func parseLayout(name string, body []string) (Layout, error) {
+	layout := Layout{Flow: name}
+	for _, line := range body {
+		line = strings.TrimSuffix(line, ";")
+		if !strings.HasPrefix(line, "block ") {
+			return Layout{}, fmt.Errorf("invalid layout statement %q", line)
+		}
+		parts := strings.SplitN(strings.TrimSpace(strings.TrimPrefix(line, "block ")), " at ", 2)
+		if len(parts) != 2 {
+			return Layout{}, fmt.Errorf("layout block must use 'block <id> at <x>,<y>'")
+		}
+		coords := strings.SplitN(parts[1], ",", 2)
+		if len(coords) != 2 {
+			return Layout{}, fmt.Errorf("layout block %s must use x,y coordinates", strings.TrimSpace(parts[0]))
+		}
+		x, err := strconv.Atoi(strings.TrimSpace(coords[0]))
+		if err != nil {
+			return Layout{}, fmt.Errorf("layout block %s has invalid x coordinate: %w", strings.TrimSpace(parts[0]), err)
+		}
+		y, err := strconv.Atoi(strings.TrimSpace(coords[1]))
+		if err != nil {
+			return Layout{}, fmt.Errorf("layout block %s has invalid y coordinate: %w", strings.TrimSpace(parts[0]), err)
+		}
+		layout.Blocks = append(layout.Blocks, LayoutBlock{BlockID: strings.TrimSpace(parts[0]), X: x, Y: y})
+	}
+	return layout, nil
+}
+
+func parseTypeRef(raw string) TypeRef {
+	raw = strings.TrimSpace(stripAttributes(raw))
+	ref := TypeRef{Name: raw}
+	if strings.HasSuffix(raw, "[]") {
+		ref.Repeated = true
+		ref.Name = strings.TrimSpace(strings.TrimSuffix(raw, "[]"))
+	}
+	if strings.HasPrefix(raw, "[]") {
+		ref.Repeated = true
+		ref.Name = strings.TrimSpace(strings.TrimPrefix(raw, "[]"))
+	}
+	return ref
+}
+
+func stripAttributes(line string) string {
+	idx := strings.Index(line, " @")
+	if idx == -1 {
+		return strings.TrimSpace(line)
+	}
+	return strings.TrimSpace(line[:idx])
+}
+
+func parseAttributes(line string) []string {
+	var attrs []string
+	for _, part := range strings.Split(line, "@")[1:] {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		attrs = append(attrs, strings.TrimSuffix(part, ";"))
+	}
+	return attrs
+}
+
+func parseDeprecatedLine(line string) (string, bool, error) {
+	line = strings.TrimSpace(strings.TrimSuffix(line, ";"))
+	if !strings.HasPrefix(line, "@deprecated") {
+		return "", false, nil
+	}
+	return deprecatedReason([]string{strings.TrimPrefix(line, "@")}), true, nil
+}
+
+func deprecatedReason(attrs []string) string {
+	for _, attr := range attrs {
+		attr = strings.TrimSpace(attr)
+		if attr == "deprecated" {
+			return "deprecated"
+		}
+		if !strings.HasPrefix(attr, "deprecated(") || !strings.HasSuffix(attr, ")") {
+			continue
+		}
+		body := strings.TrimSuffix(strings.TrimPrefix(attr, "deprecated("), ")")
+		if body == "" {
+			return "deprecated"
+		}
+		parts := strings.SplitN(body, "=", 2)
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) != "reason" {
+			return strings.Trim(strings.TrimSpace(body), "\"")
+		}
+		return strings.Trim(strings.TrimSpace(parts[1]), "\"")
+	}
+	return ""
+}
