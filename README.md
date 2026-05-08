@@ -20,6 +20,7 @@ task example APPROVE=y
 - go-task 3.x, exposed as the `task` command.
 - golangci-lint for the full `task check` quality gate.
 - gofumpt and gci for `task fmt`.
+- protoc plus `protoc-gen-go`, `protoc-gen-go-grpc`, `protoc-gen-grpc-gateway`, and `protoc-gen-openapiv2` for generated contract transports.
 
 Optional tools:
 
@@ -64,6 +65,7 @@ The committed example lives in `examples/orders-mini`:
 
 - Workflow contract: `examples/orders-mini/workflow.orq`
 - Generated Go code: `examples/orders-mini/gen/ordersv1`
+- Generated gRPC, HTTP gateway, and Swagger artifacts: `examples/orders-mini/gen/ordersv1/rpc`
 - Receiver backend: `examples/orders-mini/backend.go`
 - API demo driver: `examples/orders-mini/cmd/run-demo`
 - Version pinning demo driver: `examples/orders-mini/cmd/version-demo`

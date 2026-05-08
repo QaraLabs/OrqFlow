@@ -34,6 +34,8 @@ Internal tasks start with `_` and are intentionally hidden from `task --list`.
 ./bin/orqflow serve
 ```
 
+`orqc generate` writes the native Go package plus a `rpc/` subpackage with protobuf, gRPC, grpc-gateway, and Swagger output. The generation path requires `protoc` and the Go/gRPC/gateway/OpenAPI protobuf plugins on `PATH`.
+
 ## Example Session
 
 `task example` copies `.env.example` to `.env`, copies `examples/orders-mini/workflow.orq` to root `workflow.orq`, removes `.orqflow`, and starts the example through `npm-run-all2`. If local runtime files already exist, it asks for confirmation before overwriting them. Use `task example APPROVE=y` to skip the prompt.

@@ -34,7 +34,16 @@ option sdk = "go";
 option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1";
 ```
 
-The generator writes types, receiver interfaces, HTTP client helpers, and server registration helpers under the selected `--out` directory.
+The generator writes native Go types, receiver interfaces, the existing JSON HTTP client/server helpers, and a protobuf transport subpackage under the selected `--out` directory. The protobuf subpackage contains `contract.proto`, generated gRPC code, a grpc-gateway reverse proxy, and `contract.swagger.json`.
+
+Generated receiver servers expose:
+
+- legacy JSON routes such as `POST /receivers/create-order-receiver`;
+- unary gRPC methods on a generated receiver service, with reflection enabled by `NewGRPCServer`;
+- HTTP/JSON gateway routes using the same receiver paths;
+- Swagger JSON served by the generated gateway helper at `/swagger.json`.
+
+The first transport implementation uses standard `google.golang.org/grpc` plus `grpc-gateway`. ConnectRPC can be added later from the same generated `.proto` if browser/gRPC-Web clients become a primary target.
 
 Deprecated declarations are still generated. Generated Go symbols include `Deprecated:` comments so existing backend handlers remain registered while operators drain old pinned requests.
 

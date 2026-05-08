@@ -310,7 +310,13 @@ tasks:
         bash -uc '
           hash="$(git ls-files --cached --others --exclude-standard --deduplicate {{.EXAMPLE_WORKFLOW}} packages/go/orqcontract packages/go/orqgen cmd/orqc go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
           stamp="{{.BUILD_STATE}}/contracts-generate.sha256";
-          if [ -f "{{.EXAMPLE_GEN}}/ordersv1/contract.gen.go" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
+          if [ -f "{{.EXAMPLE_GEN}}/ordersv1/contract.gen.go" ] &&
+             [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.proto" ] &&
+             [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.pb.go" ] &&
+             [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract_grpc.pb.go" ] &&
+             [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.pb.gw.go" ] &&
+             [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.swagger.json" ] &&
+             [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
             echo "example contract code is up to date";
           else
             {{.BIN}}/orqc generate --in {{.EXAMPLE_WORKFLOW}} --out {{.EXAMPLE_GEN}} && printf "%s" "${hash}" > "${stamp}";

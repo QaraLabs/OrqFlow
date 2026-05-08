@@ -6,6 +6,7 @@ Self-contained OrqFlow example with a workflow contract, generated Go package, a
 
 - `workflow.orq`: source `.orq` workflow contract.
 - `gen/ordersv1`: generated Go SDK/server/types package.
+- `gen/ordersv1/rpc`: generated protobuf, gRPC, grpc-gateway, and Swagger artifacts.
 - `backend.go`: receiver backend using the generated package.
 - `cmd/run-demo`: Go API driver that creates requests and moves them through the workflow.
 
@@ -30,6 +31,8 @@ POST /receivers/create-order-receiver
 POST /receivers/approve-order-receiver      # deprecated v1 handler, kept for pinned old requests
 POST /receivers/approve-order-receiver-v2   # active v2 handler
 ```
+
+The same generated package can register a gRPC receiver service with reflection through `server.NewGRPCServer()` and create a grpc-gateway handler with `ordersv1.NewGateway(ctx, grpcEndpoint)`. The gateway preserves the receiver HTTP paths and serves generated Swagger JSON at `/swagger.json`.
 
 `workflow.orq` demonstrates the compatibility policy: `ValidateOrder` and `ApproveOrderReceiver` are deprecated but still generated, while the active flow uses `ValidateOrderV2` and `ApproveOrderReceiverV2`.
 

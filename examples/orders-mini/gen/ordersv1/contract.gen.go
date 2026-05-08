@@ -5,10 +5,21 @@ package ordersv1
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+
+	rpc "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1/rpc"
+	gatewayruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/reflection"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type UUID string
@@ -379,4 +390,302 @@ func (s *Server) handleApproveOrderReceiverV2(w http.ResponseWriter, r *http.Req
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+//go:embed rpc/contract.swagger.json
+var swaggerJSON []byte
+
+type GRPCServerConfig struct {
+	ServerOptions []grpc.ServerOption
+	Reflection    bool
+}
+
+func DefaultGRPCServerConfig() GRPCServerConfig {
+	return GRPCServerConfig{Reflection: true}
+}
+
+func (s *Server) NewGRPCServer(configs ...GRPCServerConfig) *grpc.Server {
+	config := DefaultGRPCServerConfig()
+	if len(configs) > 0 {
+		config = configs[0]
+	}
+	server := grpc.NewServer(config.ServerOptions...)
+	s.RegisterGRPC(server)
+	if config.Reflection {
+		reflection.Register(server)
+	}
+	return server
+}
+
+func (s *Server) RegisterGRPC(registrar grpc.ServiceRegistrar) {
+	rpc.RegisterOrdersReceiverServiceServer(registrar, grpcReceiverServer{server: s})
+}
+
+type grpcReceiverServer struct {
+	rpc.UnimplementedOrdersReceiverServiceServer
+	server *Server
+}
+
+func (s grpcReceiverServer) CreateOrder(ctx context.Context, input *rpc.CreateOrder) (*rpc.OrderCreated, error) {
+	if s.server.createOrderReceiver == nil {
+		return nil, fmt.Errorf("receiver is not registered")
+	}
+	out, err := s.server.createOrderReceiver.HandleCreateOrder(ctx, fromRPCCreateOrder(input))
+	if err != nil {
+		return nil, err
+	}
+	return toRPCOrderCreated(out), nil
+}
+
+func (s grpcReceiverServer) ApproveOrder(ctx context.Context, input *rpc.ApproveOrder) (*rpc.OrderCreated, error) {
+	if s.server.approveOrderReceiver == nil {
+		return nil, fmt.Errorf("receiver is not registered")
+	}
+	out, err := s.server.approveOrderReceiver.HandleApproveOrder(ctx, fromRPCApproveOrder(input))
+	if err != nil {
+		return nil, err
+	}
+	return toRPCOrderCreated(out), nil
+}
+
+func (s grpcReceiverServer) ApproveOrderReceiverV2(ctx context.Context, input *rpc.ApproveOrderV2) (*emptypb.Empty, error) {
+	if s.server.approveOrderReceiverV2 == nil {
+		return nil, fmt.Errorf("receiver is not registered")
+	}
+	if err := s.server.approveOrderReceiverV2.HandleApproveOrderReceiverV2(ctx, fromRPCApproveOrderV2(input)); err != nil {
+		return nil, err
+	}
+	if err := grpc.SetHeader(ctx, metadata.Pairs("x-http-code", "204")); err != nil {
+		return nil, err
+	}
+	return &emptypb.Empty{}, nil
+}
+
+func NewGateway(ctx context.Context, endpoint string, options ...gatewayruntime.ServeMuxOption) (http.Handler, error) {
+	muxOptions := append([]gatewayruntime.ServeMuxOption{gatewayruntime.WithForwardResponseOption(forwardResponseStatus)}, options...)
+	mux := gatewayruntime.NewServeMux(muxOptions...)
+	if err := rpc.RegisterOrdersReceiverServiceHandlerFromEndpoint(ctx, mux, endpoint, []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}); err != nil {
+		return nil, err
+	}
+	root := http.NewServeMux()
+	root.HandleFunc("/swagger.json", ServeSwagger)
+	root.Handle("/", mux)
+	return root, nil
+}
+
+func ServeSwagger(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(swaggerJSON)
+}
+
+func forwardResponseStatus(ctx context.Context, w http.ResponseWriter, _ proto.Message) error {
+	metadata, ok := gatewayruntime.ServerMetadataFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	values := metadata.HeaderMD.Get("x-http-code")
+	if len(values) == 0 {
+		return nil
+	}
+	code, err := strconv.Atoi(values[0])
+	if err != nil {
+		return err
+	}
+	delete(metadata.HeaderMD, "x-http-code")
+	delete(w.Header(), "Grpc-Metadata-X-Http-Code")
+	w.WriteHeader(code)
+	return nil
+}
+
+func toRPCCreateOrderItemsSlice(values []CreateOrderItem) []*rpc.CreateOrderItem {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]*rpc.CreateOrderItem, 0, len(values))
+	for _, value := range values {
+		out = append(out, toRPCCreateOrderItem(value))
+	}
+	return out
+}
+
+func fromRPCCreateOrderItemsSlice(values []*rpc.CreateOrderItem) []CreateOrderItem {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]CreateOrderItem, 0, len(values))
+	for _, value := range values {
+		out = append(out, fromRPCCreateOrderItem(value))
+	}
+	return out
+}
+
+func toRPCCustomer(value Customer) *rpc.Customer {
+	return &rpc.Customer{
+		Id:    string(value.Id),
+		Email: string(value.Email),
+		Name:  string(value.Name),
+	}
+}
+
+func fromRPCCustomer(value *rpc.Customer) Customer {
+	if value == nil {
+		return Customer{}
+	}
+	return Customer{
+		Id:    UUID(value.GetId()),
+		Email: value.GetEmail(),
+		Name:  value.GetName(),
+	}
+}
+
+func toRPCProduct(value Product) *rpc.Product {
+	return &rpc.Product{
+		Id:    string(value.Id),
+		Sku:   string(value.Sku),
+		Title: string(value.Title),
+	}
+}
+
+func fromRPCProduct(value *rpc.Product) Product {
+	if value == nil {
+		return Product{}
+	}
+	return Product{
+		Id:    UUID(value.GetId()),
+		Sku:   value.GetSku(),
+		Title: value.GetTitle(),
+	}
+}
+
+func toRPCOrder(value Order) *rpc.Order {
+	return &rpc.Order{
+		Id:         string(value.Id),
+		CustomerId: string(value.CustomerId),
+		Status:     rpc.OrderStatus(value.Status),
+		Total:      string(value.Total),
+	}
+}
+
+func fromRPCOrder(value *rpc.Order) Order {
+	if value == nil {
+		return Order{}
+	}
+	return Order{
+		Id:         UUID(value.GetId()),
+		CustomerId: UUID(value.GetCustomerId()),
+		Status:     OrderStatus(value.GetStatus()),
+		Total:      Money(value.GetTotal()),
+	}
+}
+
+func toRPCOrderItem(value OrderItem) *rpc.OrderItem {
+	return &rpc.OrderItem{
+		Id:        string(value.Id),
+		OrderId:   string(value.OrderId),
+		ProductId: string(value.ProductId),
+		Quantity:  value.Quantity,
+		Price:     string(value.Price),
+	}
+}
+
+func fromRPCOrderItem(value *rpc.OrderItem) OrderItem {
+	if value == nil {
+		return OrderItem{}
+	}
+	return OrderItem{
+		Id:        UUID(value.GetId()),
+		OrderId:   UUID(value.GetOrderId()),
+		ProductId: UUID(value.GetProductId()),
+		Quantity:  value.GetQuantity(),
+		Price:     Money(value.GetPrice()),
+	}
+}
+
+func toRPCOrderCreated(value OrderCreated) *rpc.OrderCreated {
+	return &rpc.OrderCreated{
+		OrderId:    string(value.OrderId),
+		CustomerId: string(value.CustomerId),
+		Total:      string(value.Total),
+	}
+}
+
+func fromRPCOrderCreated(value *rpc.OrderCreated) OrderCreated {
+	if value == nil {
+		return OrderCreated{}
+	}
+	return OrderCreated{
+		OrderId:    UUID(value.GetOrderId()),
+		CustomerId: UUID(value.GetCustomerId()),
+		Total:      Money(value.GetTotal()),
+	}
+}
+
+func toRPCCreateOrder(value CreateOrder) *rpc.CreateOrder {
+	return &rpc.CreateOrder{
+		CustomerId: string(value.CustomerId),
+		Items:      toRPCCreateOrderItemsSlice(value.Items),
+	}
+}
+
+func fromRPCCreateOrder(value *rpc.CreateOrder) CreateOrder {
+	if value == nil {
+		return CreateOrder{}
+	}
+	return CreateOrder{
+		CustomerId: UUID(value.GetCustomerId()),
+		Items:      fromRPCCreateOrderItemsSlice(value.GetItems()),
+	}
+}
+
+func toRPCApproveOrder(value ApproveOrder) *rpc.ApproveOrder {
+	return &rpc.ApproveOrder{
+		ApprovedBy: string(value.ApprovedBy),
+		Comment:    string(value.Comment),
+	}
+}
+
+func fromRPCApproveOrder(value *rpc.ApproveOrder) ApproveOrder {
+	if value == nil {
+		return ApproveOrder{}
+	}
+	return ApproveOrder{
+		ApprovedBy: UUID(value.GetApprovedBy()),
+		Comment:    value.GetComment(),
+	}
+}
+
+func toRPCApproveOrderV2(value ApproveOrderV2) *rpc.ApproveOrderV2 {
+	return &rpc.ApproveOrderV2{
+		ApprovedBy: string(value.ApprovedBy),
+		Approved:   value.Approved,
+		Comment:    string(value.Comment),
+	}
+}
+
+func fromRPCApproveOrderV2(value *rpc.ApproveOrderV2) ApproveOrderV2 {
+	if value == nil {
+		return ApproveOrderV2{}
+	}
+	return ApproveOrderV2{
+		ApprovedBy: UUID(value.GetApprovedBy()),
+		Approved:   value.GetApproved(),
+		Comment:    value.GetComment(),
+	}
+}
+
+func toRPCCreateOrderItem(value CreateOrderItem) *rpc.CreateOrderItem {
+	return &rpc.CreateOrderItem{
+		ProductId: string(value.ProductId),
+		Quantity:  value.Quantity,
+	}
+}
+
+func fromRPCCreateOrderItem(value *rpc.CreateOrderItem) CreateOrderItem {
+	if value == nil {
+		return CreateOrderItem{}
+	}
+	return CreateOrderItem{
+		ProductId: UUID(value.GetProductId()),
+		Quantity:  value.GetQuantity(),
+	}
 }
