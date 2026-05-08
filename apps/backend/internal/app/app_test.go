@@ -52,6 +52,33 @@ func TestServeStopsOnContextCancellation(t *testing.T) {
 	}
 }
 
+func TestRefreshWorkflowSourcePublishesChangedContract(t *testing.T) {
+	runtime := buildTestRuntime(t)
+	defer func() {
+		if err := runtime.Store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	raw, err := os.ReadFile(runtime.Config.WorkflowSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := append([]byte("// version demo source update\n"), raw...)
+	if err := os.WriteFile(runtime.Config.WorkflowSource, updated, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	refreshWorkflowSource(context.Background(), runtime.Service, runtime.Config.WorkflowSource, runtime.Logger)
+	version, err := runtime.Service.ActiveWorkflow(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version.Version != "v1.0.0-2" {
+		t.Fatalf("expected refreshed workflow revision, got %q", version.Version)
+	}
+}
+
 func buildTestRuntime(t *testing.T) *Runtime {
 	t.Helper()
 	dir := t.TempDir()
@@ -63,6 +90,7 @@ func buildTestRuntime(t *testing.T) *Runtime {
 	t.Setenv("ORQFLOW_HTTP_ADDR", "127.0.0.1:0")
 	t.Setenv("ORQFLOW_MOCK_ENABLED", "false")
 	t.Setenv("ORQFLOW_WATCH_INTERVAL", "10ms")
+	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "10ms")
 
 	runtime, err := Build(context.Background())
 	if err != nil {

@@ -39,12 +39,21 @@ const (
 )
 
 type Handler struct {
-	service workflowService
-	info    system.Info
+	service                       workflowService
+	info                          system.Info
+	operatorCreateRequestsEnabled bool
 }
 
-func New(service workflowService) http.Handler {
-	h := &Handler{service: service, info: system.Current()}
+type Options struct {
+	OperatorCreateRequestsEnabled bool
+}
+
+func New(service workflowService, options ...Options) http.Handler {
+	opts := Options{}
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	h := &Handler{service: service, info: system.Current(), operatorCreateRequestsEnabled: opts.OperatorCreateRequestsEnabled}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", h.healthz)
 	mux.HandleFunc("/readyz", h.readyz)
@@ -209,16 +218,33 @@ func (h *Handler) requestByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) operatorRequests(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	switch r.Method {
+	case http.MethodGet:
+		items, err := h.service.ListRequests(r.Context(), true)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, items)
+	case http.MethodPost:
+		if !h.operatorCreateRequestsEnabled {
+			writeJSON(w, http.StatusForbidden, APIError{Error: ErrorBody{Code: "operator_create_disabled", Message: "operator request creation is disabled"}})
+			return
+		}
+		var input CreateRequestInput
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid request body"}})
+			return
+		}
+		request, err := h.service.CreateRequest(r.Context(), input, correlationID(r.Context()))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, request)
+	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
 	}
-	items, err := h.service.ListRequests(r.Context(), true)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, items)
 }
 
 func (h *Handler) operatorRequestsSearch(w http.ResponseWriter, r *http.Request) {
@@ -303,6 +329,7 @@ func (h *Handler) operatorRuntime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	summary.OperatorCreateRequestsEnabled = h.operatorCreateRequestsEnabled
 	writeJSON(w, http.StatusOK, summary)
 }
 

@@ -10,18 +10,20 @@ import (
 )
 
 type Config struct {
-	Environment    Environment
-	StorageDriver  StorageDriver
-	HTTPAddr       string
-	DatabaseURL    string
-	SQLitePath     string
-	WorkflowFile   string
-	LogLevel       string
-	MockEnabled    bool
-	MockAddr       string
-	WatchInterval  time.Duration
-	ProjectRoot    string
-	WorkflowSource string
+	Environment                   Environment
+	StorageDriver                 StorageDriver
+	HTTPAddr                      string
+	DatabaseURL                   string
+	SQLitePath                    string
+	WorkflowFile                  string
+	LogLevel                      string
+	MockEnabled                   bool
+	MockAddr                      string
+	WatchInterval                 time.Duration
+	RuntimeInterval               time.Duration
+	ProjectRoot                   string
+	WorkflowSource                string
+	OperatorCreateRequestsEnabled bool
 }
 
 type Environment string
@@ -49,19 +51,25 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parse ORQFLOW_WATCH_INTERVAL: %w", err)
 	}
+	runtimeInterval, err := time.ParseDuration(getenv("ORQFLOW_RUNTIME_INTERVAL", "100ms"))
+	if err != nil {
+		return Config{}, fmt.Errorf("parse ORQFLOW_RUNTIME_INTERVAL: %w", err)
+	}
 
 	cfg := Config{
-		Environment:   Environment(getenv("ORQFLOW_ENV", string(EnvironmentLocal))),
-		StorageDriver: StorageDriver(getenv("ORQFLOW_STORAGE_DRIVER", string(StorageDriverSQLite))),
-		HTTPAddr:      getenv("ORQFLOW_HTTP_ADDR", ":17400"),
-		DatabaseURL:   getenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"),
-		SQLitePath:    getenv("ORQFLOW_SQLITE_PATH", filepath.Join(".orqflow", "orqflow.sqlite")),
-		WorkflowFile:  getenv("ORQFLOW_WORKFLOW_FILE", "workflow.orq"),
-		LogLevel:      getenv("ORQFLOW_LOG_LEVEL", "info"),
-		MockEnabled:   getenv("ORQFLOW_MOCK_ENABLED", "true") == "true",
-		MockAddr:      getenv("ORQFLOW_MOCK_ADDR", ":17401"),
-		WatchInterval: watchInterval,
-		ProjectRoot:   root,
+		Environment:                   Environment(getenv("ORQFLOW_ENV", string(EnvironmentLocal))),
+		StorageDriver:                 StorageDriver(getenv("ORQFLOW_STORAGE_DRIVER", string(StorageDriverSQLite))),
+		HTTPAddr:                      getenv("ORQFLOW_HTTP_ADDR", ":17400"),
+		DatabaseURL:                   getenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"),
+		SQLitePath:                    getenv("ORQFLOW_SQLITE_PATH", filepath.Join(".orqflow", "orqflow.sqlite")),
+		WorkflowFile:                  getenv("ORQFLOW_WORKFLOW_FILE", "workflow.orq"),
+		LogLevel:                      getenv("ORQFLOW_LOG_LEVEL", "info"),
+		MockEnabled:                   getenv("ORQFLOW_MOCK_ENABLED", "true") == "true",
+		MockAddr:                      getenv("ORQFLOW_MOCK_ADDR", ":17401"),
+		WatchInterval:                 watchInterval,
+		RuntimeInterval:               runtimeInterval,
+		ProjectRoot:                   root,
+		OperatorCreateRequestsEnabled: getenv("ORQFLOW_OPERATOR_CREATE_REQUESTS", "false") == "true",
 	}
 	cfg.WorkflowSource = filepath.Join(root, cfg.WorkflowFile)
 

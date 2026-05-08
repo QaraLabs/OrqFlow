@@ -68,7 +68,7 @@ func Build(ctx context.Context) (*Runtime, error) {
 	if _, err := service.PublishWorkflow(ctx, definition, sourceContract); err != nil {
 		return nil, err
 	}
-	handler := httpapi.New(service)
+	handler := httpapi.New(service, httpapi.Options{OperatorCreateRequestsEnabled: cfg.OperatorCreateRequestsEnabled})
 	runtime := &Runtime{Config: cfg, Logger: logger, LogBuffer: logBuffer, Store: store, Service: service, HTTPServer: &http.Server{Addr: cfg.HTTPAddr, Handler: handler}, MockServer: embeddedMock, Mock: mockController}
 	success = true
 	return runtime, nil
@@ -85,14 +85,14 @@ func parseLogLevel(value string) slog.Level {
 func (r *Runtime) Serve(ctx context.Context) error {
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	r.Logger.Info("starting OrqFlow runtime", "httpAddr", r.Config.HTTPAddr, "storageDriver", r.Config.StorageDriver)
+	r.Logger.Info("starting OrqFlow runtime", "httpAddr", r.Config.HTTPAddr, "storageDriver", r.Config.StorageDriver, "runtimeInterval", r.Config.RuntimeInterval, "watchInterval", r.Config.WatchInterval)
 	if r.Mock != nil && r.Mock.Enabled() {
 		if err := r.Mock.Start(); err != nil {
 			return err
 		}
 		r.Logger.Info("mock server started", "addr", r.Config.MockAddr)
 	}
-	go runner(ctx, r.Service, r.Config.WatchInterval)
+	go runner(ctx, r.Service, r.Config.WorkflowSource, r.Config.RuntimeInterval, r.Config.WatchInterval, r.Logger)
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
@@ -105,15 +105,38 @@ func (r *Runtime) Serve(ctx context.Context) error {
 	return r.HTTPServer.ListenAndServe()
 }
 
-func runner(ctx context.Context, service *appruntime.Service, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+func runner(ctx context.Context, service *appruntime.Service, workflowSource string, runtimeInterval, watchInterval time.Duration, logger *slog.Logger) {
+	runtimeTicker := time.NewTicker(runtimeInterval)
+	defer runtimeTicker.Stop()
+	watchTicker := time.NewTicker(watchInterval)
+	defer watchTicker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-runtimeTicker.C:
 			_ = service.AdvanceAll(ctx)
+		case <-watchTicker.C:
+			refreshWorkflowSource(ctx, service, workflowSource, logger)
 		}
+	}
+}
+
+func refreshWorkflowSource(ctx context.Context, service *appruntime.Service, workflowSource string, logger *slog.Logger) {
+	definition, sourceContract, err := workflow.LoadDefinitionFile(workflowSource)
+	if err != nil {
+		_ = service.MarkWorkflowSourceError(ctx, err)
+		logger.Warn("workflow source refresh failed", "path", workflowSource, "error", err)
+		return
+	}
+	current, _ := service.ActiveWorkflow(ctx)
+	published, err := service.PublishWorkflow(ctx, definition, sourceContract)
+	if err != nil {
+		_ = service.MarkWorkflowSourceError(ctx, err)
+		logger.Warn("workflow source publish failed", "path", workflowSource, "error", err)
+		return
+	}
+	if current.Version != "" && current.Version != published.Version {
+		logger.Info("workflow source published", "path", workflowSource, "version", published.Version)
 	}
 }

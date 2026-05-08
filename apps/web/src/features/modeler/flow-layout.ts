@@ -52,10 +52,8 @@ const ANNOTATION_STACK_GAP = 8;
 const OUTGOING_PORT_GAP = 20;
 const INCOMING_PORT_GAP = 14;
 const DEFAULT_MARKER_DISTANCE = 28;
-const DEFAULT_MARKER_INLINE_OFFSET = 2;
-const DEFAULT_MARKER_FORWARD_OFFSET = 18;
-const DEFAULT_MARKER_BACKWARD_OFFSET = 13;
-const DEFAULT_MARKER_TRAILING_OFFSET = 11;
+const DEFAULT_MARKER_SLASH_X = 10;
+const DEFAULT_MARKER_SLASH_Y = 13;
 const SNAP_GRID_SIZE = 22;
 
 export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
@@ -102,7 +100,10 @@ export function autoLayout(blocks: WorkflowBlock[]) {
       if (!next) {
         continue;
       }
-      const nextLayer = Math.max(layerById.get(next.id) ?? 0, layer + LAYER_INCREMENT);
+      const nextLayer = Math.max(
+        layerById.get(next.id) ?? 0,
+        layer + LAYER_INCREMENT,
+      );
       if (!layerById.has(next.id) || nextLayer !== layerById.get(next.id)) {
         layerById.set(next.id, nextLayer);
         queue.push(next);
@@ -136,7 +137,10 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
   const incomingCount = new Map<string, number>();
   for (const node of nodes) {
     for (const outgoing of node.block.outgoing ?? []) {
-      incomingCount.set(outgoing.to, (incomingCount.get(outgoing.to) ?? 0) + COUNT_INCREMENT);
+      incomingCount.set(
+        outgoing.to,
+        (incomingCount.get(outgoing.to) ?? 0) + COUNT_INCREMENT,
+      );
     }
   }
   const incomingIndex = new Map<string, number>();
@@ -149,16 +153,25 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
       const index = incomingIndex.get(target.block.id) ?? 0;
       incomingIndex.set(target.block.id, index + COUNT_INCREMENT);
       const total = incomingCount.get(target.block.id) ?? COUNT_INCREMENT;
-      const sourcePoint = sourcePort(source, target, outgoingIndex, source.block.outgoing?.length ?? COUNT_INCREMENT);
+      const sourcePoint = sourcePort(
+        source,
+        target,
+        outgoingIndex,
+        source.block.outgoing?.length ?? COUNT_INCREMENT,
+      );
       const targetPoint = targetPort(target, source, index, total);
       const gap = targetPoint.x - sourcePoint.x;
       const midX = Math.round((sourcePoint.x + targetPoint.x) / HALF);
-      const labelY = Math.round((sourcePoint.y + targetPoint.y) / HALF) - LABEL_Y_OFFSET;
+      const labelY =
+        Math.round((sourcePoint.y + targetPoint.y) / HALF) - LABEL_Y_OFFSET;
       const annotationX =
         outgoing.layout?.annotationX ??
         (gap >= MIN_TEXT_EDGE_GAP
           ? sourcePoint.x + ANNOTATION_FROM_SOURCE_X
-          : Math.min(midX + ANNOTATION_FROM_MID_X, target.x - ANNOTATION_TARGET_PADDING));
+          : Math.min(
+              midX + ANNOTATION_FROM_MID_X,
+              target.x - ANNOTATION_TARGET_PADDING,
+            ));
       return [
         {
           id: outgoing.id || `${source.block.id}->${target.block.id}`,
@@ -171,8 +184,12 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
           labelX: midX,
           labelY,
           annotationX,
-          annotationY: outgoing.layout?.annotationY ?? labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP,
-          defaultMarker: outgoing.default ? defaultMarker(sourcePoint) : undefined,
+          annotationY:
+            outgoing.layout?.annotationY ??
+            labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP,
+          defaultMarker: outgoing.default
+            ? defaultMarker(sourcePoint)
+            : undefined,
           path: orthogonalPath(sourcePoint, targetPoint),
         },
       ];
@@ -185,7 +202,11 @@ function avoidNodeOverlaps(nodes: CanvasNode[]) {
     let shifted = false;
     const ordered = [...nodes].sort((a, b) => a.x - b.x || a.y - b.y);
     for (let index = 0; index < ordered.length; index++) {
-      for (let nextIndex = index + COUNT_INCREMENT; nextIndex < ordered.length; nextIndex++) {
+      for (
+        let nextIndex = index + COUNT_INCREMENT;
+        nextIndex < ordered.length;
+        nextIndex++
+      ) {
         const current = ordered[index];
         const next = ordered[nextIndex];
         if (!rectsOverlap(current, next, NODE_PADDING)) {
@@ -220,7 +241,9 @@ function applyHorizontalTextSpacing(nodes: CanvasNode[]) {
         if (!target || target.x <= source.x) {
           continue;
         }
-        const requiredGap = edgeNeedsTextSpace(edge) ? MIN_TEXT_EDGE_GAP : MIN_EDGE_GAP;
+        const requiredGap = edgeNeedsTextSpace(edge)
+          ? MIN_TEXT_EDGE_GAP
+          : MIN_EDGE_GAP;
         const actualGap = target.x - (source.x + source.width);
         if (actualGap >= requiredGap) {
           continue;
@@ -235,8 +258,12 @@ function applyHorizontalTextSpacing(nodes: CanvasNode[]) {
   }
 }
 
-function edgeNeedsTextSpace(edge: NonNullable<WorkflowBlock["outgoing"]>[number]) {
-  return Boolean(edge.annotation || edge.label || edge.condition || edge.default);
+function edgeNeedsTextSpace(
+  edge: NonNullable<WorkflowBlock["outgoing"]>[number],
+) {
+  return Boolean(
+    edge.annotation || edge.label || edge.condition || edge.default,
+  );
 }
 
 function shiftSubgraph(nodes: CanvasNode[], rootId: string, deltaX: number) {
@@ -273,14 +300,28 @@ function outgoingOffset(index: number, total: number) {
 
 type Port = { x: number; y: number; dx: number; dy: number };
 
-function sourcePort(source: CanvasNode, target: CanvasNode, index: number, total: number): Port {
+function sourcePort(
+  source: CanvasNode,
+  target: CanvasNode,
+  index: number,
+  total: number,
+): Port {
   const side = sideToward(source, target);
   return portOnSide(source, side, outgoingOffset(index, total));
 }
 
-function targetPort(target: CanvasNode, source: CanvasNode, index: number, total: number): Port {
+function targetPort(
+  target: CanvasNode,
+  source: CanvasNode,
+  index: number,
+  total: number,
+): Port {
   const side = sideToward(target, source);
-  return portOnSide(target, side, (index - (total - COUNT_INCREMENT) / HALF) * INCOMING_PORT_GAP);
+  return portOnSide(
+    target,
+    side,
+    (index - (total - COUNT_INCREMENT) / HALF) * INCOMING_PORT_GAP,
+  );
 }
 
 function sideToward(from: CanvasNode, to: CanvasNode) {
@@ -297,13 +338,33 @@ function sideToward(from: CanvasNode, to: CanvasNode) {
 function portOnSide(node: CanvasNode, side: string, offset: number): Port {
   switch (side) {
     case "left":
-      return { x: node.x, y: node.y + node.height / HALF + offset, dx: -1, dy: 0 };
+      return {
+        x: node.x,
+        y: node.y + node.height / HALF + offset,
+        dx: -1,
+        dy: 0,
+      };
     case "top":
-      return { x: node.x + node.width / HALF + offset, y: node.y, dx: 0, dy: -1 };
+      return {
+        x: node.x + node.width / HALF + offset,
+        y: node.y,
+        dx: 0,
+        dy: -1,
+      };
     case "bottom":
-      return { x: node.x + node.width / HALF + offset, y: node.y + node.height, dx: 0, dy: 1 };
+      return {
+        x: node.x + node.width / HALF + offset,
+        y: node.y + node.height,
+        dx: 0,
+        dy: 1,
+      };
     default:
-      return { x: node.x + node.width, y: node.y + node.height / HALF + offset, dx: 1, dy: 0 };
+      return {
+        x: node.x + node.width,
+        y: node.y + node.height / HALF + offset,
+        dx: 1,
+        dy: 0,
+      };
   }
 }
 
@@ -312,8 +373,14 @@ function centerOf(node: CanvasNode) {
 }
 
 function orthogonalPath(source: Port, target: Port) {
-  const sourceStub = { x: source.x + source.dx * PORT_STUB, y: source.y + source.dy * PORT_STUB };
-  const targetStub = { x: target.x + target.dx * PORT_STUB, y: target.y + target.dy * PORT_STUB };
+  const sourceStub = {
+    x: source.x + source.dx * PORT_STUB,
+    y: source.y + source.dy * PORT_STUB,
+  };
+  const targetStub = {
+    x: target.x + target.dx * PORT_STUB,
+    y: target.y + target.dy * PORT_STUB,
+  };
   if (source.dy === 0 && target.dy === 0) {
     const midX = Math.round((sourceStub.x + targetStub.x) / HALF);
     return `M ${source.x} ${source.y} L ${sourceStub.x} ${sourceStub.y} L ${midX} ${sourceStub.y} L ${midX} ${targetStub.y} L ${targetStub.x} ${targetStub.y} L ${target.x} ${target.y}`;
@@ -326,29 +393,30 @@ function orthogonalPath(source: Port, target: Port) {
 }
 
 function defaultMarker(point: Port) {
-  const base = { x: point.x + point.dx * DEFAULT_MARKER_DISTANCE, y: point.y + point.dy * DEFAULT_MARKER_DISTANCE };
-  if (point.dx !== 0) {
-    return {
-      x1: base.x + point.dx * DEFAULT_MARKER_INLINE_OFFSET,
-      y1: base.y - DEFAULT_MARKER_BACKWARD_OFFSET,
-      x2: base.x + point.dx * DEFAULT_MARKER_FORWARD_OFFSET,
-      y2: base.y + DEFAULT_MARKER_TRAILING_OFFSET,
-    };
-  }
+  const base = {
+    x: point.x + point.dx * DEFAULT_MARKER_DISTANCE,
+    y: point.y + point.dy * DEFAULT_MARKER_DISTANCE,
+  };
   return {
-    x1: base.x - DEFAULT_MARKER_BACKWARD_OFFSET,
-    y1: base.y + point.dy * DEFAULT_MARKER_INLINE_OFFSET,
-    x2: base.x + DEFAULT_MARKER_TRAILING_OFFSET,
-    y2: base.y + point.dy * DEFAULT_MARKER_FORWARD_OFFSET,
+    x1: base.x - DEFAULT_MARKER_SLASH_X,
+    y1: base.y + DEFAULT_MARKER_SLASH_Y,
+    x2: base.x + DEFAULT_MARKER_SLASH_X,
+    y2: base.y - DEFAULT_MARKER_SLASH_Y,
   };
 }
 
 function isGateway(kind: string) {
-  return kind === "exclusive_gateway" || kind === "parallel_gateway" || kind === "inclusive_gateway";
+  return (
+    kind === "exclusive_gateway" ||
+    kind === "parallel_gateway" ||
+    kind === "inclusive_gateway"
+  );
 }
 
 function isEvent(kind: string) {
-  return kind === "start" || kind === "finish" || kind === "kill" || kind === "timer";
+  return (
+    kind === "start" || kind === "finish" || kind === "kill" || kind === "timer"
+  );
 }
 
 export function snap(value: number) {

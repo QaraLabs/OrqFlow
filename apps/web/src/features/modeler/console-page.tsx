@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { getJSON, postJSON } from "@/api/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { FlowCanvas, type FlowToken } from "./flow-canvas";
 import type {
@@ -17,7 +18,7 @@ import type {
   WorkflowBlock,
 } from "./types";
 
-type RequestTab = "active" | "incidents" | "all" | "history";
+type RequestTab = "active" | "incidents" | "history";
 
 type RequestCounts = Record<RequestTab, number>;
 
@@ -36,11 +37,15 @@ export function ConsolePage() {
   const [requestFilter, setRequestFilter] = useState("");
   const [executionFilter, setExecutionFilter] = useState("");
   const [requestTab, setRequestTab] = useState<RequestTab>("active");
-  const [workflowVersionFilter, setWorkflowVersionFilter] = useState("all");
+  const [workflowVersionFilter, setWorkflowVersionFilter] = useState("");
+  const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(true);
   const [requestPage, setRequestPage] = useState(1);
   const [detailRequestId, setDetailRequestId] = useState("");
   const [selectedBlockId, setSelectedBlockId] = useState("");
   const [modal, setModal] = useState<Modal>(null);
+  const [createRequestBody, setCreateRequestBody] = useState("{}");
+  const [createRequestError, setCreateRequestError] = useState("");
+  const [isVersionSelectorOpen, setIsVersionSelectorOpen] = useState(true);
   const requestFilterDeferred = useDeferredValue(requestFilter);
   const executionFilterDeferred = useDeferredValue(executionFilter);
 
@@ -54,19 +59,31 @@ export function ConsolePage() {
     queryFn: () => getJSON<Request[]>("/api/v1/operator/requests"),
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
+  const allRequests = useMemo(() => requests.data ?? [], [requests.data]);
+  const versionOptions = useMemo(
+    () => buildWorkflowVersionOptions(allRequests, runtime.data),
+    [allRequests, runtime.data],
+  );
+  useEffect(() => {
+    if (workflowVersionFilter === "" && versionOptions.length > 0) {
+      setWorkflowVersionFilter(versionOptions[0]);
+    }
+  }, [versionOptions, workflowVersionFilter]);
+  const effectiveWorkflowVersionFilter =
+    workflowVersionFilter || versionOptions[0] || "all";
   const pagedRequests = useQuery({
     queryKey: [
       "requests-page",
       requestTab,
       requestFilterDeferred,
       executionFilterDeferred,
-      workflowVersionFilter,
+      effectiveWorkflowVersionFilter,
       requestPage,
     ],
     queryFn: () => {
       const params = new URLSearchParams({
         tab: requestTab,
-        workflowVersion: workflowVersionFilter,
+        workflowVersion: effectiveWorkflowVersionFilter,
         requestSearch: requestFilterDeferred,
         executionSearch: executionFilterDeferred,
         page: String(requestPage),
@@ -85,16 +102,19 @@ export function ConsolePage() {
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
-  const allRequests = useMemo(() => requests.data ?? [], [requests.data]);
-  const versionOptions = useMemo(
-    () => buildWorkflowVersionOptions(allRequests, runtime.data),
-    [allRequests, runtime.data],
-  );
   const scopedRequests = useMemo(
-    () => filterRequestsByWorkflowVersion(allRequests, workflowVersionFilter),
-    [allRequests, workflowVersionFilter],
+    () =>
+      filterRequestsByWorkflowVersion(
+        allRequests,
+        effectiveWorkflowVersionFilter,
+      ),
+    [allRequests, effectiveWorkflowVersionFilter],
   );
   const workflow = runtime.data?.workflowDefinition;
+  const requestExample = useMemo(
+    () => formatJSON(workflow?.entry?.example ?? {}),
+    [workflow],
+  );
   const validationIssues = runtime.data?.watcher.validationIssues ?? [];
   const selectedBlock = workflow?.blocks.find(
     (block) => block.id === selectedBlockId,
@@ -103,12 +123,22 @@ export function ConsolePage() {
     requestDetails.data ??
     allRequests.find((request) => request.requestId === detailRequestId);
 
-  const tokens = useMemo(() => buildFlowTokens(scopedRequests), [scopedRequests]);
+  const tokens = useMemo(
+    () => buildFlowTokens(scopedRequests),
+    [scopedRequests],
+  );
   const counts = useMemo(
     () => buildRequestCounts(scopedRequests),
     [scopedRequests],
   );
   const visibleRequests = pagedRequests.data?.items ?? [];
+
+  useEffect(() => {
+    if (modal !== "create-request") {
+      setCreateRequestBody(requestExample);
+      setCreateRequestError("");
+    }
+  }, [modal, requestExample]);
 
   const operatorAction = useMutation({
     mutationFn: ({
@@ -157,6 +187,25 @@ export function ConsolePage() {
     },
   });
 
+  const createRequest = useMutation({
+    mutationFn: (payload: unknown) =>
+      postJSON<Request>("/api/v1/operator/requests", payload),
+    onSuccess: (request) => {
+      void queryClient.invalidateQueries({ queryKey: ["requests"] });
+      void queryClient.invalidateQueries({ queryKey: ["requests-page"] });
+      void queryClient.invalidateQueries({ queryKey: ["runtime"] });
+      setRequestTab("active");
+      setRequestPage(1);
+      setCreateRequestError("");
+      openRequestDetails(request.requestId);
+    },
+    onError: (error) => {
+      setCreateRequestError(
+        error instanceof Error ? error.message : "failed to create request",
+      );
+    },
+  });
+
   function openRequestDetails(requestId: string) {
     setDetailRequestId(requestId);
     setModal("request-details");
@@ -165,6 +214,20 @@ export function ConsolePage() {
   function closeRequestDetails() {
     setModal(null);
     setDetailRequestId("");
+  }
+
+  function submitCreateRequest() {
+    setCreateRequestError("");
+    let payload: unknown;
+    try {
+      payload = JSON.parse(createRequestBody);
+    } catch (error) {
+      setCreateRequestError(
+        error instanceof Error ? error.message : "invalid JSON payload",
+      );
+      return;
+    }
+    createRequest.mutate(payload);
   }
 
   return (
@@ -180,45 +243,60 @@ export function ConsolePage() {
         />
 
         <FloatingToolbar
-          runtime={runtime.data}
-          counts={counts}
-          issueCount={validationIssues.length}
-          onOpenRuntime={() => setModal("runtime")}
-          onOpenIssues={() => setModal("issues")}
+          open={isVersionSelectorOpen}
+          workflowVersionFilter={effectiveWorkflowVersionFilter}
+          workflowVersionOptions={versionOptions}
+          onToggleOpen={() => setIsVersionSelectorOpen((current) => !current)}
+          onChangeWorkflowVersion={(value) => {
+            setWorkflowVersionFilter(value);
+            setRequestPage(1);
+          }}
         />
+
+        {!isWorkbenchOpen ? (
+          <WorkbenchToggle
+            total={pagedRequests.data?.total ?? 0}
+            onOpen={() => setIsWorkbenchOpen(true)}
+          />
+        ) : null}
       </div>
 
-      <RequestWorkbench
-        activeTab={requestTab}
-        counts={counts}
-        requests={visibleRequests}
-        isLoading={pagedRequests.isLoading}
-        total={pagedRequests.data?.total ?? 0}
-        page={pagedRequests.data?.page ?? requestPage}
-        pageSize={pagedRequests.data?.pageSize ?? REQUEST_PAGE_SIZE}
-        requestFilter={requestFilter}
-        executionFilter={executionFilter}
-        workflowVersionFilter={workflowVersionFilter}
-        workflowVersionOptions={versionOptions}
-        onChangeTab={(tab) => {
-          setRequestTab(tab);
-          setRequestPage(1);
-        }}
-        onChangeWorkflowVersion={(value) => {
-          setWorkflowVersionFilter(value);
-          setRequestPage(1);
-        }}
-        onChangeRequestFilter={(value) => {
-          setRequestFilter(value);
-          setRequestPage(1);
-        }}
-        onChangeExecutionFilter={(value) => {
-          setExecutionFilter(value);
-          setRequestPage(1);
-        }}
-        onChangePage={setRequestPage}
-        onOpenDetails={openRequestDetails}
-      />
+      {isWorkbenchOpen ? (
+        <RequestWorkbench
+          activeTab={requestTab}
+          counts={counts}
+          requests={visibleRequests}
+          isLoading={pagedRequests.isLoading}
+          total={pagedRequests.data?.total ?? 0}
+          page={pagedRequests.data?.page ?? requestPage}
+          pageSize={pagedRequests.data?.pageSize ?? REQUEST_PAGE_SIZE}
+          requestFilter={requestFilter}
+          executionFilter={executionFilter}
+          canCreateRequest={Boolean(
+            runtime.data?.operatorCreateRequestsEnabled,
+          )}
+          onChangeTab={(tab) => {
+            setRequestTab(tab);
+            setRequestPage(1);
+          }}
+          onChangeRequestFilter={(value) => {
+            setRequestFilter(value);
+            setRequestPage(1);
+          }}
+          onChangeExecutionFilter={(value) => {
+            setExecutionFilter(value);
+            setRequestPage(1);
+          }}
+          onChangePage={setRequestPage}
+          onOpenDetails={openRequestDetails}
+          onOpenCreateRequest={() => {
+            setCreateRequestBody(requestExample);
+            setCreateRequestError("");
+            setModal("create-request");
+          }}
+          onHide={() => setIsWorkbenchOpen(false)}
+        />
+      ) : null}
 
       <ModalFrame
         title="Request Details"
@@ -300,6 +378,27 @@ export function ConsolePage() {
       </ModalFrame>
 
       <ModalFrame
+        title="Create Request"
+        open={modal === "create-request"}
+        wide
+        onClose={() => setModal(null)}
+      >
+        <CreateRequestPanel
+          body={createRequestBody}
+          error={createRequestError}
+          isPending={createRequest.isPending}
+          schema={workflow?.entry?.schema}
+          example={requestExample}
+          onChangeBody={setCreateRequestBody}
+          onUseExample={() => {
+            setCreateRequestBody(requestExample);
+            setCreateRequestError("");
+          }}
+          onSubmit={submitCreateRequest}
+        />
+      </ModalFrame>
+
+      <ModalFrame
         title={selectedBlock?.title ?? "Block"}
         open={modal === "block"}
         onClose={() => setModal(null)}
@@ -318,40 +417,70 @@ export function ConsolePage() {
 }
 
 function FloatingToolbar(props: {
-  runtime?: RuntimeSummary;
-  counts: RequestCounts;
-  issueCount: number;
-  onOpenRuntime: () => void;
-  onOpenIssues: () => void;
+  open: boolean;
+  workflowVersionFilter: string;
+  workflowVersionOptions: string[];
+  onToggleOpen: () => void;
+  onChangeWorkflowVersion: (version: string) => void;
 }) {
-  return (
-    <Card className="absolute left-5 top-5 z-10 flex max-w-[calc(100vw-2.5rem)] flex-wrap items-center gap-2 rounded-2xl border-border bg-card/90 p-2 text-card-foreground shadow-xl backdrop-blur">
-      <div className="px-3 py-1">
-        <div className="text-sm font-semibold tracking-tight">
-          OrqFlow Operator
-        </div>
-        <div className="text-[11px] text-muted-foreground">
-          {props.runtime?.watcher.healthy
-            ? "Runtime Healthy"
-            : "Runtime Degraded"}
-        </div>
-      </div>
-      <Badge variant="default">Active {props.counts.active}</Badge>
-      <Badge variant={props.counts.incidents > 0 ? "destructive" : "secondary"}>
-        Incidents {props.counts.incidents}
-      </Badge>
-      <Badge variant="secondary">All {props.counts.all}</Badge>
-      <Button size="sm" variant="secondary" onClick={props.onOpenRuntime}>
-        Runtime
-      </Button>
-      <Button
-        size="sm"
-        variant={props.issueCount > 0 ? "destructive" : "secondary"}
-        onClick={props.onOpenIssues}
+  if (!props.open) {
+    return (
+      <button
+        type="button"
+        className="absolute left-5 top-5 z-10 rounded-lg border border-border bg-card/95 px-4 py-3 text-sm font-medium text-card-foreground shadow-lg backdrop-blur transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={props.onToggleOpen}
       >
-        Issues {props.issueCount}
-      </Button>
-    </Card>
+        Workflow Version
+      </button>
+    );
+  }
+  return (
+    <div className="absolute left-5 top-5 z-10 w-[min(22rem,calc(100vw-2.5rem))] rounded-lg border border-border bg-card/95 p-3 text-card-foreground shadow-lg backdrop-blur">
+      <div className="flex items-center justify-between gap-3">
+        <label
+          htmlFor="canvas-workflow-version"
+          className="text-xs font-medium text-muted-foreground"
+        >
+          Workflow Version
+        </label>
+        <Button size="sm" variant="ghost" onClick={props.onToggleOpen}>
+          Hide
+        </Button>
+      </div>
+      <select
+        id="canvas-workflow-version"
+        name="canvas-workflow-version"
+        aria-label="Filter by workflow version"
+        className="mt-1.5 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        value={props.workflowVersionFilter}
+        disabled={props.workflowVersionOptions.length === 0}
+        onChange={(event) => props.onChangeWorkflowVersion(event.target.value)}
+      >
+        {props.workflowVersionOptions.map((version) => (
+          <option key={version} value={version}>
+            {version}
+          </option>
+        ))}
+        {props.workflowVersionOptions.length === 0 ? (
+          <option value="all">No versions</option>
+        ) : null}
+      </select>
+    </div>
+  );
+}
+
+function WorkbenchToggle(props: { total: number; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      className="absolute bottom-5 left-5 z-10 flex items-center gap-3 rounded-lg border border-border bg-card/95 px-4 py-3 text-sm font-medium text-card-foreground shadow-lg backdrop-blur transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={props.onOpen}
+    >
+      <span>Process Instances</span>
+      <span className="rounded-full border border-border bg-background px-2 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+        {props.total}
+      </span>
+    </button>
   );
 }
 
@@ -365,24 +494,23 @@ function RequestWorkbench(props: {
   pageSize: number;
   requestFilter: string;
   executionFilter: string;
-  workflowVersionFilter: string;
-  workflowVersionOptions: string[];
+  canCreateRequest: boolean;
   onChangeTab: (tab: RequestTab) => void;
-  onChangeWorkflowVersion: (version: string) => void;
   onChangeRequestFilter: (value: string) => void;
   onChangeExecutionFilter: (value: string) => void;
   onChangePage: (page: number) => void;
   onOpenDetails: (requestId: string) => void;
+  onOpenCreateRequest: () => void;
+  onHide: () => void;
 }) {
   const tabs: { id: RequestTab; label: string }[] = [
     { id: "active", label: "Active" },
     { id: "incidents", label: "Incidents" },
-    { id: "all", label: "All" },
     { id: "history", label: "History" },
   ];
 
   return (
-    <Card className="mx-3 mb-3 h-[43vh] min-h-[22rem] overflow-hidden rounded-3xl border-border bg-card/95 text-card-foreground shadow-2xl shadow-background/25 backdrop-blur">
+    <Card className="mx-3 mb-3 h-[43vh] min-h-[22rem] overflow-hidden rounded-lg border-border bg-card/95 text-card-foreground shadow-lg shadow-background/10 backdrop-blur">
       <div className="flex h-full flex-col">
         <div className="border-b border-border px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -415,29 +543,24 @@ function RequestWorkbench(props: {
                 </button>
               ))}
             </div>
+            <div className="flex items-center gap-2">
+              {props.canCreateRequest ? (
+                <Button
+                  size="sm"
+                  variant="default"
+                  onClick={props.onOpenCreateRequest}
+                >
+                  New Request
+                </Button>
+              ) : null}
+              <Button size="sm" variant="secondary" onClick={props.onHide}>
+                Hide
+              </Button>
+            </div>
           </div>
         </div>
 
-        <div className="grid gap-3 border-b border-border bg-muted/25 px-5 py-3 md:grid-cols-[minmax(12rem,0.7fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
-          <label className="min-w-0 space-y-1.5 text-xs font-medium text-muted-foreground">
-            Workflow Version
-            <select
-              name="workflow-version"
-              aria-label="Filter by workflow version"
-              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-              value={props.workflowVersionFilter}
-              onChange={(event) =>
-                props.onChangeWorkflowVersion(event.target.value)
-              }
-            >
-              <option value="all">All versions</option>
-              {props.workflowVersionOptions.map((version) => (
-                <option key={version} value={version}>
-                  {version}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="grid gap-3 border-b border-border bg-muted/25 px-5 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
           <label className="min-w-0 space-y-1.5 text-xs font-medium text-muted-foreground">
             Request Search
             <Input
@@ -683,6 +806,65 @@ function ModalFrame(props: {
   );
 }
 
+function CreateRequestPanel(props: {
+  body: string;
+  error: string;
+  isPending: boolean;
+  schema?: Record<string, unknown>;
+  example: string;
+  onChangeBody: (body: string) => void;
+  onUseExample: () => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <Stack>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.9fr)]">
+        <div className="space-y-3">
+          <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
+            Payload
+            <Textarea
+              className="min-h-[22rem] font-mono text-xs leading-5"
+              spellCheck={false}
+              value={props.body}
+              onChange={(event) => props.onChangeBody(event.target.value)}
+            />
+          </label>
+          {props.error ? (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              {props.error}
+            </div>
+          ) : null}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={props.isPending}
+              onClick={props.onUseExample}
+            >
+              Example
+            </Button>
+            <Button
+              type="button"
+              disabled={props.isPending}
+              onClick={props.onSubmit}
+            >
+              Create
+            </Button>
+          </div>
+        </div>
+        <TechnicalDetails title="Expected JSON">
+          <pre className="max-h-72 overflow-auto rounded-lg bg-background p-3 text-xs text-muted-foreground">
+            {formatJSON(props.schema ?? {})}
+          </pre>
+          <pre className="max-h-72 overflow-auto rounded-lg bg-background p-3 text-xs text-muted-foreground">
+            {props.example}
+          </pre>
+        </TechnicalDetails>
+      </div>
+    </Stack>
+  );
+}
+
 function RequestDetails(props: {
   request: Request;
   isPending: boolean;
@@ -866,13 +1048,15 @@ function BlockDetails(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
     (token) => token.tone === "incident",
   ).length;
   const activeCount = props.tokens.length - incidentCount;
+  const outgoing = props.block.outgoing ?? [];
+  const channelLabel = props.block.kind === "receive" ? "Message" : "Topic";
   return (
     <Stack>
-      <div className="rounded-2xl border border-border bg-muted/20 p-4">
+      <div className="rounded-lg border border-border bg-muted/20 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-xs font-semibold uppercase tracking-[0.22em] text-muted-foreground">
-              {props.block.kind} block
+              {blockKindLabel(props.block.kind)}
             </div>
             <h3 className="mt-1 text-xl font-semibold tracking-tight text-pretty">
               {props.block.title}
@@ -883,43 +1067,140 @@ function BlockDetails(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
               </p>
             ) : null}
           </div>
-          <div className="flex gap-2">
-            <Badge variant={incidentCount > 0 ? "destructive" : "secondary"}>
-              {incidentCount} incident
-            </Badge>
-            <Badge variant={activeCount > 0 ? "default" : "secondary"}>
-              {activeCount} active
-            </Badge>
+          <div className="flex flex-wrap justify-end gap-2">
+            {activeCount > 0 ? (
+              <Badge variant="default">{activeCount} active</Badge>
+            ) : null}
+            {incidentCount > 0 ? (
+              <Badge variant="destructive">{incidentCount} incident</Badge>
+            ) : null}
+            {activeCount === 0 && incidentCount === 0 ? (
+              <Badge variant="secondary">No live requests</Badge>
+            ) : null}
           </div>
         </div>
       </div>
 
-      <InfoCard title="Requests Here" meta={`${props.tokens.length} tokens`}>
-        {props.tokens.length === 0 ? (
-          <Empty text="No active tokens on this block." />
-        ) : (
-          <TokenList tokens={props.tokens} />
-        )}
+      <InfoCard title="Block Summary" meta={props.block.id}>
+        <div className="grid gap-3 md:grid-cols-2">
+          <SummaryMetric
+            label="Type"
+            value={blockKindLabel(props.block.kind)}
+          />
+          <SummaryMetric label="Color" value={props.block.color ?? "white"} />
+          {props.block.topic ? (
+            <SummaryMetric label={channelLabel} value={props.block.topic} />
+          ) : null}
+          {props.block.duration ? (
+            <SummaryMetric label="Timer" value={props.block.duration} />
+          ) : null}
+          {props.block.retry ? (
+            <SummaryMetric
+              label="Retry"
+              value={`${props.block.retry.maxAttempts} attempts${
+                props.block.retry.backoff
+                  ? `, ${props.block.retry.backoff} backoff`
+                  : ""
+              }`}
+            />
+          ) : null}
+          <SummaryMetric
+            label="Routes"
+            value={outgoing.length > 0 ? String(outgoing.length) : "terminal"}
+          />
+        </div>
       </InfoCard>
 
-      <TechnicalDetails title="Block Details">
+      {outgoing.length > 0 ? (
+        <InfoCard title="Outgoing Routes">
+          <RouteList routes={outgoing} />
+        </InfoCard>
+      ) : null}
+
+      {props.tokens.length > 0 ? (
+        <InfoCard title="Requests Here" meta={`${props.tokens.length} tokens`}>
+          <TokenList tokens={props.tokens} />
+        </InfoCard>
+      ) : null}
+
+      <TechnicalDetails title="Technical Details">
         <div className="grid gap-3 md:grid-cols-2">
           <KV label="ID" value={props.block.id} />
           <KV label="Kind" value={props.block.kind} />
+          {props.block.layout ? (
+            <KV
+              label="Layout"
+              value={`${props.block.layout.x}, ${props.block.layout.y}`}
+            />
+          ) : null}
           <KV
             label="Outgoing"
-            value={
-              props.block.outgoing?.length
-                ? props.block.outgoing.map((edge) => edge.to).join(", ")
-                : "terminal"
-            }
+            value={outgoing.map((edge) => edge.to).join(", ") || "terminal"}
           />
-          <KV label="Color" value={props.block.color ?? "white"} />
-          <KV label="Topic" value={props.block.topic ?? "n/a"} />
+          {props.block.topic ? (
+            <KV label={channelLabel} value={props.block.topic} />
+          ) : null}
+          {props.block.kind === "timer" ? (
+            <KV label="Duration" value={props.block.duration ?? "n/a"} />
+          ) : null}
         </div>
       </TechnicalDetails>
     </Stack>
   );
+}
+
+function RouteList(props: { routes: NonNullable<WorkflowBlock["outgoing"]> }) {
+  return (
+    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-background/65">
+      {props.routes.map((route) => (
+        <div key={route.id || route.to} className="space-y-2 px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium" translate="no">
+              {route.to}
+            </span>
+            {route.default ? <Badge variant="secondary">Default</Badge> : null}
+          </div>
+          {route.condition ? (
+            <div className="rounded-lg bg-muted/70 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
+              {route.condition}
+            </div>
+          ) : null}
+          {route.annotation ? (
+            <p className="text-sm leading-6 text-muted-foreground">
+              {route.annotation}
+            </p>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function blockKindLabel(kind: string) {
+  switch (kind) {
+    case "service":
+      return "Cube";
+    case "receive":
+      return "Receiver";
+    case "timer":
+      return "Timer";
+    case "task":
+      return "Task";
+    case "start":
+      return "Start";
+    case "finish":
+      return "Finish";
+    case "kill":
+      return "Kill";
+    case "exclusive_gateway":
+      return "Exclusive Gateway";
+    case "parallel_gateway":
+      return "Parallel Gateway";
+    case "inclusive_gateway":
+      return "Inclusive Gateway";
+    default:
+      return kind;
+  }
 }
 
 function RuntimeStream(props: { events: RequestEvent[] }) {
@@ -1083,31 +1364,37 @@ function Empty(props: { text: string }) {
   );
 }
 
-function buildFlowTokens(requests: Request[]) {
+function formatJSON(value: unknown) {
+  return JSON.stringify(value, null, 2);
+}
+
+export function buildFlowTokens(requests: Request[]) {
   return requests.flatMap((request): FlowToken[] => {
+    const tokens: FlowToken[] = [];
     if (request.incident) {
-      return [
-        {
-          requestId: request.requestId,
-          blockId: request.incident.blockId,
-          status: request.status,
-          tone: "incident",
-          updatedAt: request.updatedAt,
-        },
-      ];
+      tokens.push({
+        requestId: request.requestId,
+        blockId: request.incident.blockId,
+        status: request.status,
+        tone: "incident",
+        updatedAt: request.updatedAt,
+      });
     }
 
-    const activeExecution = request.activeExecutions[0];
-    if (activeExecution) {
-      return [
-        {
-          requestId: request.requestId,
-          blockId: activeExecution.blockId,
-          status: activeExecution.status,
-          tone: "active",
-          updatedAt: activeExecution.updatedAt,
-        },
-      ];
+    for (const activeExecution of request.activeExecutions.filter((execution) =>
+      isLiveExecutionStatus(execution.status),
+    )) {
+      tokens.push({
+        requestId: request.requestId,
+        blockId: activeExecution.blockId,
+        status: activeExecution.status,
+        tone: "active",
+        updatedAt: activeExecution.updatedAt,
+      });
+    }
+
+    if (tokens.length > 0) {
+      return tokens;
     }
 
     const activeBlock = Object.values(request.blocks).find((block) =>
@@ -1132,7 +1419,6 @@ function buildRequestCounts(requests: Request[]): RequestCounts {
   return {
     active: requests.filter((request) => !isTerminalRequest(request)).length,
     incidents: requests.filter(isIncidentRequest).length,
-    all: requests.length,
     history: requests.filter(isTerminalRequest).length,
   };
 }
@@ -1144,7 +1430,7 @@ function filterRequestsByWorkflowVersion(requests: Request[], version: string) {
   return requests.filter((request) => request.workflowVersion === version);
 }
 
-function buildWorkflowVersionOptions(
+export function buildWorkflowVersionOptions(
   requests: Request[],
   runtime?: RuntimeSummary,
 ) {
@@ -1163,6 +1449,10 @@ function buildWorkflowVersionOptions(
   return [...versions].sort((left, right) =>
     right.localeCompare(left, undefined, { numeric: true }),
   );
+}
+
+function isLiveExecutionStatus(status: string) {
+  return ["active", "running", "waiting"].includes(status);
 }
 
 function RequestStateBadge(props: { request: Request }) {

@@ -71,6 +71,26 @@ func TestHandlerRequestsReceiveOperatorAndMock(t *testing.T) {
 	}
 }
 
+func TestHandlerOperatorCreateRequestsFlag(t *testing.T) {
+	service := newFakeService()
+	handler := New(service)
+	rec := perform(handler, http.MethodPost, "/api/v1/operator/requests", `{"customer_id":"c-1"}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("operator create should be disabled by default: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	handler = New(service, Options{OperatorCreateRequestsEnabled: true})
+	rec = perform(handler, http.MethodPost, "/api/v1/operator/requests", `{"customer_id":"c-2"}`)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"customer_id":"c-2"`) {
+		t.Fatalf("unexpected enabled operator create response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = perform(handler, http.MethodGet, "/api/v1/operator/runtime", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"operatorCreateRequestsEnabled":true`) {
+		t.Fatalf("runtime summary should expose create flag: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandlerOperatorReadEndpoints(t *testing.T) {
 	service := newFakeService()
 	handler := New(service)

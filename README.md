@@ -38,7 +38,9 @@ task serve              # runtime API and operator console
 task modeler            # local workflow layout editor
 task validate           # validate local workflow.orq
 task example APPROVE=y  # reset and run the bundled example
-task demo               # drive a running example through the HTTP API
+task demo               # drive runtime, operator, and version-pinning flows
+task version-demo       # create pinned requests across two workflow versions
+task stop               # stop local OrqFlow processes (alias: task kill)
 ```
 
 Run `task` or `task --list` for the curated command list.
@@ -62,8 +64,10 @@ The committed example lives in `examples/orders-mini`:
 - Generated Go code: `examples/orders-mini/gen/ordersv1`
 - Receiver backend: `examples/orders-mini/backend.go`
 - API demo driver: `examples/orders-mini/cmd/run-demo`
+- Version pinning demo driver: `examples/orders-mini/cmd/version-demo`
 
 Regenerate it with `task build` or run it with `task example APPROVE=y`.
+After the example is running, `task demo` covers the runtime/operator flow and then runs the version-pinning demo. `task version-demo` can be used alone to create one request that waits on the receiver, update the local root `workflow.orq`, wait for the runtime to publish the next effective version, and create a second request pinned to the new version.
 
 ## Local Runtime Files
 

@@ -105,6 +105,7 @@ export type RuntimeSummary = {
   activeRequests: number;
   completedRequests: number;
   incidentRequests: number;
+  operatorCreateRequestsEnabled?: boolean;
   workflowDefinition: WorkflowDoc;
   watcher: {
     healthy: boolean;
@@ -118,4 +119,10 @@ export type RuntimeSummary = {
   recentEvents: RequestEvent[];
 };
 
-export type Modal = null | "request-details" | "issues" | "runtime" | "block";
+export type Modal =
+  | null
+  | "request-details"
+  | "issues"
+  | "runtime"
+  | "block"
+  | "create-request";

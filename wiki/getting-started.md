@@ -12,7 +12,6 @@
 Optional tools:
 
 - Docker with Compose support for the optional local Postgres service
-- Python 3 for `examples/orders-mini/run-demo.py`
 
 ## First Run
 

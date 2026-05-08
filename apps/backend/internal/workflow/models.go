@@ -142,19 +142,20 @@ type WatcherStatus struct {
 }
 
 type RuntimeSummary struct {
-	System             map[string]any     `json:"system"`
-	Watcher            WatcherStatus      `json:"watcher"`
-	ActiveRequests     int                `json:"activeRequests"`
-	CompletedRequests  int                `json:"completedRequests"`
-	IncidentRequests   int                `json:"incidentRequests"`
-	MockEnabled        bool               `json:"mockEnabled"`
-	MockState          MockState          `json:"mockState"`
-	MockTopics         []string           `json:"mockTopics"`
-	RecentEvents       []RequestEvent     `json:"recentEvents"`
-	RecentLogs         []LogEntry         `json:"recentLogs,omitempty"`
-	WorkflowDefinition WorkflowDefinition `json:"workflowDefinition"`
-	WorkflowValidation []ValidationIssue  `json:"workflowValidation,omitempty"`
-	LatestRequestByID  map[string]Request `json:"latestRequestById,omitempty"`
+	System                        map[string]any     `json:"system"`
+	Watcher                       WatcherStatus      `json:"watcher"`
+	ActiveRequests                int                `json:"activeRequests"`
+	CompletedRequests             int                `json:"completedRequests"`
+	IncidentRequests              int                `json:"incidentRequests"`
+	MockEnabled                   bool               `json:"mockEnabled"`
+	MockState                     MockState          `json:"mockState"`
+	MockTopics                    []string           `json:"mockTopics"`
+	RecentEvents                  []RequestEvent     `json:"recentEvents"`
+	RecentLogs                    []LogEntry         `json:"recentLogs,omitempty"`
+	WorkflowDefinition            WorkflowDefinition `json:"workflowDefinition"`
+	WorkflowValidation            []ValidationIssue  `json:"workflowValidation,omitempty"`
+	LatestRequestByID             map[string]Request `json:"latestRequestById,omitempty"`
+	OperatorCreateRequestsEnabled bool               `json:"operatorCreateRequestsEnabled"`
 }
 
 type MockState struct {

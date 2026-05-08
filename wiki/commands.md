@@ -11,8 +11,11 @@ The root `Taskfile.yml` is the source of truth. Run `task` or `task --list` to l
 - `task bench`: run the workflow create-and-complete benchmark.
 - `task soak`: run the concurrent workflow reliability smoke test.
 - `task dev`: run the web dev server.
+- `task demo`: drive the runtime/operator flow and then the version-pinning flow against a running example.
 - `task example`: prepare local runtime files and start the example processes; prompts before overwriting `.env`, `workflow.orq`, `workflow.yaml`, or `workflow.yml`.
 - `task example APPROVE=y`: reset local runtime files without prompting and start the example processes.
+- `task version-demo`: against a running example, create one waiting request, update local `workflow.orq`, wait for a new effective workflow version, and create a second request pinned to that new version.
+- `task stop`: stop local OrqFlow runtime, modeler, example receiver, and web dev processes. `task kill` is an alias.
 - `task init`: create local `.env` and `workflow.orq` files.
 - `task serve`: run the OrqFlow runtime.
 - `task modeler`: run the local workflow layout modeler.
@@ -47,5 +50,6 @@ The underlying npm scripts are:
 pnpm run example
 pnpm run example:runtime
 pnpm run example:worker
+pnpm run example:versions
 pnpm run example:web
 ```

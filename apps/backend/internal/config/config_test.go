@@ -30,6 +30,8 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	t.Setenv("ORQFLOW_MOCK_ENABLED", "false")
 	t.Setenv("ORQFLOW_MOCK_ADDR", ":19001")
 	t.Setenv("ORQFLOW_WATCH_INTERVAL", "150ms")
+	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "25ms")
+	t.Setenv("ORQFLOW_OPERATOR_CREATE_REQUESTS", "true")
 
 	cfg, err := Load()
 	if err != nil {
@@ -38,7 +40,7 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	if cfg.ProjectRoot != dir || cfg.WorkflowSource != filepath.Join(dir, "flows", "orders.orq") {
 		t.Fatalf("unexpected paths: %+v", cfg)
 	}
-	if cfg.HTTPAddr != ":19000" || cfg.MockEnabled || cfg.WatchInterval != 150*time.Millisecond {
+	if cfg.HTTPAddr != ":19000" || cfg.MockEnabled || cfg.WatchInterval != 150*time.Millisecond || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
 		t.Fatalf("unexpected loaded config: %+v", cfg)
 	}
 }
@@ -50,6 +52,16 @@ func TestLoadRejectsInvalidWatchInterval(t *testing.T) {
 	_, err := Load()
 	if err == nil || !strings.Contains(err.Error(), "ORQFLOW_WATCH_INTERVAL") {
 		t.Fatalf("expected watch interval error, got %v", err)
+	}
+}
+
+func TestLoadRejectsInvalidRuntimeInterval(t *testing.T) {
+	chdir(t, t.TempDir())
+	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "bad")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "ORQFLOW_RUNTIME_INTERVAL") {
+		t.Fatalf("expected runtime interval error, got %v", err)
 	}
 }
 

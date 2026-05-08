@@ -49,7 +49,15 @@ Then in another terminal run:
 task demo
 ```
 
-The demo checks runtime health/readiness, validates the OpenAPI endpoint, confirms invalid input is rejected, creates a manual approval request, waits for the `approve-order-receiver-v2` receive topic, sends approval payload, waits for completion, creates a straight-through request, cancels a request through the operator API, checks operator search/runtime/log endpoints, and prints `/api/v1/operator/topics` deprecation/safe-to-remove state.
+The demo checks runtime health/readiness, validates the OpenAPI endpoint, confirms invalid input is rejected, creates a manual approval request, waits for the `approve-order-receiver-v2` receive topic, sends approval payload, waits for completion, creates a straight-through request, cancels a request through the operator API, checks operator search/runtime/log endpoints, prints `/api/v1/operator/topics` deprecation/safe-to-remove state, then creates requests across two workflow versions.
+
+Version pinning demo:
+
+```bash
+task version-demo
+```
+
+Run it while `task example APPROVE=y` is still active when you only want the version-pinning portion. It creates one request that waits on the approval receiver, changes the local root `workflow.orq` to trigger a new effective workflow version, and creates a second request on the new version.
 
 You can also run only the receiver backend:
 

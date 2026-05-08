@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -29,7 +29,7 @@ const INACTIVE_DEFAULT_MARKER_OPACITY = 0.62;
 const DEFAULT_MARKER_WIDTH = 2.5;
 const CONDITION_POPOVER_X_OFFSET = 96;
 const CONDITION_POPOVER_Y_OFFSET = 52;
-const TOKEN_RAIL_LIMIT = 10;
+const CENTER_VIEWPORT_PADDING = 180;
 
 export type FlowToken = {
   requestId: string;
@@ -46,6 +46,7 @@ export function FlowCanvas(props: {
   onSelectBlock?: (blockId: string) => void;
   onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
 }) {
+  const viewportRef = useRef<HTMLElement | null>(null);
   const [pan, setPan] = useState(INITIAL_PAN);
   const [zoom, setZoom] = useState(INITIAL_ZOOM);
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
@@ -62,10 +63,59 @@ export function FlowCanvas(props: {
   const edges = routeEdges(nodes);
   const tokensByBlock = groupTokensByBlock(props.tokens ?? []);
 
+  function centerFlow() {
+    const viewport = viewportRef.current;
+    if (!viewport || nodes.length === 0) {
+      setPan(INITIAL_PAN);
+      setZoom(INITIAL_ZOOM);
+      return;
+    }
+
+    const bounds = nodes.reduce(
+      (current, node) => ({
+        minX: Math.min(current.minX, node.x),
+        minY: Math.min(current.minY, node.y),
+        maxX: Math.max(current.maxX, node.x + node.width),
+        maxY: Math.max(current.maxY, node.y + node.height),
+      }),
+      {
+        minX: Number.POSITIVE_INFINITY,
+        minY: Number.POSITIVE_INFINITY,
+        maxX: Number.NEGATIVE_INFINITY,
+        maxY: Number.NEGATIVE_INFINITY,
+      },
+    );
+    const flowWidth = bounds.maxX - bounds.minX;
+    const flowHeight = bounds.maxY - bounds.minY;
+    const usableWidth = Math.max(
+      viewport.clientWidth - CENTER_VIEWPORT_PADDING,
+      flowWidth,
+    );
+    const usableHeight = Math.max(
+      viewport.clientHeight - CENTER_VIEWPORT_PADDING,
+      flowHeight,
+    );
+    const fitZoom = Math.min(
+      usableWidth / flowWidth,
+      usableHeight / flowHeight,
+    );
+    const nextZoom = Number(
+      Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fitZoom)).toFixed(ZOOM_PRECISION),
+    );
+    const centerX = bounds.minX + flowWidth / 2;
+    const centerY = bounds.minY + flowHeight / 2;
+    setZoom(nextZoom);
+    setPan({
+      x: Math.round(viewport.clientWidth / 2 - centerX * nextZoom),
+      y: Math.round(viewport.clientHeight / 2 - centerY * nextZoom),
+    });
+  }
+
   return (
     <section
+      ref={viewportRef}
       aria-label="Flow canvas"
-      className="absolute inset-x-3 bottom-3 top-3 cursor-grab overflow-hidden rounded-3xl border border-border bg-background text-foreground shadow-inner active:cursor-grabbing [background-image:radial-gradient(circle_at_18%_18%,hsl(var(--primary)/0.14),transparent_28rem),radial-gradient(circle_at_86%_12%,hsl(var(--destructive)/0.10),transparent_24rem),linear-gradient(135deg,hsl(var(--background)),hsl(var(--muted)/0.45))]"
+      className="absolute inset-x-3 bottom-3 top-3 cursor-grab overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-sm active:cursor-grabbing"
       onMouseDown={(event) => {
         if (event.button === PRIMARY_MOUSE_BUTTON && !nodeDrag) {
           setSelectedEdge(null);
@@ -94,27 +144,43 @@ export function FlowCanvas(props: {
         }
       }}
       onWheel={(event) => {
-        const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom - event.deltaY * WHEEL_ZOOM_FACTOR));
+        const next = Math.min(
+          MAX_ZOOM,
+          Math.max(MIN_ZOOM, zoom - event.deltaY * WHEEL_ZOOM_FACTOR),
+        );
         setZoom(Number(next.toFixed(ZOOM_PRECISION)));
       }}
     >
       <div className="pointer-events-none absolute inset-0 opacity-[0.32] [background-image:linear-gradient(hsl(var(--border))_1px,transparent_1px),linear-gradient(90deg,hsl(var(--border))_1px,transparent_1px)] [background-size:44px_44px]" />
 
-      <div className="absolute right-5 top-5 z-10 flex items-center gap-2 rounded-full border border-border bg-card/85 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur">
+      <div className="absolute right-5 top-5 z-10 flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur">
         <span className="h-2.5 w-2.5 rounded-full bg-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]" />
         <span>
           {props.mode === "modeler" ? "Layout Modeler" : "Live Token Map"}
         </span>
-        <span className="text-muted-foreground">{Math.round(zoom * ZOOM_PERCENT)}%</span>
+        <span className="text-muted-foreground">
+          {Math.round(zoom * ZOOM_PERCENT)}%
+        </span>
+        <button
+          type="button"
+          className="rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={(event) => {
+            event.stopPropagation();
+            centerFlow();
+          }}
+          onMouseDown={(event) => event.stopPropagation()}
+        >
+          Center Flow
+        </button>
       </div>
 
-        <div
-          className="absolute left-0 top-0 origin-top-left"
-          style={{
-            width: CANVAS_WIDTH,
-            height: CANVAS_HEIGHT,
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-          }}
+      <div
+        className="absolute left-0 top-0 origin-top-left"
+        style={{
+          width: CANVAS_WIDTH,
+          height: CANVAS_HEIGHT,
+          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+        }}
       >
         <svg
           className="absolute inset-0 h-full w-full overflow-visible"
@@ -129,7 +195,11 @@ export function FlowCanvas(props: {
               refX={ARROW_MARKER_REF_X}
               refY={ARROW_MARKER_REF_Y}
             >
-              <path d={ARROW_PATH} fill="hsl(var(--muted-foreground))" opacity={ARROW_OPACITY} />
+              <path
+                d={ARROW_PATH}
+                fill="hsl(var(--muted-foreground))"
+                opacity={ARROW_OPACITY}
+              />
             </marker>
           </defs>
           {edges.map((edge) => {
@@ -140,13 +210,17 @@ export function FlowCanvas(props: {
                   d={edge.path}
                   fill="none"
                   stroke="hsl(var(--muted-foreground))"
-                  strokeOpacity={active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY}
+                  strokeOpacity={
+                    active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY
+                  }
                   strokeWidth={active ? ACTIVE_EDGE_WIDTH : INACTIVE_EDGE_WIDTH}
                   markerEnd="url(#flow-arrow)"
                   className="pointer-events-auto transition-[stroke-width,stroke-opacity]"
                   onClick={(event) => {
                     event.stopPropagation();
-                    setSelectedEdge((current) => (current === edge.id ? null : edge.id));
+                    setSelectedEdge((current) =>
+                      current === edge.id ? null : edge.id,
+                    );
                   }}
                   onMouseDown={(event) => event.stopPropagation()}
                   onMouseEnter={() => setHoveredEdge(edge.id)}
@@ -159,7 +233,11 @@ export function FlowCanvas(props: {
                     x2={edge.defaultMarker.x2}
                     y2={edge.defaultMarker.y2}
                     stroke="hsl(var(--foreground))"
-                    strokeOpacity={active ? ACTIVE_DEFAULT_MARKER_OPACITY : INACTIVE_DEFAULT_MARKER_OPACITY}
+                    strokeOpacity={
+                      active
+                        ? ACTIVE_DEFAULT_MARKER_OPACITY
+                        : INACTIVE_DEFAULT_MARKER_OPACITY
+                    }
                     strokeWidth={DEFAULT_MARKER_WIDTH}
                     strokeLinecap="round"
                   />
@@ -179,12 +257,18 @@ export function FlowCanvas(props: {
           })}
         </svg>
         {edges
-          .filter((edge) => selectedEdge === edge.id && (edge.condition || edge.default))
+          .filter(
+            (edge) =>
+              selectedEdge === edge.id && (edge.condition || edge.default),
+          )
           .map((edge) => (
             <div
               key={`${edge.id}:condition`}
               className="pointer-events-none absolute max-w-72 rounded-xl border border-primary/30 bg-card/95 px-3 py-2 text-xs font-medium leading-5 text-card-foreground shadow-lg ring-4 ring-primary/10"
-              style={{ left: edge.labelX - CONDITION_POPOVER_X_OFFSET, top: edge.labelY - CONDITION_POPOVER_Y_OFFSET }}
+              style={{
+                left: edge.labelX - CONDITION_POPOVER_X_OFFSET,
+                top: edge.labelY - CONDITION_POPOVER_Y_OFFSET,
+              }}
             >
               <span className="text-muted-foreground">
                 {edge.default ? "Default route" : "Condition"}
@@ -197,61 +281,91 @@ export function FlowCanvas(props: {
           .map((edge) => {
             const active = hoveredEdge === edge.id || selectedEdge === edge.id;
             return (
-            <div
-              key={`${edge.id}:annotation`}
-              className={cn(
-                "pointer-events-auto absolute max-w-48 rounded-r-xl border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
-                active
-                  ? "border-primary text-card-foreground shadow-lg ring-4 ring-primary/10"
-                  : "border-muted-foreground/40",
-              )}
-              style={{ left: edge.annotationX, top: edge.annotationY }}
-              onClick={(event) => {
-                event.stopPropagation();
-                setSelectedEdge((current) => (current === edge.id ? null : edge.id));
-              }}
-              onMouseDown={(event) => event.stopPropagation()}
-              onMouseEnter={() => setHoveredEdge(edge.id)}
-              onMouseLeave={() => setHoveredEdge(null)}
-            >
-              {edge.annotation}
-            </div>
+              <div
+                key={`${edge.id}:annotation`}
+                className={cn(
+                  "pointer-events-auto absolute max-w-48 rounded-r-xl border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
+                  active
+                    ? "border-primary text-card-foreground shadow-lg ring-4 ring-primary/10"
+                    : "border-muted-foreground/40",
+                )}
+                style={{ left: edge.annotationX, top: edge.annotationY }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setSelectedEdge((current) =>
+                    current === edge.id ? null : edge.id,
+                  );
+                }}
+                onMouseDown={(event) => event.stopPropagation()}
+                onMouseEnter={() => setHoveredEdge(edge.id)}
+                onMouseLeave={() => setHoveredEdge(null)}
+              >
+                {edge.annotation}
+              </div>
             );
           })}
         {nodes.map(({ block, x, y, width, height }) => {
           const blockTokens = tokensByBlock.get(block.id) ?? [];
+          const selectableReadonly = props.mode !== "modeler";
+          const selectableModeler = props.mode === "modeler";
+          const selectable = selectableReadonly || selectableModeler;
           const edgeActive = edges.some(
             (edge) =>
               (edge.id === hoveredEdge || edge.id === selectedEdge) &&
               (edge.from === block.id || edge.to === block.id),
           );
           return (
-            <button
+            <div
               key={block.id}
               aria-label={`${block.title} ${block.kind} block with ${blockTokens.length} tokens`}
               className={cn(
-                "group absolute border text-left shadow-lg shadow-background/20 transition-[transform,box-shadow,border-color,background-color,color] hover:-translate-y-1 hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                "group absolute border text-left shadow-sm shadow-background/10 transition-[box-shadow,border-color,background-color,color]",
                 blockShapeClass(block.kind),
                 nodeTone(blockTokens),
                 blockColor(block.color),
                 edgeActive && "border-primary shadow-primary/20",
-                props.mode === "modeler" && "cursor-move",
+                props.mode === "modeler" &&
+                  "cursor-move hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                selectableReadonly &&
+                  "cursor-pointer hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
               )}
+              role={selectable ? "button" : undefined}
+              tabIndex={selectable ? 0 : undefined}
               style={{ left: x, top: y, width, height }}
               onMouseDown={(event) => {
-                event.stopPropagation();
-                if (props.mode === "modeler" && event.button === PRIMARY_MOUSE_BUTTON) {
+                if (
+                  props.mode === "modeler" &&
+                  event.button === PRIMARY_MOUSE_BUTTON
+                ) {
+                  event.stopPropagation();
                   setNodeDrag({
                     blockId: block.id,
                     offsetX: (event.clientX - pan.x) / zoom - x,
                     offsetY: (event.clientY - pan.y) / zoom - y,
                   });
+                } else if (selectableReadonly) {
+                  event.stopPropagation();
                 }
               }}
-              onClick={() => props.onSelectBlock?.(block.id)}
+              onClick={(event) => {
+                if (!selectable) {
+                  return;
+                }
+                event.stopPropagation();
+                props.onSelectBlock?.(block.id);
+              }}
+              onKeyDown={(event) => {
+                if (!selectable) {
+                  return;
+                }
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  props.onSelectBlock?.(block.id);
+                }
+              }}
             >
               <BlockContent block={block} tokens={blockTokens} />
-            </button>
+            </div>
           );
         })}
       </div>
@@ -262,7 +376,12 @@ export function FlowCanvas(props: {
 function BlockContent(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
   if (isCompactShape(props.block.kind)) {
     return (
-      <div className={cn("flex h-full w-full flex-col items-center justify-center gap-1 text-center", isGateway(props.block.kind) && "-rotate-45")}>
+      <div
+        className={cn(
+          "flex h-full w-full flex-col items-center justify-center gap-1 text-center",
+          isGateway(props.block.kind) && "-rotate-45",
+        )}
+      >
         <div className="text-2xl font-semibold leading-none text-card-foreground">
           {blockMarker(props.block.kind)}
         </div>
@@ -295,12 +414,16 @@ function BlockContent(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
       ) : null}
       {props.block.topic ? (
         <div className="mt-3 rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-          topic: <span translate="no">{props.block.topic}</span>
+          {topicLabel(props.block)}:{" "}
+          <span translate="no">{props.block.topic}</span>
         </div>
       ) : null}
-      <TokenRail tokens={props.tokens} />
     </div>
   );
+}
+
+function topicLabel(block: WorkflowBlock) {
+  return block.kind === "receive" ? "message" : "topic";
 }
 
 function groupTokensByBlock(tokens: FlowToken[]) {
@@ -312,10 +435,15 @@ function groupTokensByBlock(tokens: FlowToken[]) {
 }
 
 function nodeTone(tokens: FlowToken[]) {
-  if (tokens.some((token) => token.tone === "incident")) {
+  const hasActive = tokens.some((token) => token.tone === "active");
+  const hasIncident = tokens.some((token) => token.tone === "incident");
+  if (hasActive && hasIncident) {
+    return "border-destructive/45 bg-card shadow-destructive/10 ring-2 ring-destructive/20 before:absolute before:inset-x-5 before:top-0 before:h-1 before:rounded-b-full before:bg-[linear-gradient(to_right,hsl(var(--primary))_0_50%,hsl(var(--destructive))_50%_100%)]";
+  }
+  if (hasIncident) {
     return "border-destructive/55 bg-card shadow-destructive/10 ring-2 ring-destructive/25 before:absolute before:inset-x-5 before:top-0 before:h-1 before:rounded-b-full before:bg-destructive";
   }
-  if (tokens.length > 0) {
+  if (hasActive) {
     return "border-primary/55 bg-card shadow-primary/10 ring-2 ring-primary/25 before:absolute before:inset-x-5 before:top-0 before:h-1 before:rounded-b-full before:bg-primary";
   }
   return "border-border bg-card/95 hover:border-muted-foreground/35";
@@ -377,51 +505,50 @@ function blockMarker(kind: string) {
 }
 
 function isCompactShape(kind: string) {
-  return isGateway(kind) || kind === "start" || kind === "finish" || kind === "kill" || kind === "timer";
+  return (
+    isGateway(kind) ||
+    kind === "start" ||
+    kind === "finish" ||
+    kind === "kill" ||
+    kind === "timer"
+  );
 }
 
 function isGateway(kind: string) {
-  return kind === "exclusive_gateway" || kind === "parallel_gateway" || kind === "inclusive_gateway";
+  return (
+    kind === "exclusive_gateway" ||
+    kind === "parallel_gateway" ||
+    kind === "inclusive_gateway"
+  );
 }
 
 function BlockTokenBadge(props: { tokens: FlowToken[] }) {
+  const activeCount = props.tokens.filter(
+    (token) => token.tone === "active",
+  ).length;
   const incidentCount = props.tokens.filter(
     (token) => token.tone === "incident",
   ).length;
+  if (activeCount > 0 && incidentCount > 0) {
+    return (
+      <span
+        className="inline-flex overflow-hidden rounded-full border border-border text-xs font-semibold shadow-sm"
+        aria-label={`${activeCount} active and ${incidentCount} incident tokens`}
+      >
+        <span className="bg-primary px-2 py-0.5 text-primary-foreground">
+          {activeCount}
+        </span>
+        <span className="bg-destructive px-2 py-0.5 text-destructive-foreground">
+          {incidentCount}
+        </span>
+      </span>
+    );
+  }
   if (incidentCount > 0) {
     return <Badge variant="destructive">{incidentCount}</Badge>;
   }
-  if (props.tokens.length > 0) {
-    return <Badge variant="default">{props.tokens.length}</Badge>;
+  if (activeCount > 0) {
+    return <Badge variant="default">{activeCount}</Badge>;
   }
-  return <Badge variant="secondary">0</Badge>;
-}
-
-function TokenRail(props: { tokens: FlowToken[] }) {
-  if (props.tokens.length === 0) {
-    return (
-      <div className="mt-3 h-5 rounded-full border border-dashed border-border" />
-    );
-  }
-  return (
-    <div className="mt-3 flex items-center gap-2">
-      <div className="flex -space-x-1.5" aria-hidden="true">
-        {props.tokens.slice(0, TOKEN_RAIL_LIMIT).map((token) => (
-          <span
-            key={token.requestId}
-            className={`h-5 w-5 rounded-full border-2 border-card shadow-sm ${
-              token.tone === "incident" ? "bg-destructive" : "bg-primary"
-            }`}
-            title={`${token.requestId} ${token.status}`}
-          />
-        ))}
-      </div>
-      {props.tokens.length > TOKEN_RAIL_LIMIT ? (
-        <span className="text-xs text-muted-foreground">
-          +{props.tokens.length - TOKEN_RAIL_LIMIT}
-        </span>
-      ) : null}
-      <span className="text-xs text-muted-foreground">tokens</span>
-    </div>
-  );
+  return null;
 }

@@ -442,6 +442,14 @@ func (s *Service) PublishWorkflow(ctx context.Context, definition WorkflowDefini
 	return published, nil
 }
 
+func (s *Service) MarkWorkflowSourceError(ctx context.Context, err error) error {
+	watcher, _ := s.repo.WatcherStatus(ctx)
+	watcher.ObservedAt = time.Now().UTC()
+	watcher.Healthy = false
+	watcher.LastError = err.Error()
+	return s.repo.UpdateWatcher(ctx, watcher)
+}
+
 func (s *Service) AdvanceAll(ctx context.Context) error {
 	requests, err := s.repo.ListRequests(ctx, false)
 	if err != nil {
@@ -474,11 +482,13 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 	blocks := version.Definition.BlockMap()
 	events := make([]RequestEvent, 0)
 	now := time.Now().UTC()
+	changed := false
 	for idx, execution := range request.ActiveExecutions {
 		block := blocks[execution.BlockID]
 		if execution.Status != ExecutionStatusActive && !isDueWaitingExecution(execution, block, now) {
 			continue
 		}
+		changed = true
 		switch block.Kind {
 		case BlockKindStart, BlockKindDefault, BlockKindTask:
 			current := request.Blocks[block.ID]
@@ -641,6 +651,9 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 		if request.Status != RequestStatusActive {
 			break
 		}
+	}
+	if !changed {
+		return nil
 	}
 	request.Revision++
 	request.UpdatedAt = now

@@ -161,8 +161,19 @@ func TestHandleReceiveCompletesWaitingExecution(t *testing.T) {
 	if len(waiting.ActiveExecutions) != 1 || waiting.ActiveExecutions[0].Status != workflow.ExecutionStatusWaiting {
 		t.Fatalf("expected waiting execution, got %+v", waiting.ActiveExecutions)
 	}
+	waitingRevision := waiting.Revision
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	stillWaiting, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stillWaiting.Revision != waitingRevision {
+		t.Fatalf("idle receive wait tick should not change revision: before=%d after=%d", waitingRevision, stillWaiting.Revision)
+	}
 
-	received, err := service.HandleReceive(ctx, request.RequestID, waiting.ActiveExecutions[0].ExecutionID, "approval-received", map[string]any{"approved": true}, "receive")
+	received, err := service.HandleReceive(ctx, request.RequestID, stillWaiting.ActiveExecutions[0].ExecutionID, "approval-received", map[string]any{"approved": true}, "receive")
 	if err != nil {
 		t.Fatal(err)
 	}

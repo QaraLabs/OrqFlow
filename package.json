@@ -10,7 +10,8 @@
     "example": "run-p example:runtime example:worker example:web",
     "example:runtime": "./bin/orqflow serve",
     "example:worker": "go run ./examples/orders-mini",
-    "example:demo": "go run ./examples/orders-mini/cmd/run-demo",
+    "example:demo": "go run ./examples/orders-mini/cmd/run-demo && go run ./examples/orders-mini/cmd/version-demo",
+    "example:versions": "go run ./examples/orders-mini/cmd/version-demo",
     "example:web": "pnpm --filter @orqflow/web dev"
   },
   "devDependencies": {
