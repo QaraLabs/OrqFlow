@@ -9,7 +9,7 @@ import (
 )
 
 func TestValidateRejectsUnsupportedStorageDriver(t *testing.T) {
-	cfg := Config{StorageDriver: "mysql", WorkflowFile: "workflow.orq", HTTPAddr: ":17400"}
+	cfg := Config{StorageDriver: "mysql", SQLitePath: ".orqflow/orqflow.sqlite", WorkflowFile: "workflow.orq", HTTPAddr: ":17400"}
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("expected validation error")
@@ -67,8 +67,11 @@ func TestLoadRejectsInvalidRuntimeInterval(t *testing.T) {
 
 func TestValidateRejectsRequiredFields(t *testing.T) {
 	for name, cfg := range map[string]Config{
-		"workflow": {StorageDriver: StorageDriverSQLite, HTTPAddr: ":17400"},
-		"http":     {StorageDriver: StorageDriverSQLite, WorkflowFile: "workflow.orq"},
+		"workflow":       {StorageDriver: StorageDriverSQLite, SQLitePath: ".orqflow/orqflow.sqlite", HTTPAddr: ":17400"},
+		"http":           {StorageDriver: StorageDriverSQLite, SQLitePath: ".orqflow/orqflow.sqlite", WorkflowFile: "workflow.orq"},
+		"sqlite_path":    {StorageDriver: StorageDriverSQLite, WorkflowFile: "workflow.orq", HTTPAddr: ":17400"},
+		"postgres_url":   {StorageDriver: StorageDriverPostgres, WorkflowFile: "workflow.orq", HTTPAddr: ":17400"},
+		"mock_http_addr": {StorageDriver: StorageDriverSQLite, SQLitePath: ".orqflow/orqflow.sqlite", WorkflowFile: "workflow.orq", HTTPAddr: ":17400", MockEnabled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := cfg.Validate(); err == nil {

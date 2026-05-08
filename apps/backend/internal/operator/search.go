@@ -3,6 +3,7 @@ package operator
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
@@ -32,8 +33,8 @@ type RequestsPage struct {
 }
 
 func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
-	page := positive(input.Page, DefaultPage)
-	pageSize := positive(input.PageSize, DefaultPageSize)
+	page := Positive(input.Page, DefaultPage)
+	pageSize := Positive(input.PageSize, DefaultPageSize)
 	if pageSize > MaxPageSize {
 		pageSize = MaxPageSize
 	}
@@ -134,7 +135,18 @@ func IsTerminal(request workflow.Request) bool {
 	return request.Status == workflow.RequestStatusCompleted || request.Status == workflow.RequestStatusCancelled
 }
 
-func positive(value, fallback int) int {
+func ParsePositiveInt(value string, fallback int) int {
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return Positive(parsed, fallback)
+}
+
+func Positive(value, fallback int) int {
 	if value < 1 {
 		return fallback
 	}

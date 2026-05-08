@@ -9,6 +9,14 @@ task check
 task build
 ```
 
+## Editor Support
+
+The repository includes a local editor integration for `.orq` files:
+
+- VS Code: `editors/vscode/orqflow-syntax` provides TextMate highlighting and starts `orqlsp`.
+
+`task build` builds `bin/orqlsp`. VS Code will use the workspace `bin/orqlsp` when present.
+
 Direct compiler usage after `task build`:
 
 ```bash

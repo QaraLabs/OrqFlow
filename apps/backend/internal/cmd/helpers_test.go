@@ -10,11 +10,22 @@ import (
 
 func TestMergeEnvTemplatePreservesValuesAndAppendsExtras(t *testing.T) {
 	template := "A=default\nB=default\n"
-	existing := "A=custom\nC=extra\n"
+	existing := "A=custom\nexport C=extra\n"
 
 	merged := mergeEnvTemplate(template, existing)
 
 	if !strings.Contains(merged, "A=custom") || !strings.Contains(merged, "B=default") || !strings.Contains(merged, "C=extra") {
+		t.Fatalf("unexpected merged env:\n%s", merged)
+	}
+}
+
+func TestMergeEnvTemplateUsesGodotenvSyntax(t *testing.T) {
+	template := "A=default\nB=default\n"
+	existing := "A='custom value'\nC=extra # comment\n"
+
+	merged := mergeEnvTemplate(template, existing)
+
+	if !strings.Contains(merged, "A=custom value") || !strings.Contains(merged, "C=extra") {
 		t.Fatalf("unexpected merged env:\n%s", merged)
 	}
 }

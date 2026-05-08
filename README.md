@@ -53,6 +53,8 @@ Run `task` or `task --list` for the curated command list.
 - `apps/web`: React operator console and local modeler UI.
 - `packages/go/orqcontract`: `.orq` AST, parser, validator, compatibility checks.
 - `packages/go/orqgen`: generated Go SDK/server/types output.
+- `packages/go/orqlsp`: `.orq` language server used by editor integrations.
+- `editors`: VS Code editor integration for `.orq` files.
 - `examples/orders-mini`: self-contained example workflow, generated SDK, and receiver backend.
 - `wiki`: compact technical documentation only.
 

@@ -84,11 +84,20 @@ func (c Config) Validate() error {
 	if c.StorageDriver != StorageDriverSQLite && c.StorageDriver != StorageDriverPostgres {
 		return fmt.Errorf("ORQFLOW_STORAGE_DRIVER must be sqlite or postgres")
 	}
+	if c.StorageDriver == StorageDriverSQLite && c.SQLitePath == "" {
+		return fmt.Errorf("ORQFLOW_SQLITE_PATH is required when ORQFLOW_STORAGE_DRIVER=sqlite")
+	}
+	if c.StorageDriver == StorageDriverPostgres && c.DatabaseURL == "" {
+		return fmt.Errorf("ORQFLOW_DATABASE_URL is required when ORQFLOW_STORAGE_DRIVER=postgres")
+	}
 	if c.WorkflowFile == "" {
 		return fmt.Errorf("ORQFLOW_WORKFLOW_FILE is required")
 	}
 	if c.HTTPAddr == "" {
 		return fmt.Errorf("ORQFLOW_HTTP_ADDR is required")
+	}
+	if c.MockEnabled && c.MockAddr == "" {
+		return fmt.Errorf("ORQFLOW_MOCK_ADDR is required when ORQFLOW_MOCK_ENABLED=true")
 	}
 	return nil
 }

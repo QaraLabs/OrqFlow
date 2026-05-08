@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
+	"github.com/joho/godotenv"
+	"github.com/samber/lo"
 	"github.com/spf13/cobra"
 )
 
@@ -155,11 +156,12 @@ func containsLine(content, entry string) bool {
 }
 
 func mergeEnvTemplate(template, existing string) string {
-	values, extras := parseEnvValues(existing)
+	values, _ := godotenv.Unmarshal(existing)
+	extras := parseEnvLines(existing)
 	lines := strings.Split(template, "\n")
 	known := make([]string, 0)
 	for index, line := range lines {
-		key, _, ok := splitEnvLine(line)
+		key, _, ok := parseEnvLine(line)
 		if !ok {
 			continue
 		}
@@ -169,8 +171,8 @@ func mergeEnvTemplate(template, existing string) string {
 		known = append(known, key)
 	}
 	for _, extra := range extras {
-		key, _, ok := splitEnvLine(extra)
-		if !ok || slices.Contains(known, key) {
+		key, _, ok := parseEnvLine(extra)
+		if !ok || lo.Contains(known, key) {
 			continue
 		}
 		lines = append(lines, extra)
@@ -178,32 +180,25 @@ func mergeEnvTemplate(template, existing string) string {
 	return strings.Join(lines, "\n")
 }
 
-func parseEnvValues(content string) (map[string]string, []string) {
-	values := make(map[string]string)
+func parseEnvLines(content string) []string {
 	extras := make([]string, 0)
 	for _, line := range strings.Split(content, "\n") {
-		key, value, ok := splitEnvLine(line)
+		key, value, ok := parseEnvLine(line)
 		if !ok {
 			continue
 		}
-		values[key] = value
 		extras = append(extras, key+"="+value)
 	}
-	return values, extras
+	return extras
 }
 
-func splitEnvLine(line string) (string, string, bool) {
-	trimmed := strings.TrimSpace(line)
-	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+func parseEnvLine(line string) (string, string, bool) {
+	values, err := godotenv.Unmarshal(line)
+	if err != nil || len(values) != 1 {
 		return "", "", false
 	}
-	parts := strings.SplitN(trimmed, "=", 2)
-	if len(parts) != 2 {
-		return "", "", false
+	for key, value := range values {
+		return key, value, true
 	}
-	key := strings.TrimSpace(parts[0])
-	if key == "" {
-		return "", "", false
-	}
-	return key, strings.TrimSpace(parts[1]), true
+	return "", "", false
 }

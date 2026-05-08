@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
@@ -263,8 +262,8 @@ func (h *Handler) operatorRequestsSearch(w http.ResponseWriter, r *http.Request)
 		WorkflowVersion: query.Get("workflowVersion"),
 		RequestSearch:   query.Get("requestSearch"),
 		ExecutionSearch: query.Get("executionSearch"),
-		Page:            positiveInt(query.Get("page"), operator.DefaultPage),
-		PageSize:        positiveInt(query.Get("pageSize"), operator.DefaultPageSize),
+		Page:            operator.ParsePositiveInt(query.Get("page"), operator.DefaultPage),
+		PageSize:        operator.ParsePositiveInt(query.Get("pageSize"), operator.DefaultPageSize),
 	})
 	writeJSON(w, http.StatusOK, page)
 }
@@ -382,17 +381,6 @@ func (h *Handler) operatorMock(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
-}
-
-func positiveInt(value string, fallback int) int {
-	if value == "" {
-		return fallback
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed < 1 {
-		return fallback
-	}
-	return parsed
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

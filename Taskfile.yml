@@ -209,6 +209,12 @@ tasks:
       - task: _build-orqc
       - '{{.BIN}}/orqc {{.CLI_ARGS}}'
 
+  orqlsp:
+    desc: Run the OrqFlow language server after building it
+    cmds:
+      - task: _build-orqlsp
+      - '{{.BIN}}/orqlsp {{.CLI_ARGS}}'
+
   clean:
     desc: Remove local runtime and build artifacts
     vars:
@@ -227,6 +233,7 @@ tasks:
     cmds:
       - task: _build-orqflow
       - task: _build-orqc
+      - task: _build-orqlsp
 
   _build-orqflow:
     internal: true
@@ -255,6 +262,21 @@ tasks:
             echo "orqc is up to date";
           else
             go build -o {{.BIN}}/orqc ./cmd/orqc && printf "%s" "${hash}" > "${stamp}";
+          fi
+        '
+
+  _build-orqlsp:
+    internal: true
+    cmds:
+      - mkdir -p {{.BIN}} {{.BUILD_STATE}}
+      - |
+        bash -uc '
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          stamp="{{.BUILD_STATE}}/orqlsp.sha256";
+          if [ -x "{{.BIN}}/orqlsp" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
+            echo "orqlsp is up to date";
+          else
+            go build -o {{.BIN}}/orqlsp ./cmd/orqlsp && printf "%s" "${hash}" > "${stamp}";
           fi
         '
 

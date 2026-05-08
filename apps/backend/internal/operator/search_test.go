@@ -84,6 +84,17 @@ func TestRequestDisplayHelpers(t *testing.T) {
 	}
 }
 
+func TestParsePositiveInt(t *testing.T) {
+	if got := ParsePositiveInt("2", DefaultPage); got != 2 {
+		t.Fatalf("expected parsed value, got %d", got)
+	}
+	for _, value := range []string{"", "bad", "0", "-1"} {
+		if got := ParsePositiveInt(value, DefaultPage); got != DefaultPage {
+			t.Fatalf("expected fallback for %q, got %d", value, got)
+		}
+	}
+}
+
 func request(id string, status workflow.RequestStatus, createdAt time.Time, customerID string, executions ...workflow.ExecutionState) workflow.Request {
 	return requestWithVersion(id, "v1.0.0", status, createdAt, customerID, executions...)
 }

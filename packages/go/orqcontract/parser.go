@@ -51,7 +51,7 @@ func ParseBytes(raw []byte) (*Document, error) {
 		}
 		if kind == "alias" {
 			if err := applyBlock(doc, kind, name, nil); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("line %d: %w", lineNo, err)
 			}
 			continue
 		}
@@ -61,7 +61,7 @@ func ParseBytes(raw []byte) (*Document, error) {
 		}
 		lineNo = endLine
 		if err := applyBlock(doc, kind, name, body); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("line %d: %w", lineNo, err)
 		}
 	}
 	if err := scanner.Err(); err != nil {
