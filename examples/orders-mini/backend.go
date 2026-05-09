@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1"
 )
@@ -20,8 +22,12 @@ func main() {
 	server.RegisterApproveOrderReceiverFunc(approveOrder)
 	server.RegisterApproveOrderReceiverV2Func(approveOrderV2)
 
+	mux := http.NewServeMux()
+	mux.Handle("/", server)
+	mux.HandleFunc("/services/", handleService)
+
 	log.Printf("orders mini backend listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, server))
+	log.Fatal(http.ListenAndServe(addr, mux))
 }
 
 func createOrder(_ context.Context, input ordersv1.CreateOrder) (ordersv1.OrderCreated, error) {
@@ -47,4 +53,43 @@ func approveOrderV2(_ context.Context, input ordersv1.ApproveOrderV2) error {
 	}
 	log.Printf("order approved by %s", input.ApprovedBy)
 	return nil
+}
+
+type serviceTaskRequest struct {
+	RequestID   string         `json:"requestId"`
+	ExecutionID string         `json:"executionId"`
+	BlockID     string         `json:"blockId"`
+	Topic       string         `json:"topic"`
+	Input       map[string]any `json:"input"`
+	Context     map[string]any `json:"context"`
+}
+
+func handleService(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var input serviceTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	topic := strings.TrimPrefix(r.URL.Path, "/services/")
+	var output map[string]any
+	switch topic {
+	case "validate-order", "validate-order-v2":
+		output = input.Context
+	case "price-order":
+		output = map[string]any{
+			"id":          "ord_local_001",
+			"customer_id": input.Context["customer_id"],
+			"status":      "pending",
+			"total":       "100.00",
+		}
+	default:
+		http.Error(w, "unknown service topic", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"output": output})
 }

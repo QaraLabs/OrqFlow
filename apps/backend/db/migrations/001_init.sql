@@ -49,10 +49,23 @@ CREATE TABLE IF NOT EXISTS workflow_snapshots (
 
 CREATE TABLE IF NOT EXISTS workflow_runtime (
   name TEXT PRIMARY KEY,
-  active_commit_hash TEXT NOT NULL,
-  watcher JSONB NOT NULL
+  active_commit_hash TEXT,
+  status JSONB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_deployments (
+  deployment_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  source JSONB NOT NULL,
+  ci JSONB NOT NULL,
+  actor TEXT NOT NULL,
+  commit_hash TEXT NOT NULL,
+  workflow_path TEXT NOT NULL,
+  snapshot_commit_hash TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_requests_status_updated_at ON requests(status, updated_at);
 CREATE INDEX IF NOT EXISTS idx_requests_workflow_commit_hash ON requests(workflow_commit_hash, status);
 CREATE INDEX IF NOT EXISTS idx_request_events_request_id_occurred_at ON request_events(request_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_deployments_created_at ON workflow_deployments(created_at);

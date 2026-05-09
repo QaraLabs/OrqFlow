@@ -11,8 +11,8 @@ task modeler
 Resolution order:
 
 - `--workflow <path>` if provided.
-- Nearest upward `.env` with `ORQFLOW_WORKFLOW_FILE`.
-- Error if neither exists.
+- The only tracked `.orq` file in the current git repository.
+- Error if the repository has zero or multiple `.orq` files and `--workflow` is omitted.
 
 ## Save Model
 

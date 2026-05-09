@@ -1,7 +1,7 @@
 # Local Postgres helper for OrqFlow.
 #
-# The backend serve command can start this service in local mode when Postgres is
-# unavailable. The service name must remain "postgres". The explicit port mapping
+# The backend serve command can start this service when the default localhost
+# Postgres URL is unavailable. The service name must remain "postgres". The explicit port mapping
 # keeps localhost:5432 working across Linux, macOS, and Docker Desktop setups.
 
 services:

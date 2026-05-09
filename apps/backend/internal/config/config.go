@@ -3,32 +3,21 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/joho/godotenv"
 )
 
 type Config struct {
-	Environment                   Environment
 	HTTPAddr                      string
+	BackendURL                    string
 	DatabaseURL                   string
-	WorkflowFile                  string
+	DeployToken                   string
 	LogLevel                      string
-	MockEnabled                   bool
-	MockAddr                      string
-	WatchInterval                 time.Duration
 	RuntimeInterval               time.Duration
 	ProjectRoot                   string
-	WorkflowSource                string
 	OperatorCreateRequestsEnabled bool
 }
-
-type Environment string
-
-const (
-	EnvironmentLocal Environment = "local"
-)
 
 func Load() (Config, error) {
 	_ = godotenv.Load()
@@ -38,29 +27,21 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("get working directory: %w", err)
 	}
 
-	watchInterval, err := time.ParseDuration(getenv("ORQFLOW_WATCH_INTERVAL", "2s"))
-	if err != nil {
-		return Config{}, fmt.Errorf("parse ORQFLOW_WATCH_INTERVAL: %w", err)
-	}
 	runtimeInterval, err := time.ParseDuration(getenv("ORQFLOW_RUNTIME_INTERVAL", "100ms"))
 	if err != nil {
 		return Config{}, fmt.Errorf("parse ORQFLOW_RUNTIME_INTERVAL: %w", err)
 	}
 
 	cfg := Config{
-		Environment:                   Environment(getenv("ORQFLOW_ENV", string(EnvironmentLocal))),
 		HTTPAddr:                      getenv("ORQFLOW_HTTP_ADDR", ":17400"),
+		BackendURL:                    getenv("ORQFLOW_BACKEND_URL", "http://127.0.0.1:18080"),
 		DatabaseURL:                   getenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"),
-		WorkflowFile:                  getenv("ORQFLOW_WORKFLOW_FILE", "workflow.orq"),
+		DeployToken:                   getenv("ORQFLOW_DEPLOY_TOKEN", ""),
 		LogLevel:                      getenv("ORQFLOW_LOG_LEVEL", "info"),
-		MockEnabled:                   getenv("ORQFLOW_MOCK_ENABLED", "true") == "true",
-		MockAddr:                      getenv("ORQFLOW_MOCK_ADDR", ":17401"),
-		WatchInterval:                 watchInterval,
 		RuntimeInterval:               runtimeInterval,
 		ProjectRoot:                   root,
 		OperatorCreateRequestsEnabled: getenv("ORQFLOW_OPERATOR_CREATE_REQUESTS", "false") == "true",
 	}
-	cfg.WorkflowSource = filepath.Join(root, cfg.WorkflowFile)
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -73,14 +54,11 @@ func (c Config) Validate() error {
 	if c.DatabaseURL == "" {
 		return fmt.Errorf("ORQFLOW_DATABASE_URL is required")
 	}
-	if c.WorkflowFile == "" {
-		return fmt.Errorf("ORQFLOW_WORKFLOW_FILE is required")
-	}
 	if c.HTTPAddr == "" {
 		return fmt.Errorf("ORQFLOW_HTTP_ADDR is required")
 	}
-	if c.MockEnabled && c.MockAddr == "" {
-		return fmt.Errorf("ORQFLOW_MOCK_ADDR is required when ORQFLOW_MOCK_ENABLED=true")
+	if c.BackendURL == "" {
+		return fmt.Errorf("ORQFLOW_BACKEND_URL is required")
 	}
 	return nil
 }

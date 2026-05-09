@@ -114,11 +114,13 @@ func migrationVersion(name string) (int64, error) {
 	return version, nil
 }
 
-func (s *Store) Bootstrap(ctx context.Context, snapshot workflow.WorkflowSnapshot, watcher workflow.WatcherStatus) error {
-	if _, err := s.ActiveSnapshot(ctx); err == nil {
+func (s *Store) BootstrapEmpty(ctx context.Context, status workflow.RuntimeStatus) error {
+	if _, err := s.queries.RuntimeStatus(ctx); err == nil {
 		return nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
 	}
-	return s.PublishSnapshot(ctx, snapshot, watcher)
+	return s.queries.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: pgtype.Text{}, Status: encode(status)})
 }
 
 func (s *Store) ListRequests(ctx context.Context, includeCompleted bool) ([]workflow.Request, error) {
@@ -230,7 +232,7 @@ func (s *Store) ListRecentEvents(ctx context.Context, limit int) ([]workflow.Req
 	return decodeEvents(rows)
 }
 
-func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowSnapshot, watcher workflow.WatcherStatus) error {
+func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowSnapshot, status workflow.RuntimeStatus) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
 		if err := q.CreateWorkflowSnapshot(ctx, dbgen.CreateWorkflowSnapshotParams{
 			CommitHash:        snapshot.CommitHash,
@@ -248,7 +250,21 @@ func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowS
 		}); err != nil {
 			return err
 		}
-		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: snapshot.CommitHash, Watcher: encode(watcher)})
+		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: pgtype.Text{String: snapshot.CommitHash, Valid: true}, Status: encode(status)})
+	})
+}
+
+func (s *Store) CreateDeployment(ctx context.Context, deployment workflow.WorkflowDeployment) error {
+	return s.queries.CreateWorkflowDeployment(ctx, dbgen.CreateWorkflowDeploymentParams{
+		DeploymentID:       deployment.DeploymentID,
+		Status:             string(deployment.Status),
+		Source:             encode(deployment.Source),
+		Ci:                 encode(deployment.CI),
+		Actor:              deployment.Actor,
+		CommitHash:         deployment.Source.CommitHash,
+		WorkflowPath:       deployment.Source.Path,
+		SnapshotCommitHash: deployment.Snapshot.CommitHash,
+		CreatedAt:          pgtype.Timestamp{Time: deployment.CreatedAt, Valid: true},
 	})
 }
 
@@ -264,38 +280,41 @@ func (s *Store) LatestSnapshotRevision(ctx context.Context, sourceGraphHash stri
 func (s *Store) ActiveSnapshot(ctx context.Context) (workflow.WorkflowSnapshot, error) {
 	commitHash, err := s.queries.ActiveCommitHash(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return workflow.WorkflowSnapshot{}, workflow.ErrNotFound
+		return workflow.WorkflowSnapshot{}, workflow.ErrNoActiveWorkflow
 	}
 	if err != nil {
 		return workflow.WorkflowSnapshot{}, err
 	}
-	return s.getSnapshot(ctx, commitHash)
+	if !commitHash.Valid || commitHash.String == "" {
+		return workflow.WorkflowSnapshot{}, workflow.ErrNoActiveWorkflow
+	}
+	return s.getSnapshot(ctx, commitHash.String)
 }
 
-func (s *Store) UpdateWatcher(ctx context.Context, status workflow.WatcherStatus) error {
+func (s *Store) UpdateRuntimeStatus(ctx context.Context, status workflow.RuntimeStatus) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
 		commitHash, err := q.ActiveCommitHash(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return workflow.ErrNotFound
+			return workflow.ErrNoActiveWorkflow
 		}
 		if err != nil {
 			return err
 		}
-		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: commitHash, Watcher: encode(status)})
+		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: commitHash, Status: encode(status)})
 	})
 }
 
-func (s *Store) WatcherStatus(ctx context.Context) (workflow.WatcherStatus, error) {
-	raw, err := s.queries.WatcherStatus(ctx)
+func (s *Store) RuntimeStatus(ctx context.Context) (workflow.RuntimeStatus, error) {
+	raw, err := s.queries.RuntimeStatus(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return workflow.WatcherStatus{}, workflow.ErrNotFound
+		return workflow.RuntimeStatus{}, workflow.ErrNoActiveWorkflow
 	}
 	if err != nil {
-		return workflow.WatcherStatus{}, err
+		return workflow.RuntimeStatus{}, err
 	}
-	var status workflow.WatcherStatus
+	var status workflow.RuntimeStatus
 	if err := json.Unmarshal(raw, &status); err != nil {
-		return workflow.WatcherStatus{}, err
+		return workflow.RuntimeStatus{}, err
 	}
 	return status, nil
 }

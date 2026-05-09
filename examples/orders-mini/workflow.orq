@@ -10,8 +10,7 @@
 // - old declarations stay generated and are marked deprecated until old pinned
 //   requests are drained.
 
-// Contract language version. This is the syntax parsed by `orqc`, not the
-// business workflow version.
+// Contract language syntax parsed by `orqc`.
 syntax = "orq/v1";
 
 // Globally unique domain namespace for the contract.
@@ -20,10 +19,6 @@ package commerce.orders.v1;
 // `go_package` is the Go import path and package name for generated code.
 // It follows the same `module/path;package` convention as proto generators.
 option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1";
-
-// The contract itself is intended to be language-independent. `sdk` selects the
-// generator target for this repository. For now `go` is required and supported;
-// future targets can extend this option, for example `java` or `csharp`.
 
 // Aliases keep domain names stable even when the wire type is scalar.
 type UUID = string @format("uuid");

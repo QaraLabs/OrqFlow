@@ -26,7 +26,7 @@ func TestEncodeHelpers(t *testing.T) {
 	}
 }
 
-func TestPostgresStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
+func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(ctx, postgresTestConfig(t))
 	if err != nil {
@@ -38,19 +38,23 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 		}
 	}()
 
+	if err := store.BootstrapEmpty(ctx, workflow.RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, LastError: workflow.ErrNoActiveWorkflow.Error()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActiveSnapshot(ctx); err != workflow.ErrNoActiveWorkflow {
+		t.Fatalf("empty runtime should not have active workflow, got %v", err)
+	}
+
 	snapshot := storeTestSnapshot("abc12345", 1)
-	watcher := workflow.WatcherStatus{
+	status := workflow.RuntimeStatus{
 		ObservedAt:      time.Now().UTC(),
 		Healthy:         true,
 		CommitHash:      "abc12345",
 		ShortCommitHash: "abc12345",
 		SourceRef:       "workflow.orq",
 	}
-	if err := store.Bootstrap(ctx, snapshot, watcher); err != nil {
+	if err := store.PublishSnapshot(ctx, snapshot, status); err != nil {
 		t.Fatal(err)
-	}
-	if err := store.Bootstrap(ctx, snapshot, watcher); err != nil {
-		t.Fatalf("bootstrap should be idempotent: %v", err)
 	}
 	active, err := store.ActiveSnapshot(ctx)
 	if err != nil {
@@ -126,9 +130,9 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 	}
 
 	snapshot2 := storeTestSnapshot("def67890", 2)
-	watcher.CommitHash = snapshot2.CommitHash
-	watcher.ShortCommitHash = snapshot2.ShortCommitHash
-	if err := store.PublishSnapshot(ctx, snapshot2, watcher); err != nil {
+	status.CommitHash = snapshot2.CommitHash
+	status.ShortCommitHash = snapshot2.ShortCommitHash
+	if err := store.PublishSnapshot(ctx, snapshot2, status); err != nil {
 		t.Fatal(err)
 	}
 	active, err = store.ActiveSnapshot(ctx)
@@ -138,14 +142,14 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 	if _, err := store.WorkflowSnapshot(ctx, "missing"); err != workflow.ErrNotFound {
 		t.Fatalf("expected missing snapshot to map to ErrNotFound, got %v", err)
 	}
-	watcher.Healthy = false
-	watcher.LastError = "reload failed"
-	if err := store.UpdateWatcher(ctx, watcher); err != nil {
+	status.Healthy = false
+	status.LastError = "deploy failed"
+	if err := store.UpdateRuntimeStatus(ctx, status); err != nil {
 		t.Fatal(err)
 	}
-	loadedWatcher, err := store.WatcherStatus(ctx)
-	if err != nil || loadedWatcher.LastError != "reload failed" {
-		t.Fatalf("unexpected watcher status: watcher=%+v err=%v", loadedWatcher, err)
+	loadedStatus, err := store.RuntimeStatus(ctx)
+	if err != nil || loadedStatus.LastError != "deploy failed" {
+		t.Fatalf("unexpected runtime status: status=%+v err=%v", loadedStatus, err)
 	}
 }
 

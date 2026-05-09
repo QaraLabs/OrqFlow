@@ -5,6 +5,7 @@ import "errors"
 var (
 	ErrNotFound            = errors.New("resource not found")
 	ErrConflict            = errors.New("resource conflict")
+	ErrNoActiveWorkflow    = errors.New("no active workflow deployed")
 	ErrValidation          = errors.New("validation failed")
 	ErrInvalidOperator     = errors.New("invalid operator action")
 	ErrInvalidReceiveState = errors.New("request is not waiting for this receive topic")

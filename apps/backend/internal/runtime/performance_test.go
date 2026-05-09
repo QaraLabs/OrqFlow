@@ -173,7 +173,7 @@ type benchmarkRepo struct {
 	mu           sync.Mutex
 	activeCommit string
 	snapshots    map[string]WorkflowSnapshot
-	watcher      WatcherStatus
+	status       RuntimeStatus
 	requests     map[string]Request
 	events       []RequestEvent
 }
@@ -188,12 +188,12 @@ func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRe
 	return &benchmarkRepo{
 		activeCommit: snapshot.CommitHash,
 		snapshots:    map[string]WorkflowSnapshot{snapshot.CommitHash: snapshot},
-		watcher:      WatcherStatus{ObservedAt: time.Now().UTC(), Healthy: true, CommitHash: snapshot.CommitHash, ShortCommitHash: snapshot.ShortCommitHash, SourceRef: snapshot.SourceRef, SourceGraphHash: snapshot.SourceGraphHash},
+		status:       RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, CommitHash: snapshot.CommitHash, ShortCommitHash: snapshot.ShortCommitHash, SourceRef: snapshot.SourceRef, SourceGraphHash: snapshot.SourceGraphHash},
 		requests:     map[string]Request{},
 	}
 }
 
-func (r *benchmarkRepo) Bootstrap(context.Context, WorkflowSnapshot, WatcherStatus) error { return nil }
+func (r *benchmarkRepo) BootstrapEmpty(context.Context, RuntimeStatus) error { return nil }
 
 func (r *benchmarkRepo) ListRequests(_ context.Context, includeCompleted bool) ([]Request, error) {
 	r.mu.Lock()
@@ -265,14 +265,16 @@ func (r *benchmarkRepo) ListRecentEvents(_ context.Context, limit int) ([]Reques
 	return items, nil
 }
 
-func (r *benchmarkRepo) PublishSnapshot(_ context.Context, snapshot WorkflowSnapshot, watcher WatcherStatus) error {
+func (r *benchmarkRepo) PublishSnapshot(_ context.Context, snapshot WorkflowSnapshot, status RuntimeStatus) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.snapshots[snapshot.CommitHash] = snapshot
 	r.activeCommit = snapshot.CommitHash
-	r.watcher = watcher
+	r.status = status
 	return nil
 }
+
+func (r *benchmarkRepo) CreateDeployment(context.Context, WorkflowDeployment) error { return nil }
 
 func (r *benchmarkRepo) ActiveSnapshot(context.Context) (WorkflowSnapshot, error) {
 	r.mu.Lock()
@@ -306,17 +308,17 @@ func (r *benchmarkRepo) LatestSnapshotRevision(_ context.Context, sourceGraphHas
 	return latest, nil
 }
 
-func (r *benchmarkRepo) UpdateWatcher(_ context.Context, status WatcherStatus) error {
+func (r *benchmarkRepo) UpdateRuntimeStatus(_ context.Context, status RuntimeStatus) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.watcher = status
+	r.status = status
 	return nil
 }
 
-func (r *benchmarkRepo) WatcherStatus(context.Context) (WatcherStatus, error) {
+func (r *benchmarkRepo) RuntimeStatus(context.Context) (RuntimeStatus, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.watcher, nil
+	return r.status, nil
 }
 
 var _ Repository = (*benchmarkRepo)(nil)

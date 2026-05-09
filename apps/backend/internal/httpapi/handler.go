@@ -3,7 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -18,33 +18,26 @@ type workflowService interface {
 	GetRequest(ctx context.Context, requestID string) (workflow.Request, error)
 	ListRequests(ctx context.Context, includeCompleted bool) ([]workflow.Request, error)
 	RuntimeSummary(ctx context.Context) (workflow.RuntimeSummary, error)
-	MockState() workflow.MockState
 	RecentLogs() []workflow.LogEntry
-	StartMock() error
-	StopMock(ctx context.Context) error
 	HandleReceive(ctx context.Context, requestID, executionID, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
 	ApplyOperatorAction(ctx context.Context, requestID string, action appruntime.OperatorAction) (workflow.Request, error)
 	TeleportRequest(ctx context.Context, requestID string, input appruntime.TeleportInput, correlationID string) (workflow.Request, error)
+	DeployWorkflow(ctx context.Context, input workflow.CreateDeploymentInput) (workflow.WorkflowDeployment, error)
 	TopicUsages(ctx context.Context) ([]workflow.TopicUsage, error)
 	ActiveWorkflow(ctx context.Context) (workflow.WorkflowSnapshot, error)
-	WatcherStatus(ctx context.Context) (workflow.WatcherStatus, error)
+	RuntimeStatus(ctx context.Context) (workflow.RuntimeStatus, error)
 }
-
-type MockAction string
-
-const (
-	MockActionStart MockAction = "start"
-	MockActionStop  MockAction = "stop"
-)
 
 type Handler struct {
 	service                       workflowService
 	info                          system.Info
 	operatorCreateRequestsEnabled bool
+	deployToken                   string
 }
 
 type Options struct {
 	OperatorCreateRequestsEnabled bool
+	DeployToken                   string
 }
 
 func New(service workflowService, options ...Options) http.Handler {
@@ -52,7 +45,7 @@ func New(service workflowService, options ...Options) http.Handler {
 	if len(options) > 0 {
 		opts = options[0]
 	}
-	h := &Handler{service: service, info: system.Current(), operatorCreateRequestsEnabled: opts.OperatorCreateRequestsEnabled}
+	h := &Handler{service: service, info: system.Current(), operatorCreateRequestsEnabled: opts.OperatorCreateRequestsEnabled, deployToken: opts.DeployToken}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", h.healthz)
 	mux.HandleFunc("/readyz", h.readyz)
@@ -60,6 +53,7 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc("/api/v1/system/info", h.systemInfo)
 	mux.HandleFunc("/api/v1/openapi.json", h.openapi)
 	mux.HandleFunc("/api/v1/workflow", h.workflow)
+	mux.HandleFunc("/api/v1/deployments", h.deployments)
 	mux.HandleFunc("/api/v1/requests", h.requests)
 	mux.HandleFunc("/api/v1/requests/", h.requestByID)
 	mux.HandleFunc("/api/v1/operator/requests/search", h.operatorRequestsSearch)
@@ -69,7 +63,6 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc("/api/v1/operator/topics", h.operatorTopics)
 	mux.HandleFunc("/api/v1/operator/stream", h.operatorStream)
 	mux.HandleFunc("/api/v1/operator/logs", h.operatorLogs)
-	mux.HandleFunc("/api/v1/operator/mock", h.operatorMock)
 	return withMetadata(mux)
 }
 
@@ -80,17 +73,19 @@ func (h *Handler) healthz(w http.ResponseWriter, _ *http.Request) {
 func (h *Handler) readyz(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	snapshot, snapshotErr := h.service.ActiveWorkflow(ctx)
-	watcher, watcherErr := h.service.WatcherStatus(ctx)
+	runtimeStatus, runtimeStatusErr := h.service.RuntimeStatus(ctx)
 
-	storeOK := snapshotErr == nil || watcherErr == nil
+	storeOK := snapshotErr == nil || runtimeStatusErr == nil || errors.Is(snapshotErr, workflow.ErrNoActiveWorkflow)
 	activeWorkflowOK := snapshotErr == nil
-	watcherKnown := watcherErr == nil
-	watcherHealthy := watcherKnown && watcher.Healthy
-	ready := storeOK && activeWorkflowOK
+	statusKnown := runtimeStatusErr == nil
+	statusHealthy := statusKnown && runtimeStatus.Healthy
+	ready := storeOK
 	status := "ready"
 	if !ready {
 		status = "not_ready"
-	} else if watcherKnown && !watcherHealthy {
+	} else if !activeWorkflowOK && errors.Is(snapshotErr, workflow.ErrNoActiveWorkflow) {
+		status = "awaiting_workflow"
+	} else if statusKnown && !statusHealthy {
 		status = "degraded"
 	}
 
@@ -102,9 +97,9 @@ func (h *Handler) readyz(w http.ResponseWriter, r *http.Request) {
 		"activeWorkflow": map[string]any{
 			"ok": activeWorkflowOK,
 		},
-		"watcher": map[string]any{
-			"ok":      watcherKnown,
-			"healthy": watcherHealthy,
+		"workflowStatus": map[string]any{
+			"ok":      statusKnown,
+			"healthy": statusHealthy,
 		},
 	}
 	if snapshotErr == nil {
@@ -113,17 +108,17 @@ func (h *Handler) readyz(w http.ResponseWriter, r *http.Request) {
 	} else {
 		payload["activeWorkflow"].(map[string]any)["error"] = snapshotErr.Error()
 	}
-	if watcherErr == nil {
-		payload["watcher"].(map[string]any)["commitHash"] = watcher.CommitHash
-		payload["watcher"].(map[string]any)["shortCommitHash"] = watcher.ShortCommitHash
-		payload["watcher"].(map[string]any)["sourceRef"] = watcher.SourceRef
-		payload["watcher"].(map[string]any)["sourceGraphHash"] = watcher.SourceGraphHash
-		payload["watcher"].(map[string]any)["observedAt"] = watcher.ObservedAt
-		if watcher.LastError != "" {
-			payload["watcher"].(map[string]any)["lastError"] = watcher.LastError
+	if runtimeStatusErr == nil {
+		payload["workflowStatus"].(map[string]any)["commitHash"] = runtimeStatus.CommitHash
+		payload["workflowStatus"].(map[string]any)["shortCommitHash"] = runtimeStatus.ShortCommitHash
+		payload["workflowStatus"].(map[string]any)["sourceRef"] = runtimeStatus.SourceRef
+		payload["workflowStatus"].(map[string]any)["sourceGraphHash"] = runtimeStatus.SourceGraphHash
+		payload["workflowStatus"].(map[string]any)["observedAt"] = runtimeStatus.ObservedAt
+		if runtimeStatus.LastError != "" {
+			payload["workflowStatus"].(map[string]any)["lastError"] = runtimeStatus.LastError
 		}
 	} else {
-		payload["watcher"].(map[string]any)["error"] = watcherErr.Error()
+		payload["workflowStatus"].(map[string]any)["error"] = runtimeStatusErr.Error()
 	}
 
 	if ready {
@@ -145,6 +140,10 @@ func (h *Handler) systemInfo(w http.ResponseWriter, _ *http.Request) {
 func (h *Handler) openapi(w http.ResponseWriter, r *http.Request) {
 	version, err := h.service.ActiveWorkflow(r.Context())
 	if err != nil {
+		if errors.Is(err, workflow.ErrNoActiveWorkflow) {
+			writeJSON(w, http.StatusNotFound, APIError{Error: ErrorBody{Code: "no_active_workflow", Message: err.Error()}})
+			return
+		}
 		writeError(w, err)
 		return
 	}
@@ -158,10 +157,49 @@ func (h *Handler) workflow(w http.ResponseWriter, r *http.Request) {
 	}
 	version, err := h.service.ActiveWorkflow(r.Context())
 	if err != nil {
+		if errors.Is(err, workflow.ErrNoActiveWorkflow) {
+			writeJSON(w, http.StatusNotFound, APIError{Error: ErrorBody{Code: "no_active_workflow", Message: err.Error()}})
+			return
+		}
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, version)
+}
+
+func (h *Handler) deployments(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if h.deployToken != "" {
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "" || token != h.deployToken {
+			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: "unauthorized", Message: "deployment token is required"}})
+			return
+		}
+	}
+	var input workflow.CreateDeploymentInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_deployment", Message: "invalid deployment request body"}})
+		return
+	}
+	if !input.Activate {
+		input.Activate = true
+	}
+	if input.Source.Type == "" {
+		input.Source.Type = "git"
+	}
+	if input.Source.Type != "git" || input.Source.Remote == "" || input.Source.CommitHash == "" || input.Source.Path == "" || !strings.HasSuffix(strings.ToLower(input.Source.Path), ".orq") {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_deployment", Message: "deployment source must include git remote, commitHash, and .orq path"}})
+		return
+	}
+	deployment, err := h.service.DeployWorkflow(r.Context(), input)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, deployment)
 }
 
 func (h *Handler) requests(w http.ResponseWriter, r *http.Request) {
@@ -354,36 +392,6 @@ func (h *Handler) operatorLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, h.service.RecentLogs())
-}
-
-func (h *Handler) operatorMock(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodGet:
-		writeJSON(w, http.StatusOK, h.service.MockState())
-	case http.MethodPost:
-		var input MockActionInput
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid mock action payload"}})
-			return
-		}
-		var err error
-		switch input.Action {
-		case string(MockActionStart):
-			err = h.service.StartMock()
-		case string(MockActionStop):
-			err = h.service.StopMock(r.Context())
-		default:
-			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: fmt.Sprintf("unsupported mock action %q", input.Action)}})
-			return
-		}
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, h.service.MockState())
-	default:
-		w.WriteHeader(http.StatusMethodNotAllowed)
-	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

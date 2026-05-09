@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -23,10 +24,7 @@ type TopicExecutor interface {
 type Service struct {
 	repo         Repository
 	executor     TopicExecutor
-	mockStateFn  func() MockState
 	logEntriesFn func() []LogEntry
-	startMockFn  func() error
-	stopMockFn   func(context.Context) error
 	mu           sync.Mutex
 	locks        map[string]*sync.Mutex
 }
@@ -50,18 +48,8 @@ func NewService(repo Repository, executor TopicExecutor) *Service {
 	return &Service{repo: repo, executor: executor, locks: map[string]*sync.Mutex{}}
 }
 
-func (s *Service) SetRuntimeProviders(mockStateFn func() MockState, logEntriesFn func() []LogEntry, startMockFn func() error, stopMockFn func(context.Context) error) {
-	s.mockStateFn = mockStateFn
+func (s *Service) SetRuntimeProviders(logEntriesFn func() []LogEntry) {
 	s.logEntriesFn = logEntriesFn
-	s.startMockFn = startMockFn
-	s.stopMockFn = stopMockFn
-}
-
-func (s *Service) MockState() MockState {
-	if s.mockStateFn == nil {
-		return MockState{}
-	}
-	return s.mockStateFn()
 }
 
 func (s *Service) RecentLogs() []LogEntry {
@@ -71,34 +59,12 @@ func (s *Service) RecentLogs() []LogEntry {
 	return s.logEntriesFn()
 }
 
-func (s *Service) StartMock() error {
-	if s.startMockFn == nil {
-		return ErrInvalidOperator
-	}
-	return s.startMockFn()
-}
-
-func (s *Service) StopMock(ctx context.Context) error {
-	if s.stopMockFn == nil {
-		return ErrInvalidOperator
-	}
-	return s.stopMockFn(ctx)
-}
-
-func (s *Service) Bootstrap(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) error {
-	snapshot, err := buildSnapshot(definition, sourceContract, source, 1, WorkflowSnapshotLifecycleActive)
-	if err != nil {
-		return err
-	}
-	watcher := WatcherStatus{
-		ObservedAt:      time.Now().UTC(),
-		Healthy:         true,
-		CommitHash:      snapshot.CommitHash,
-		ShortCommitHash: snapshot.ShortCommitHash,
-		SourceRef:       snapshot.SourceRef,
-		SourceGraphHash: snapshot.SourceGraphHash,
-	}
-	return s.repo.Bootstrap(ctx, snapshot, watcher)
+func (s *Service) BootstrapEmpty(ctx context.Context) error {
+	return s.repo.BootstrapEmpty(ctx, RuntimeStatus{
+		ObservedAt: time.Now().UTC(),
+		Healthy:    true,
+		LastError:  ErrNoActiveWorkflow.Error(),
+	})
 }
 
 func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, correlationID string) (Request, error) {
@@ -174,14 +140,15 @@ func (s *Service) ListRequests(ctx context.Context, includeCompleted bool) ([]Re
 
 func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 	activeSnapshot, err := s.repo.ActiveSnapshot(ctx)
-	if err != nil {
+	noActiveWorkflow := errors.Is(err, ErrNoActiveWorkflow)
+	if err != nil && !noActiveWorkflow {
 		return RuntimeSummary{}, err
 	}
 	requests, err := s.repo.ListRequests(ctx, true)
 	if err != nil {
 		return RuntimeSummary{}, err
 	}
-	watcher, _ := s.repo.WatcherStatus(ctx)
+	status, _ := s.repo.RuntimeStatus(ctx)
 	recentEvents, _ := s.repo.ListRecentEvents(ctx, runtimeRecentEventLimit)
 	activeCount := 0
 	completedCount := 0
@@ -196,27 +163,28 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 			incidentCount++
 		}
 	}
-	mockState := MockState{}
-	if s.mockStateFn != nil {
-		mockState = s.mockStateFn()
-	}
 	recentLogs := []LogEntry{}
 	if s.logEntriesFn != nil {
 		recentLogs = s.logEntriesFn()
 	}
+	serviceTopics := []string{}
+	definition := activeSnapshot.Definition
+	if !noActiveWorkflow {
+		serviceTopics = s.executor.Topics(activeSnapshot.Definition)
+	} else {
+		definition.Blocks = []BlockSpec{}
+	}
 	return RuntimeSummary{
 		System:             map[string]any{"now": time.Now().UTC()},
-		Watcher:            watcher,
+		WorkflowStatus:     status,
 		ActiveRequests:     activeCount,
 		CompletedRequests:  completedCount,
 		IncidentRequests:   incidentCount,
-		MockTopics:         s.executor.Topics(activeSnapshot.Definition),
-		MockEnabled:        mockState.Enabled,
-		MockState:          mockState,
+		ServiceTopics:      serviceTopics,
 		RecentEvents:       recentEvents,
 		RecentLogs:         recentLogs,
-		WorkflowDefinition: activeSnapshot.Definition,
-		WorkflowValidation: watcher.ValidationIssues,
+		WorkflowDefinition: definition,
+		WorkflowValidation: status.ValidationIssues,
 	}, nil
 }
 
@@ -381,6 +349,9 @@ func (s *Service) TeleportRequest(ctx context.Context, requestID string, input T
 
 func (s *Service) TopicUsages(ctx context.Context) ([]TopicUsage, error) {
 	activeSnapshot, err := s.repo.ActiveSnapshot(ctx)
+	if errors.Is(err, ErrNoActiveWorkflow) {
+		return []TopicUsage{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -426,8 +397,8 @@ func (s *Service) ActiveWorkflow(ctx context.Context) (WorkflowSnapshot, error) 
 	return s.repo.ActiveSnapshot(ctx)
 }
 
-func (s *Service) WatcherStatus(ctx context.Context) (WatcherStatus, error) {
-	return s.repo.WatcherStatus(ctx)
+func (s *Service) RuntimeStatus(ctx context.Context) (RuntimeStatus, error) {
+	return s.repo.RuntimeStatus(ctx)
 }
 
 func (s *Service) PublishWorkflow(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) (WorkflowSnapshot, error) {
@@ -443,22 +414,62 @@ func (s *Service) PublishWorkflow(ctx context.Context, definition WorkflowDefini
 	if err != nil {
 		return WorkflowSnapshot{}, err
 	}
-	watcher := WatcherStatus{ObservedAt: time.Now().UTC(), Healthy: true, CommitHash: published.CommitHash, ShortCommitHash: published.ShortCommitHash, SourceRef: published.SourceRef, SourceGraphHash: published.SourceGraphHash}
-	if err := s.repo.PublishSnapshot(ctx, published, watcher); err != nil {
+	status := RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, CommitHash: published.CommitHash, ShortCommitHash: published.ShortCommitHash, SourceRef: published.SourceRef, SourceGraphHash: published.SourceGraphHash}
+	if err := s.repo.PublishSnapshot(ctx, published, status); err != nil {
 		return WorkflowSnapshot{}, err
 	}
 	return published, nil
 }
 
-func (s *Service) MarkWorkflowSourceError(ctx context.Context, err error) error {
-	watcher, _ := s.repo.WatcherStatus(ctx)
-	watcher.ObservedAt = time.Now().UTC()
-	watcher.Healthy = false
-	watcher.LastError = err.Error()
-	return s.repo.UpdateWatcher(ctx, watcher)
+func (s *Service) MarkWorkflowDeploymentError(ctx context.Context, err error) error {
+	status, _ := s.repo.RuntimeStatus(ctx)
+	status.ObservedAt = time.Now().UTC()
+	status.Healthy = false
+	status.LastError = err.Error()
+	return s.repo.UpdateRuntimeStatus(ctx, status)
+}
+
+func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInput) (WorkflowDeployment, error) {
+	if input.Source.Type == "" {
+		input.Source.Type = "git"
+	}
+	current, currentErr := s.repo.ActiveSnapshot(ctx)
+	definition, sourceContract, sourceMeta, err := LoadDefinitionGitSource(ctx, input.Source)
+	if err != nil {
+		_ = s.MarkWorkflowDeploymentError(ctx, err)
+		return WorkflowDeployment{}, err
+	}
+	snapshot, err := s.PublishWorkflow(ctx, definition, sourceContract, sourceMeta)
+	if err != nil {
+		_ = s.MarkWorkflowDeploymentError(ctx, err)
+		return WorkflowDeployment{}, err
+	}
+	status := WorkflowDeploymentStatusActive
+	if currentErr == nil && current.CommitHash == snapshot.CommitHash && current.SourceGraphHash == snapshot.SourceGraphHash {
+		status = WorkflowDeploymentStatusUnchanged
+	}
+	deployment := WorkflowDeployment{
+		DeploymentID: uuid.NewString(),
+		Status:       status,
+		Source:       input.Source,
+		CI:           input.CI,
+		Actor:        input.Actor,
+		Snapshot:     snapshot,
+		CreatedAt:    time.Now().UTC(),
+	}
+	deployment.Source.ShortCommitHash = snapshot.ShortCommitHash
+	if err := s.repo.CreateDeployment(ctx, deployment); err != nil {
+		return WorkflowDeployment{}, err
+	}
+	return deployment, nil
 }
 
 func (s *Service) AdvanceAll(ctx context.Context) error {
+	if _, err := s.repo.ActiveSnapshot(ctx); errors.Is(err, ErrNoActiveWorkflow) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	requests, err := s.repo.ListRequests(ctx, false)
 	if err != nil {
 		return err

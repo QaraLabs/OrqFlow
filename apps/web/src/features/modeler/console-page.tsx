@@ -115,8 +115,8 @@ export function ConsolePage() {
     () => formatJSON(workflow?.entry?.example ?? {}),
     [workflow],
   );
-  const validationIssues = runtime.data?.watcher.validationIssues ?? [];
-  const selectedBlock = workflow?.blocks.find(
+  const validationIssues = runtime.data?.workflowStatus.validationIssues ?? [];
+  const selectedBlock = workflow?.blocks?.find(
     (block) => block.id === selectedBlockId,
   );
   const detailRequest =
@@ -1445,8 +1445,8 @@ export function buildWorkflowCommitOptions(
       commits.add(request.workflowCommitHash);
     }
   }
-  if (runtime?.watcher.commitHash) {
-    commits.add(runtime.watcher.commitHash);
+  if (runtime?.workflowStatus.commitHash) {
+    commits.add(runtime.workflowStatus.commitHash);
   }
   return [...commits].sort((left, right) =>
     right.localeCompare(left, undefined, { numeric: true }),

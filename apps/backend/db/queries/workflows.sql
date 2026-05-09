@@ -31,15 +31,38 @@ INSERT INTO workflow_snapshots (
 INSERT INTO workflow_runtime (
   name,
   active_commit_hash,
-  watcher
+  status
 ) VALUES (
   'default',
-  sqlc.arg(active_commit_hash),
-  sqlc.arg(watcher)::jsonb
+  sqlc.narg(active_commit_hash),
+  sqlc.arg(status)::jsonb
 )
 ON CONFLICT (name) DO UPDATE
 SET active_commit_hash = EXCLUDED.active_commit_hash,
-    watcher = EXCLUDED.watcher;
+    status = EXCLUDED.status;
+
+-- name: CreateWorkflowDeployment :exec
+INSERT INTO workflow_deployments (
+  deployment_id,
+  status,
+  source,
+  ci,
+  actor,
+  commit_hash,
+  workflow_path,
+  snapshot_commit_hash,
+  created_at
+) VALUES (
+  sqlc.arg(deployment_id),
+  sqlc.arg(status),
+  sqlc.arg(source)::jsonb,
+  sqlc.arg(ci)::jsonb,
+  sqlc.arg(actor),
+  sqlc.arg(commit_hash),
+  sqlc.arg(workflow_path),
+  sqlc.arg(snapshot_commit_hash),
+  sqlc.arg(created_at)
+);
 
 -- name: GetWorkflowSnapshot :one
 SELECT commit_hash,
@@ -67,7 +90,7 @@ SELECT active_commit_hash
 FROM workflow_runtime
 WHERE name = 'default';
 
--- name: WatcherStatus :one
-SELECT watcher
+-- name: RuntimeStatus :one
+SELECT status
 FROM workflow_runtime
 WHERE name = 'default';

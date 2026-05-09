@@ -150,11 +150,11 @@ The modeler rewrites coordinates and preserves the rest of the workflow source.
 
 ## Contract Evolution
 
-Published workflow versions are immutable runtime snapshots. A request stores the workflow version it was created on, and runtime advancement uses that pinned version for service dispatch, receive topics, gateways, and terminal blocks.
+Published workflows are immutable runtime snapshots identified by the deployed git commit hash. A request stores the workflow commit it was created on, and runtime advancement uses that pinned snapshot for service dispatch, receive messages, gateways, and terminal blocks.
 
 This means adding a cube, moving cubes, changing edges, or changing receive topics affects only new requests created after the updated contract is published. Existing active requests continue on their original graph and can finish without being silently moved to the new pipeline.
 
-If the source contract changes without changing the base workflow version, OrqFlow publishes a revisioned effective version such as `v1.0.0-2`. New requests use the active revision; old requests keep their stored `workflowVersion`.
+Changing a workflow requires a new deployment through `orqflow deploy` or `POST /api/v1/deployments`. There is no file watcher; new requests use the active deployed commit, while old requests keep their stored `workflowCommitHash`.
 
 Compatibility rules:
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -25,12 +26,8 @@ func TestBuildCreatesRuntimeFromLocalConfig(t *testing.T) {
 	if runtime.Service == nil || runtime.HTTPServer == nil {
 		t.Fatalf("unexpected runtime: %+v", runtime)
 	}
-	snapshot, err := runtime.Service.ActiveWorkflow(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if snapshot.CommitHash == "" || snapshot.ShortCommitHash == "" {
-		t.Fatalf("unexpected active workflow snapshot: %+v", snapshot)
+	if _, err := runtime.Service.ActiveWorkflow(context.Background()); !errors.Is(err, workflow.ErrNoActiveWorkflow) {
+		t.Fatalf("expected empty runtime to wait for deployment, got %v", err)
 	}
 }
 
@@ -56,43 +53,13 @@ func TestServeStopsOnContextCancellation(t *testing.T) {
 	}
 }
 
-func TestRefreshWorkflowSourcePublishesChangedContract(t *testing.T) {
-	runtime := buildTestRuntime(t)
-	defer func() {
-		if err := runtime.Store.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}()
-
-	raw, err := os.ReadFile(runtime.Config.WorkflowSource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated := append([]byte("// commit demo source update\n"), raw...)
-	if err := os.WriteFile(runtime.Config.WorkflowSource, updated, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	refreshWorkflowSource(context.Background(), runtime.Service, runtime.Config.WorkflowSource, runtime.Logger)
-	snapshot, err := runtime.Service.ActiveWorkflow(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if snapshot.SourceContract == string(raw) {
-		t.Fatalf("expected refreshed workflow source to change")
-	}
-}
-
 func buildTestRuntime(t *testing.T) *Runtime {
 	t.Helper()
 	dir := t.TempDir()
 	prepareMigrations(t, dir)
-	writeWorkflow(t, filepath.Join(dir, "workflow.orq"))
 	chdir(t, dir)
 	t.Setenv("ORQFLOW_DATABASE_URL", postgresTestDatabaseURL(t))
 	t.Setenv("ORQFLOW_HTTP_ADDR", "127.0.0.1:0")
-	t.Setenv("ORQFLOW_MOCK_ENABLED", "false")
-	t.Setenv("ORQFLOW_WATCH_INTERVAL", "10ms")
 	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "10ms")
 
 	runtime, err := Build(context.Background())
@@ -126,31 +93,6 @@ func prepareMigrations(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(targetDir, "001_init.sql"), raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func writeWorkflow(t *testing.T, path string) {
-	t.Helper()
-	raw := []byte(`syntax = "orq/v1";
-package demo.orders.v1;
-option go_package = "github.com/acme/demo/ordersv1;ordersv1";
-
-command CreateOrder {
-  customer_id: string = 1;
-}
-
-receiver CreateOrderReceiver {
-  accepts CreateOrder;
-  returns CreateOrder;
-}
-
-flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  returns start.output;
-}
-`)
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

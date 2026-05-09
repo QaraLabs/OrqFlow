@@ -9,13 +9,39 @@ The runtime exposes operator and request endpoints from `apps/backend/internal/h
 - `GET /api/v1/operator/requests`: request list.
 - `GET /api/v1/operator/requests/search`: paged request search.
 - `POST /api/v1/operator/requests/{requestId}/actions`: operator actions such as restart or cancel.
-- `POST /api/v1/operator/requests/{requestId}/teleport`: cancel current active executions and activate a target block, optionally in another workflow version.
+- `POST /api/v1/operator/requests/{requestId}/teleport`: cancel current active executions and activate a target block, optionally in another workflow commit.
+
+## Deployment API
+
+- `POST /api/v1/deployments`: deploy a committed `.orq` workflow from a git remote and activate it after validation.
+
+```json
+{
+  "activate": true,
+  "source": {
+    "type": "git",
+    "remote": "https://github.com/QaraLabs/test-backend.git",
+    "commitHash": "36bdb1e0f0c1a2b3c4d5e6f708192aabbccddeeff",
+    "branch": "feature/DEV-env",
+    "path": "workflow.orq"
+  },
+  "ci": {
+    "provider": "github-actions",
+    "runId": "123456789",
+    "runUrl": "https://github.com/QaraLabs/test-backend/actions/runs/123456789",
+    "job": "deploy"
+  },
+  "actor": "romanv"
+}
+```
+
+The payload has no environment field. Each OrqFlow URL/token pair is its own runtime instance.
 
 ## Request API
 
 - `POST /api/v1/requests`: create a request from the workflow entry payload.
 - `GET /api/v1/requests/{requestId}`: request details.
-- `POST /api/v1/requests/{requestId}/executions/{executionId}/topics/{topic}`: deliver a waiting message.
+- `POST /api/v1/requests/{requestId}/executions/{executionId}/messages/{topic}`: deliver a waiting message.
 
 ## Workflow Definition Shape
 
@@ -62,7 +88,7 @@ Runtime terminal behavior:
     "deprecated": "Use ApproveOrderReceiverV2",
     "activeRequests": 1,
     "waitingRequests": 1,
-    "workflowVersions": ["v1.0.0"],
+    "workflowCommitHashes": ["36bdb1e0f0c1a2b3c4d5e6f708192aabbccddeeff"],
     "safeToRemove": false
   }
 ]
@@ -76,12 +102,12 @@ Teleport is an operator-only repair/migration primitive. Minimal payload:
 
 ```json
 {
-  "targetWorkflowVersion": "v1.0.0-2",
+  "targetWorkflowCommitHash": "36bdb1e0f0c1a2b3c4d5e6f708192aabbccddeeff",
   "targetBlockId": "manual-review"
 }
 ```
 
-`targetBlockId` is required. If `targetWorkflowVersion` is omitted, the request stays on its current pinned version. The runtime cancels current active executions, switches the request to the target workflow version when provided, creates a new active execution at the target block, and records `request_teleported`.
+`targetBlockId` is required. If `targetWorkflowCommitHash` is omitted, the request stays on its current pinned commit. The runtime cancels current active executions, switches the request to the target workflow commit when provided, creates a new active execution at the target block, and records `request_teleported`.
 
 ## Modeler API
 

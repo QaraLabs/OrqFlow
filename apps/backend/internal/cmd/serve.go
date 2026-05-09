@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os/exec"
+	"strings"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/app"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
@@ -15,14 +16,14 @@ import (
 func newServeCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
-		Short: "Run the backend runtime, watcher, and optional mock server",
+		Short: "Run the backend runtime",
 		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg, err := config.Load()
 			if err != nil {
 				return err
 			}
 			runtime, err := app.Build(context.Background())
-			if err != nil && cfg.Environment == config.EnvironmentLocal {
+			if err != nil && strings.Contains(cfg.DatabaseURL, "localhost:5432") {
 				cmd := exec.CommandContext(context.Background(), "docker", "compose", "up", "-d", "postgres")
 				if output, composeErr := cmd.CombinedOutput(); composeErr != nil {
 					return fmt.Errorf("start local postgres with docker compose: %w: %s", composeErr, string(output))

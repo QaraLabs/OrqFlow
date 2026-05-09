@@ -1,0 +1,92 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+func LoadDefinitionGitSource(ctx context.Context, source DeploymentSource) (WorkflowDefinition, string, SourceMetadata, error) {
+	if strings.TrimSpace(source.Type) == "" {
+		source.Type = "git"
+	}
+	if source.Type != "git" {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("unsupported deployment source type %q", source.Type)
+	}
+	if strings.TrimSpace(source.Remote) == "" {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source remote is required")
+	}
+	if strings.TrimSpace(source.CommitHash) == "" {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source commitHash is required")
+	}
+	if strings.TrimSpace(source.Path) == "" {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path is required")
+	}
+	if !strings.HasSuffix(strings.ToLower(source.Path), ".orq") {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path must point to a .orq file")
+	}
+
+	dir, err := os.MkdirTemp("", "orqflow-deploy-*")
+	if err != nil {
+		return WorkflowDefinition{}, "", SourceMetadata{}, err
+	}
+	defer os.RemoveAll(dir)
+
+	if err := gitRunContext(ctx, dir, "init"); err != nil {
+		return WorkflowDefinition{}, "", SourceMetadata{}, err
+	}
+	if err := gitRunContext(ctx, dir, "remote", "add", "origin", source.Remote); err != nil {
+		return WorkflowDefinition{}, "", SourceMetadata{}, err
+	}
+	if err := fetchDeploymentCommit(ctx, dir, source); err != nil {
+		return WorkflowDefinition{}, "", SourceMetadata{}, err
+	}
+	if err := gitRunContext(ctx, dir, "checkout", "--detach", source.CommitHash); err != nil {
+		return WorkflowDefinition{}, "", SourceMetadata{}, err
+	}
+
+	workflowPath := filepath.Join(dir, filepath.FromSlash(source.Path))
+	definition, sourceContract, meta, err := LoadDefinitionFileWithMetadata(workflowPath)
+	if err != nil {
+		return WorkflowDefinition{}, "", SourceMetadata{}, err
+	}
+	meta.CommitHash = source.CommitHash
+	meta.ShortCommitHash = shortCommit(source.CommitHash)
+	meta.SourceRef = fmt.Sprintf("git+%s@%s:%s", source.Remote, source.CommitHash, source.Path)
+	for idx := range meta.SourceGraph {
+		if rel, err := filepath.Rel(dir, meta.SourceGraph[idx].Ref); err == nil && !strings.HasPrefix(rel, "..") {
+			meta.SourceGraph[idx].Ref = filepath.ToSlash(rel)
+		}
+	}
+	return definition, sourceContract, meta, nil
+}
+
+func fetchDeploymentCommit(ctx context.Context, dir string, source DeploymentSource) error {
+	if err := gitRunContext(ctx, dir, "fetch", "--depth=1", "origin", source.CommitHash); err == nil {
+		return nil
+	}
+	if source.Branch == "" {
+		return fmt.Errorf("fetch %s@%s failed and no branch fallback was provided", source.Remote, source.CommitHash)
+	}
+	if err := gitRunContext(ctx, dir, "fetch", "--depth=50", "origin", source.Branch); err != nil {
+		return err
+	}
+	if err := gitRunContext(ctx, dir, "cat-file", "-e", source.CommitHash+"^{commit}"); err != nil {
+		return fmt.Errorf("commit %s was not found after fetching branch %s", source.CommitHash, source.Branch)
+	}
+	return nil
+}
+
+func gitRunContext(ctx context.Context, dir string, args ...string) error {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, string(out))
+	}
+	return nil
+}

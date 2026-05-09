@@ -14,7 +14,7 @@ func NewRootCommand() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(newInitCommand(), newServeCommand(), newValidateCommand(), newModelerCommand())
+	cmd.AddCommand(newInitCommand(), newServeCommand(), newValidateCommand(), newModelerCommand(), newDeployCommand())
 	cmd.AddCommand(&cobra.Command{Use: "completion", Hidden: true})
 	cmd.SetContext(context.Background())
 	return cmd

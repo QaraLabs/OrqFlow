@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/modeler"
-	"github.com/joho/godotenv"
 	"github.com/spf13/cobra"
 )
 
@@ -76,26 +75,19 @@ func resolveModelerWorkflow(explicit string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	envPath, err := findUp(cwd, ".env")
+	root, err := gitOutputContext(context.Background(), cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", "", fmt.Errorf("workflow file is required: pass --workflow or run from a project with .env")
+		return "", "", fmt.Errorf("workflow file is required: pass --workflow or run from a git repository with one tracked .orq file")
 	}
-	env, err := godotenv.Read(envPath)
+	workflowFile, err := discoverSingleOrqFile(context.Background(), root)
 	if err != nil {
 		return "", "", err
 	}
-	workflowFile := env["ORQFLOW_WORKFLOW_FILE"]
-	if workflowFile == "" {
-		return "", "", fmt.Errorf("ORQFLOW_WORKFLOW_FILE is required in %s", envPath)
-	}
-	projectRoot := filepath.Dir(envPath)
-	if !filepath.IsAbs(workflowFile) {
-		workflowFile = filepath.Join(projectRoot, workflowFile)
-	}
+	workflowFile = filepath.Join(root, filepath.FromSlash(workflowFile))
 	if err := ensureFile(workflowFile); err != nil {
 		return "", "", err
 	}
-	return workflowFile, projectRoot, nil
+	return workflowFile, root, nil
 }
 
 func findUp(start, name string) (string, error) {

@@ -17,5 +17,5 @@ This wiki contains only technical documentation for building, running, changing,
 
 - Commands: root `Taskfile.yml`.
 - Example workflow: `examples/orders-mini/workflow.orq`.
-- Local runtime workflow: root `workflow.orq`, ignored by git.
+- Active runtime workflow: deployed by `orqflow deploy` or `POST /api/v1/deployments`.
 - Runtime config: root `.env`, ignored by git.

@@ -2,14 +2,13 @@ package config
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
 func TestValidateRejectsMissingDatabaseURL(t *testing.T) {
-	cfg := Config{WorkflowFile: "workflow.orq", HTTPAddr: ":17400"}
+	cfg := Config{HTTPAddr: ":17400"}
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("expected validation error")
@@ -24,11 +23,9 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	chdir(t, dir)
 	t.Setenv("ORQFLOW_HTTP_ADDR", ":19000")
 	t.Setenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow_test?sslmode=disable")
-	t.Setenv("ORQFLOW_WORKFLOW_FILE", "flows/orders.orq")
+	t.Setenv("ORQFLOW_BACKEND_URL", "https://backend.example.com")
+	t.Setenv("ORQFLOW_DEPLOY_TOKEN", "secret")
 	t.Setenv("ORQFLOW_LOG_LEVEL", "debug")
-	t.Setenv("ORQFLOW_MOCK_ENABLED", "false")
-	t.Setenv("ORQFLOW_MOCK_ADDR", ":19001")
-	t.Setenv("ORQFLOW_WATCH_INTERVAL", "150ms")
 	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "25ms")
 	t.Setenv("ORQFLOW_OPERATOR_CREATE_REQUESTS", "true")
 
@@ -36,21 +33,11 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ProjectRoot != dir || cfg.WorkflowSource != filepath.Join(dir, "flows", "orders.orq") {
+	if cfg.ProjectRoot != dir {
 		t.Fatalf("unexpected paths: %+v", cfg)
 	}
-	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.MockEnabled || cfg.WatchInterval != 150*time.Millisecond || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
+	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.BackendURL != "https://backend.example.com" || cfg.DeployToken != "secret" || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
 		t.Fatalf("unexpected loaded config: %+v", cfg)
-	}
-}
-
-func TestLoadRejectsInvalidWatchInterval(t *testing.T) {
-	chdir(t, t.TempDir())
-	t.Setenv("ORQFLOW_WATCH_INTERVAL", "bad")
-
-	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), "ORQFLOW_WATCH_INTERVAL") {
-		t.Fatalf("expected watch interval error, got %v", err)
 	}
 }
 
@@ -66,10 +53,9 @@ func TestLoadRejectsInvalidRuntimeInterval(t *testing.T) {
 
 func TestValidateRejectsRequiredFields(t *testing.T) {
 	for name, cfg := range map[string]Config{
-		"database_url":   {WorkflowFile: "workflow.orq", HTTPAddr: ":17400"},
-		"workflow":       {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400"},
-		"http":           {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", WorkflowFile: "workflow.orq"},
-		"mock_http_addr": {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", WorkflowFile: "workflow.orq", HTTPAddr: ":17400", MockEnabled: true},
+		"database_url": {HTTPAddr: ":17400", BackendURL: "https://backend.example.com"},
+		"http":         {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", BackendURL: "https://backend.example.com"},
+		"backend_url":  {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := cfg.Validate(); err == nil {

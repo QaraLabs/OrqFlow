@@ -26,6 +26,13 @@ const (
 	WorkflowSnapshotLifecycleActive WorkflowSnapshotLifecycle = "active"
 )
 
+type WorkflowDeploymentStatus string
+
+const (
+	WorkflowDeploymentStatusActive    WorkflowDeploymentStatus = "active"
+	WorkflowDeploymentStatusUnchanged WorkflowDeploymentStatus = "unchanged"
+)
+
 type ExecutionStatus string
 
 const (
@@ -140,7 +147,7 @@ type SourceGraphFile struct {
 	Hash string `json:"hash"`
 }
 
-type WatcherStatus struct {
+type RuntimeStatus struct {
 	ObservedAt        time.Time         `json:"observedAt"`
 	Healthy           bool              `json:"healthy"`
 	CommitHash        string            `json:"commitHash"`
@@ -152,29 +159,52 @@ type WatcherStatus struct {
 	ContractUpdatedAt *time.Time        `json:"contractUpdatedAt,omitempty"`
 }
 
+type DeploymentSource struct {
+	Type            string `json:"type"`
+	Remote          string `json:"remote"`
+	CommitHash      string `json:"commitHash"`
+	ShortCommitHash string `json:"shortCommitHash,omitempty"`
+	Branch          string `json:"branch,omitempty"`
+	Path            string `json:"path"`
+}
+
+type DeploymentCI struct {
+	Provider string `json:"provider,omitempty"`
+	RunID    string `json:"runId,omitempty"`
+	RunURL   string `json:"runUrl,omitempty"`
+	Job      string `json:"job,omitempty"`
+}
+
+type CreateDeploymentInput struct {
+	Activate bool             `json:"activate"`
+	Source   DeploymentSource `json:"source"`
+	CI       DeploymentCI     `json:"ci,omitempty"`
+	Actor    string           `json:"actor,omitempty"`
+}
+
+type WorkflowDeployment struct {
+	DeploymentID string                   `json:"deploymentId"`
+	Status       WorkflowDeploymentStatus `json:"status"`
+	Source       DeploymentSource         `json:"source"`
+	CI           DeploymentCI             `json:"ci,omitempty"`
+	Actor        string                   `json:"actor,omitempty"`
+	Snapshot     WorkflowSnapshot         `json:"snapshot"`
+	CreatedAt    time.Time                `json:"createdAt"`
+}
+
 type RuntimeSummary struct {
 	System                        map[string]any     `json:"system"`
-	Watcher                       WatcherStatus      `json:"watcher"`
+	WorkflowStatus                RuntimeStatus      `json:"workflowStatus"`
 	ActiveRequests                int                `json:"activeRequests"`
 	CompletedRequests             int                `json:"completedRequests"`
 	IncidentRequests              int                `json:"incidentRequests"`
-	MockEnabled                   bool               `json:"mockEnabled"`
-	MockState                     MockState          `json:"mockState"`
-	MockTopics                    []string           `json:"mockTopics"`
+	ServiceTopics                 []string           `json:"serviceTopics"`
 	RecentEvents                  []RequestEvent     `json:"recentEvents"`
 	RecentLogs                    []LogEntry         `json:"recentLogs,omitempty"`
 	WorkflowDefinition            WorkflowDefinition `json:"workflowDefinition"`
 	WorkflowValidation            []ValidationIssue  `json:"workflowValidation,omitempty"`
 	LatestRequestByID             map[string]Request `json:"latestRequestById,omitempty"`
 	OperatorCreateRequestsEnabled bool               `json:"operatorCreateRequestsEnabled"`
-}
-
-type MockState struct {
-	Addr      string `json:"addr"`
-	Enabled   bool   `json:"enabled"`
-	Running   bool   `json:"running"`
-	Reachable bool   `json:"reachable"`
-	LastError string `json:"lastError,omitempty"`
 }
 
 type LogEntry struct {

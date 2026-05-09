@@ -110,7 +110,7 @@ tasks:
       - |
         bash -uc '
           repo="$(pwd)";
-          ports=(17400 17401 17402 5173 18080);
+          ports=(17400 17402 5173 18080);
           pids=();
           seen=" ";
 
@@ -171,7 +171,7 @@ tasks:
       - '{{.BIN}}/orqflow init'
 
   serve:
-    desc: Run the OrqFlow runtime
+    desc: Run the OrqFlow runtime without an active workflow until deploy
     cmds:
       - sqlc generate
       - task: _build-orqflow
@@ -188,7 +188,7 @@ tasks:
   validate:
     desc: Validate a workflow file
     vars:
-      WORKFLOW: '{{.WORKFLOW | default "workflow.orq"}}'
+      WORKFLOW: '{{.WORKFLOW | default "./examples/orders-mini/workflow.orq"}}'
     cmds:
       - sqlc generate
       - task: _build-orqflow
@@ -200,6 +200,15 @@ tasks:
       - sqlc generate
       - task: _build-orqflow
       - '{{.BIN}}/orqflow {{.CLI_ARGS}}'
+
+  deploy:
+    desc: Deploy a committed .orq workflow to the running OrqFlow API
+    vars:
+      WORKFLOW: '{{.WORKFLOW | default "./examples/orders-mini/workflow.orq"}}'
+    cmds:
+      - sqlc generate
+      - task: _build-orqflow
+      - '{{.BIN}}/orqflow deploy {{.WORKFLOW}} {{.CLI_ARGS}}'
 
   orqc:
     desc: Run the local orqc binary after building it
@@ -225,7 +234,7 @@ tasks:
       - |
         if [ "{{.APPROVE}}" != "y" ] && [ "{{.APPROVE}}" != "yes" ]; then
           existing="";
-          for file in .env workflow.orq workflow.yaml workflow.yml; do
+          for file in .env workflow.yaml workflow.yml; do
             if [ -e "$file" ]; then existing="${existing} ${file}"; fi;
           done;
           if [ -n "${existing}" ]; then
@@ -235,30 +244,16 @@ tasks:
           fi;
         fi
       - cp .env.example .env
-      - cp {{.EXAMPLE_WORKFLOW}} workflow.orq
       - rm -rf .orqflow
       - echo 'Starting OrqFlow example with npm-run-all2.'
+      - echo 'The example deploys examples/orders-mini/workflow.orq through orqflow deploy after the runtime is reachable.'
       - echo 'Open http://localhost:5173 after Vite is ready.'
       - pnpm run example
 
   demo:
-    desc: Drive the bundled example and workflow commit demo through the HTTP API
+    desc: Drive the bundled example through the HTTP API
     cmds:
       - go run ./examples/orders-mini/cmd/run-demo
-      - echo 'Running workflow commit pinning demo.'
-      - go run ./examples/orders-mini/cmd/version-demo
-
-  commit-demo:
-    desc: Create requests across two active workflow commits in the running example
-    cmds:
-      - go run ./examples/orders-mini/cmd/version-demo {{.CLI_ARGS}}
-
-  version-demo:
-    desc: Alias for commit-demo
-    cmds:
-      - task: commit-demo
-        vars:
-          CLI_ARGS: "{{.CLI_ARGS}}"
 
   # Cleanup
 
@@ -280,7 +275,7 @@ tasks:
           fi
         '
       - rm -rf .orqflow bin dist apps/web/dist apps/web/tsconfig.tsbuildinfo apps/**/.turbo .turbo tmp coverage .vite
-      - rm -f .env workflow.* *.db *.db-shm *.db-wal *.coverprofile coverage.out
+      - rm -f .env workflow.yaml workflow.yml *.db *.db-shm *.db-wal *.coverprofile coverage.out
 
   _build-go:
     internal: true

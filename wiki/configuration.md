@@ -8,17 +8,18 @@ task init
 
 ## Required Runtime Values
 
-- `ORQFLOW_WORKFLOW_FILE`: workflow source path, usually `workflow.orq`; the runtime publishes a new effective workflow version when this file changes.
 - `ORQFLOW_DATABASE_URL`: Postgres connection string. The default local Docker service uses `postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable`.
 
 ## Optional Runtime Values
 
 - `ORQFLOW_HTTP_ADDR`: runtime HTTP bind address.
+- `ORQFLOW_BACKEND_URL`: backend base URL for service task execution, for example `http://127.0.0.1:18080` in the bundled example.
+- `ORQFLOW_DEPLOY_TOKEN`: bearer token required by `POST /api/v1/deployments` when set.
 - `ORQFLOW_OPERATOR_CREATE_REQUESTS`: enables the local operator UI create-request form when set to `true`.
-- `ORQFLOW_RECEIVER_BASE_URL`: receiver backend base URL for local examples.
+
+Workflow source is not configured through `.env`. Start the runtime first, then activate a committed `.orq` file with `orqflow deploy path/to/workflow.orq` or `POST /api/v1/deployments`.
 
 ## Local Files
 
 - `.env` is ignored by git.
-- root `workflow.orq` is ignored by git.
 - `.orqflow/` stores local Postgres/runtime state and is ignored by git.

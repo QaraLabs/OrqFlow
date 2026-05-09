@@ -42,10 +42,22 @@ type SchemaMigration struct {
 	AppliedAt pgtype.Timestamp `json:"applied_at"`
 }
 
+type WorkflowDeployment struct {
+	DeploymentID       string           `json:"deployment_id"`
+	Status             string           `json:"status"`
+	Source             []byte           `json:"source"`
+	Ci                 []byte           `json:"ci"`
+	Actor              string           `json:"actor"`
+	CommitHash         string           `json:"commit_hash"`
+	WorkflowPath       string           `json:"workflow_path"`
+	SnapshotCommitHash string           `json:"snapshot_commit_hash"`
+	CreatedAt          pgtype.Timestamp `json:"created_at"`
+}
+
 type WorkflowRuntime struct {
-	Name             string `json:"name"`
-	ActiveCommitHash string `json:"active_commit_hash"`
-	Watcher          []byte `json:"watcher"`
+	Name             string      `json:"name"`
+	ActiveCommitHash pgtype.Text `json:"active_commit_hash"`
+	Status           []byte      `json:"status"`
 }
 
 type WorkflowSnapshot struct {

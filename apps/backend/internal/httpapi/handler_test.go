@@ -38,7 +38,7 @@ func TestHandlerHealthReadyWorkflowAndOpenAPI(t *testing.T) {
 	}
 }
 
-func TestHandlerRequestsReceiveOperatorAndMock(t *testing.T) {
+func TestHandlerRequestsReceiveAndOperatorActions(t *testing.T) {
 	service := newFakeService()
 	handler := New(service)
 
@@ -65,10 +65,6 @@ func TestHandlerRequestsReceiveOperatorAndMock(t *testing.T) {
 		t.Fatalf("unexpected operator action response: code=%d action=%+v body=%s", rec.Code, service.lastAction, rec.Body.String())
 	}
 
-	rec = perform(handler, http.MethodPost, "/api/v1/operator/mock", `{"action":"stop"}`)
-	if rec.Code != http.StatusOK || !service.stopMockCalled {
-		t.Fatalf("unexpected mock response: code=%d stop=%v body=%s", rec.Code, service.stopMockCalled, rec.Body.String())
-	}
 }
 
 func TestHandlerOperatorCreateRequestsFlag(t *testing.T) {
@@ -88,6 +84,26 @@ func TestHandlerOperatorCreateRequestsFlag(t *testing.T) {
 	rec = perform(handler, http.MethodGet, "/api/v1/operator/runtime", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"operatorCreateRequestsEnabled":true`) {
 		t.Fatalf("runtime summary should expose create flag: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandlerDeploymentsRequiresTokenAndDeploys(t *testing.T) {
+	service := newFakeService()
+	handler := New(service, Options{DeployToken: "secret"})
+	body := `{"source":{"type":"git","remote":"https://example.com/acme/backend.git","commitHash":"abc123456789","path":"workflow.orq"}}`
+
+	rec := perform(handler, http.MethodPost, "/api/v1/deployments", body)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("deployment without token should be unauthorized: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer secret")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || service.deployment.Source.Remote != "https://example.com/acme/backend.git" {
+		t.Fatalf("unexpected deployment response: code=%d deployment=%+v body=%s", rec.Code, service.deployment, rec.Body.String())
 	}
 }
 
@@ -118,15 +134,11 @@ func TestHandlerOperatorReadEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK || service.lastTeleport.TargetBlockID != "review" || service.lastCorrelation == "" {
 		t.Fatalf("unexpected teleport response: code=%d teleport=%+v correlation=%q body=%s", rec.Code, service.lastTeleport, service.lastCorrelation, rec.Body.String())
 	}
-	rec = perform(handler, http.MethodPost, "/api/v1/operator/mock", `{"action":"start"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("unexpected mock start response: code=%d body=%s", rec.Code, rec.Body.String())
-	}
 }
 
 func TestHandlerReadinessDegradedAndUnavailable(t *testing.T) {
 	service := newFakeService()
-	service.watcher.Healthy = false
+	service.workflowStatus.Healthy = false
 	handler := New(service)
 	rec := perform(handler, http.MethodGet, "/readyz", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"degraded"`) {
@@ -162,10 +174,6 @@ func TestHandlerErrorsAndMethodGuards(t *testing.T) {
 		t.Fatalf("unexpected method guard status %d", rec.Code)
 	}
 
-	rec = perform(handler, http.MethodPost, "/api/v1/operator/mock", `{"action":"bad"}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("unsupported mock action should be bad request, got %d", rec.Code)
-	}
 }
 
 func perform(handler http.Handler, method, target, body string) *httptest.ResponseRecorder {
@@ -182,12 +190,12 @@ type fakeService struct {
 	err              error
 	requests         []workflow.Request
 	version          workflow.WorkflowSnapshot
-	watcher          workflow.WatcherStatus
+	workflowStatus   workflow.RuntimeStatus
+	deployment       workflow.WorkflowDeployment
 	lastCorrelation  string
 	lastReceiveTopic string
 	lastAction       appruntime.OperatorAction
 	lastTeleport     appruntime.TeleportInput
-	stopMockCalled   bool
 }
 
 func newFakeService() *fakeService {
@@ -209,7 +217,7 @@ func newFakeService() *fakeService {
 	}
 	return &fakeService{
 		version: version,
-		watcher: workflow.WatcherStatus{
+		workflowStatus: workflow.RuntimeStatus{
 			ObservedAt:      now,
 			Healthy:         true,
 			CommitHash:      "abc12345",
@@ -248,24 +256,11 @@ func (s *fakeService) ListRequests(context.Context, bool) ([]workflow.Request, e
 }
 
 func (s *fakeService) RuntimeSummary(context.Context) (workflow.RuntimeSummary, error) {
-	return workflow.RuntimeSummary{RecentEvents: []workflow.RequestEvent{{EventID: "event-1"}}, WorkflowDefinition: s.version.Definition}, s.err
-}
-
-func (s *fakeService) MockState() workflow.MockState {
-	return workflow.MockState{Enabled: true, Running: true}
+	return workflow.RuntimeSummary{WorkflowStatus: s.workflowStatus, RecentEvents: []workflow.RequestEvent{{EventID: "event-1"}}, WorkflowDefinition: s.version.Definition}, s.err
 }
 
 func (s *fakeService) RecentLogs() []workflow.LogEntry {
 	return []workflow.LogEntry{{Level: "INFO", Message: "ok"}}
-}
-
-func (s *fakeService) StartMock() error {
-	return nil
-}
-
-func (s *fakeService) StopMock(context.Context) error {
-	s.stopMockCalled = true
-	return nil
 }
 
 func (s *fakeService) HandleReceive(_ context.Context, _, _, topic string, _ map[string]any, correlationID string) (workflow.Request, error) {
@@ -296,6 +291,11 @@ func (s *fakeService) ActiveWorkflow(context.Context) (workflow.WorkflowSnapshot
 	return s.version, s.err
 }
 
-func (s *fakeService) WatcherStatus(context.Context) (workflow.WatcherStatus, error) {
-	return s.watcher, s.err
+func (s *fakeService) DeployWorkflow(_ context.Context, input workflow.CreateDeploymentInput) (workflow.WorkflowDeployment, error) {
+	s.deployment = workflow.WorkflowDeployment{DeploymentID: "dep-1", Status: workflow.WorkflowDeploymentStatusActive, Source: input.Source, Snapshot: s.version, CreatedAt: time.Now().UTC()}
+	return s.deployment, s.err
+}
+
+func (s *fakeService) RuntimeStatus(context.Context) (workflow.RuntimeStatus, error) {
+	return s.workflowStatus, s.err
 }

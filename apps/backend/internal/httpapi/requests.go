@@ -17,7 +17,3 @@ type TeleportRequestInput struct {
 	TargetWorkflowCommitHash string `json:"targetWorkflowCommitHash,omitempty"`
 	TargetBlockID            string `json:"targetBlockId"`
 }
-
-type MockActionInput struct {
-	Action string `json:"action"`
-}

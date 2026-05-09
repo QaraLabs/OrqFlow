@@ -54,7 +54,7 @@ describe("operator console helpers", () => {
 
   it("sorts workflow commits with the latest first", () => {
     const runtime = {
-      watcher: {
+      workflowStatus: {
         healthy: true,
         commitHash: "def678901234",
       },

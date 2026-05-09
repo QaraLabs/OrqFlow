@@ -17,11 +17,62 @@ FROM workflow_runtime
 WHERE name = 'default'
 `
 
-func (q *Queries) ActiveCommitHash(ctx context.Context) (string, error) {
+func (q *Queries) ActiveCommitHash(ctx context.Context) (pgtype.Text, error) {
 	row := q.db.QueryRow(ctx, activeCommitHash)
-	var active_commit_hash string
+	var active_commit_hash pgtype.Text
 	err := row.Scan(&active_commit_hash)
 	return active_commit_hash, err
+}
+
+const createWorkflowDeployment = `-- name: CreateWorkflowDeployment :exec
+INSERT INTO workflow_deployments (
+  deployment_id,
+  status,
+  source,
+  ci,
+  actor,
+  commit_hash,
+  workflow_path,
+  snapshot_commit_hash,
+  created_at
+) VALUES (
+  $1,
+  $2,
+  $3::jsonb,
+  $4::jsonb,
+  $5,
+  $6,
+  $7,
+  $8,
+  $9
+)
+`
+
+type CreateWorkflowDeploymentParams struct {
+	DeploymentID       string           `json:"deployment_id"`
+	Status             string           `json:"status"`
+	Source             []byte           `json:"source"`
+	Ci                 []byte           `json:"ci"`
+	Actor              string           `json:"actor"`
+	CommitHash         string           `json:"commit_hash"`
+	WorkflowPath       string           `json:"workflow_path"`
+	SnapshotCommitHash string           `json:"snapshot_commit_hash"`
+	CreatedAt          pgtype.Timestamp `json:"created_at"`
+}
+
+func (q *Queries) CreateWorkflowDeployment(ctx context.Context, arg CreateWorkflowDeploymentParams) error {
+	_, err := q.db.Exec(ctx, createWorkflowDeployment,
+		arg.DeploymentID,
+		arg.Status,
+		arg.Source,
+		arg.Ci,
+		arg.Actor,
+		arg.CommitHash,
+		arg.WorkflowPath,
+		arg.SnapshotCommitHash,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const createWorkflowSnapshot = `-- name: CreateWorkflowSnapshot :exec
@@ -137,11 +188,24 @@ func (q *Queries) LatestSnapshotRevision(ctx context.Context, sourceGraphHash st
 	return column_1, err
 }
 
+const runtimeStatus = `-- name: RuntimeStatus :one
+SELECT status
+FROM workflow_runtime
+WHERE name = 'default'
+`
+
+func (q *Queries) RuntimeStatus(ctx context.Context) ([]byte, error) {
+	row := q.db.QueryRow(ctx, runtimeStatus)
+	var status []byte
+	err := row.Scan(&status)
+	return status, err
+}
+
 const upsertWorkflowRuntime = `-- name: UpsertWorkflowRuntime :exec
 INSERT INTO workflow_runtime (
   name,
   active_commit_hash,
-  watcher
+  status
 ) VALUES (
   'default',
   $1,
@@ -149,28 +213,15 @@ INSERT INTO workflow_runtime (
 )
 ON CONFLICT (name) DO UPDATE
 SET active_commit_hash = EXCLUDED.active_commit_hash,
-    watcher = EXCLUDED.watcher
+    status = EXCLUDED.status
 `
 
 type UpsertWorkflowRuntimeParams struct {
-	ActiveCommitHash string `json:"active_commit_hash"`
-	Watcher          []byte `json:"watcher"`
+	ActiveCommitHash pgtype.Text `json:"active_commit_hash"`
+	Status           []byte      `json:"status"`
 }
 
 func (q *Queries) UpsertWorkflowRuntime(ctx context.Context, arg UpsertWorkflowRuntimeParams) error {
-	_, err := q.db.Exec(ctx, upsertWorkflowRuntime, arg.ActiveCommitHash, arg.Watcher)
+	_, err := q.db.Exec(ctx, upsertWorkflowRuntime, arg.ActiveCommitHash, arg.Status)
 	return err
-}
-
-const watcherStatus = `-- name: WatcherStatus :one
-SELECT watcher
-FROM workflow_runtime
-WHERE name = 'default'
-`
-
-func (q *Queries) WatcherStatus(ctx context.Context) ([]byte, error) {
-	row := q.db.QueryRow(ctx, watcherStatus)
-	var watcher []byte
-	err := row.Scan(&watcher)
-	return watcher, err
 }

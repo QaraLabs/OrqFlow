@@ -23,7 +23,7 @@ task example
 `task setup` installs only the JS workspace dependencies for `apps/web`. Backend commands use Go directly through the root `Taskfile.yml`.
 `task generate` refreshes sqlc and example contract outputs needed by local builds and tests.
 
-`task example` asks before overwriting local `.env`, `workflow.orq`, `workflow.yaml`, or `workflow.yml`. Use `task example APPROVE=y` when you intentionally want to reset local runtime files without a prompt.
+`task example` asks before overwriting local `.env`, `workflow.yaml`, or `workflow.yml`. Use `task example APPROVE=y` when you intentionally want to reset local runtime files without a prompt.
 Use `task clean APPROVE=y` first when you want to remove local Postgres data and recreate the example from scratch.
 
 ## Local Runtime
@@ -33,7 +33,11 @@ task init
 task serve
 ```
 
-`task init` creates `.env` and `workflow.orq` in the repository root. Both are local runtime files and are ignored by git.
+`task init` creates `.env` in the repository root. `task serve` starts the runtime without an active workflow. Deploy a committed workflow separately:
+
+```bash
+task deploy
+```
 
 ## Local Modeler
 
@@ -41,7 +45,7 @@ task serve
 task modeler
 ```
 
-The modeler resolves the workflow from `--workflow` or from `ORQFLOW_WORKFLOW_FILE` in the nearest `.env` found by walking upward from the current directory.
+The modeler resolves `--workflow` when provided. Without it, the command uses the only tracked `.orq` file in the current git repository; pass `--workflow` when the repository has more than one `.orq` file.
 
 ## Verification
 

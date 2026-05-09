@@ -41,13 +41,13 @@ task lint               # cached sqlc, contracts, Go, and web lint/type-check
 task fmt                # format Go and web files
 task generate           # generate sqlc, go generate outputs, and example code
 task dev                # web dev server
-task serve              # runtime API and operator console
+task serve              # runtime API, starts without workflow until deploy
+task deploy             # deploy a committed .orq workflow to a running runtime
 task modeler            # local workflow layout editor
-task validate           # validate local workflow.orq
+task validate           # validate the example workflow, or WORKFLOW=path/to/file.orq
 task clean APPROVE=y    # remove local runtime/Postgres/build artifacts
 task example APPROVE=y  # recreate and run the bundled example
-task demo               # drive runtime, operator, and commit-pinning flows
-task commit-demo       # create pinned requests across two workflow commits
+task demo               # drive runtime and operator flows
 task stop               # stop local OrqFlow processes (alias: task kill)
 ```
 
@@ -75,14 +75,25 @@ The committed example lives in `examples/orders-mini`:
 - Generated gRPC, HTTP gateway, and Swagger artifacts: `examples/orders-mini/gen/ordersv1/rpc`
 - Receiver backend: `examples/orders-mini/backend.go`
 - API demo driver: `examples/orders-mini/cmd/run-demo`
-- Commit pinning demo driver: `examples/orders-mini/cmd/version-demo`
 
 Regenerate it with `task generate`, `task build`, or `task example APPROVE=y`.
-After the example is running, `task demo` covers the runtime/operator flow and then runs the commit-pinning demo. `task commit-demo` can be used alone to create one request that waits on the receiver, update the local root `workflow.orq`, wait for the runtime to publish the next effective commit, and create a second request pinned to the new commit.
+`task example` starts the runtime without an active workflow, then deploys the committed example contract through `orqflow deploy examples/orders-mini/workflow.orq`. After the example is running, `task demo` covers the runtime/operator flow.
+
+## Deployment
+
+`orqflow serve` starts without loading any local `.orq` file. A workflow becomes active only through `orqflow deploy` or `POST /api/v1/deployments`.
+
+```bash
+ORQFLOW_URL=https://orqflow.example.com \
+ORQFLOW_TOKEN=$ORQFLOW_DEPLOY_TOKEN \
+orqflow deploy path/to/workflow.orq
+```
+
+`orqflow deploy` reads git remote, current commit hash, branch metadata, actor, and CI metadata from the current repository. The server fetches the committed `.orq` file from the git remote, validates it, stores a workflow snapshot, and activates it. Different runtime environments are separate OrqFlow URLs/tokens; the deployment payload has no environment field.
 
 ## Local Runtime Files
 
-`task init` creates local `.env` and `workflow.orq` files without overwriting edited files. These files are ignored by git and are the runtime workspace for local development. Postgres data is stored under `.orqflow/postgres`; use `task clean APPROVE=y` when you want to recreate local runtime state from scratch. Run `task generate` after cloning and after changing generator inputs.
+`task init` creates local `.env` without overwriting edited files. Postgres data is stored under `.orqflow/postgres`; use `task clean APPROVE=y` when you want to recreate local runtime state from scratch. Run `task generate` after cloning and after changing generator inputs.
 
 ## Documentation
 

@@ -35,6 +35,7 @@ func BuildOpenAPI(snapshot workflow.WorkflowSnapshot) *openapi3.T {
 	genericResponses := openapi3.NewResponses()
 	genericResponses.Set("200", &openapi3.ResponseRef{Value: &openapi3.Response{Description: &readDescription}})
 	doc.Paths.Set("/api/v1/workflow", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set("/api/v1/deployments", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/requests/{requestId}", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/requests/{requestId}/executions/{executionId}/messages/{topic}", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/operator/requests", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
@@ -43,10 +44,6 @@ func BuildOpenAPI(snapshot workflow.WorkflowSnapshot) *openapi3.T {
 	doc.Paths.Set("/api/v1/operator/topics", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/operator/stream", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/operator/logs", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/mock", &openapi3.PathItem{
-		Get:  &openapi3.Operation{Responses: genericResponses},
-		Post: &openapi3.Operation{Responses: genericResponses},
-	})
 	doc.Paths.Set("/api/v1/operator/requests/{requestId}/actions", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/operator/requests/{requestId}/teleport", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
 	return doc

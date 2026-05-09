@@ -11,28 +11,16 @@ func TestRuntimeProvidersAndWorkflowAccessors(t *testing.T) {
 	ctx := context.Background()
 	service := benchmarkService(t)
 	service.SetRuntimeProviders(
-		func() MockState { return MockState{Enabled: true} },
 		func() []LogEntry { return []LogEntry{{Level: "INFO", Message: "ready"}} },
-		func() error { return nil },
-		func(context.Context) error { return nil },
 	)
 
-	if !service.MockState().Enabled {
-		t.Fatalf("expected mock state provider result")
-	}
 	if logs := service.RecentLogs(); len(logs) != 1 || logs[0].Message != "ready" {
 		t.Fatalf("unexpected logs: %+v", logs)
-	}
-	if err := service.StartMock(); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.StopMock(ctx); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := service.ActiveWorkflow(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.WatcherStatus(ctx); err != nil {
+	if _, err := service.RuntimeStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.PublishWorkflow(ctx, benchmarkDefinition(), "benchmark-updated", SourceMetadataForContent([]byte("benchmark-updated"))); err != nil {

@@ -106,7 +106,7 @@ export type RuntimeSummary = {
   incidentRequests: number;
   operatorCreateRequestsEnabled?: boolean;
   workflowDefinition: WorkflowDoc;
-  watcher: {
+  workflowStatus: {
     healthy: boolean;
     commitHash?: string;
     shortCommitHash?: string;
