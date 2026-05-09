@@ -32,8 +32,8 @@ func TestHTTPExecutorTopicsReturnsServiceTopicsOnly(t *testing.T) {
 
 func TestServerAndHTTPExecutorRoundTrip(t *testing.T) {
 	addr := freeAddr(t)
-	server := New(addr, func() (workflow.WorkflowVersion, error) {
-		return workflow.WorkflowVersion{Definition: workflow.WorkflowDefinition{Blocks: []workflow.BlockSpec{
+	server := New(addr, func() (workflow.WorkflowSnapshot, error) {
+		return workflow.WorkflowSnapshot{Definition: workflow.WorkflowDefinition{Blocks: []workflow.BlockSpec{
 			{ID: "price", Kind: workflow.BlockKindService, Topic: "price-order"},
 			{ID: "approval", Kind: workflow.BlockKindReceive, Topic: "approve-order"},
 		}}}, nil
@@ -53,7 +53,7 @@ func TestServerAndHTTPExecutorRoundTrip(t *testing.T) {
 	}
 
 	executor := NewHTTPExecutor(addr, func() bool { return true })
-	mutations, err := executor.Execute(context.Background(), workflow.WorkflowVersion{}, workflow.Request{RequestID: "req-1", Context: map[string]any{"ok": true}}, workflow.ExecutionState{ExecutionID: "exec-1"}, workflow.BlockSpec{ID: "price", Topic: "price-order"})
+	mutations, err := executor.Execute(context.Background(), workflow.WorkflowSnapshot{}, workflow.Request{RequestID: "req-1", Context: map[string]any{"ok": true}}, workflow.ExecutionState{ExecutionID: "exec-1"}, workflow.BlockSpec{ID: "price", Topic: "price-order"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestServerAndHTTPExecutorRoundTrip(t *testing.T) {
 
 func TestHTTPExecutorDisabledAndControllerStatus(t *testing.T) {
 	executor := NewHTTPExecutor(":1", func() bool { return false })
-	_, err := executor.Execute(context.Background(), workflow.WorkflowVersion{}, workflow.Request{}, workflow.ExecutionState{}, workflow.BlockSpec{Topic: "price-order"})
+	_, err := executor.Execute(context.Background(), workflow.WorkflowSnapshot{}, workflow.Request{}, workflow.ExecutionState{}, workflow.BlockSpec{Topic: "price-order"})
 	if err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("expected disabled error, got %v", err)
 	}

@@ -7,13 +7,12 @@
 package ordersv1rpc
 
 import (
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
-
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	emptypb "google.golang.org/protobuf/types/known/emptypb"
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
 )
 
 const (
@@ -678,24 +677,21 @@ func file_contract_proto_rawDescGZIP() []byte {
 	return file_contract_proto_rawDescData
 }
 
-var (
-	file_contract_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-	file_contract_proto_msgTypes  = make([]protoimpl.MessageInfo, 9)
-	file_contract_proto_goTypes   = []any{
-		(OrderStatus)(0),        // 0: commerce.orders.v1.OrderStatus
-		(*Customer)(nil),        // 1: commerce.orders.v1.Customer
-		(*Product)(nil),         // 2: commerce.orders.v1.Product
-		(*Order)(nil),           // 3: commerce.orders.v1.Order
-		(*OrderItem)(nil),       // 4: commerce.orders.v1.OrderItem
-		(*OrderCreated)(nil),    // 5: commerce.orders.v1.OrderCreated
-		(*CreateOrder)(nil),     // 6: commerce.orders.v1.CreateOrder
-		(*ApproveOrder)(nil),    // 7: commerce.orders.v1.ApproveOrder
-		(*ApproveOrderV2)(nil),  // 8: commerce.orders.v1.ApproveOrderV2
-		(*CreateOrderItem)(nil), // 9: commerce.orders.v1.CreateOrderItem
-		(*emptypb.Empty)(nil),   // 10: google.protobuf.Empty
-	}
-)
-
+var file_contract_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_contract_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_contract_proto_goTypes = []any{
+	(OrderStatus)(0),        // 0: commerce.orders.v1.OrderStatus
+	(*Customer)(nil),        // 1: commerce.orders.v1.Customer
+	(*Product)(nil),         // 2: commerce.orders.v1.Product
+	(*Order)(nil),           // 3: commerce.orders.v1.Order
+	(*OrderItem)(nil),       // 4: commerce.orders.v1.OrderItem
+	(*OrderCreated)(nil),    // 5: commerce.orders.v1.OrderCreated
+	(*CreateOrder)(nil),     // 6: commerce.orders.v1.CreateOrder
+	(*ApproveOrder)(nil),    // 7: commerce.orders.v1.ApproveOrder
+	(*ApproveOrderV2)(nil),  // 8: commerce.orders.v1.ApproveOrderV2
+	(*CreateOrderItem)(nil), // 9: commerce.orders.v1.CreateOrderItem
+	(*emptypb.Empty)(nil),   // 10: google.protobuf.Empty
+}
 var file_contract_proto_depIdxs = []int32{
 	0,  // 0: commerce.orders.v1.Order.status:type_name -> commerce.orders.v1.OrderStatus
 	9,  // 1: commerce.orders.v1.CreateOrder.items:type_name -> commerce.orders.v1.CreateOrderItem

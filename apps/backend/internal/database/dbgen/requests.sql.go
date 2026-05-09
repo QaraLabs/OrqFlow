@@ -15,7 +15,9 @@ const createRequest = `-- name: CreateRequest :exec
 INSERT INTO requests (
   request_id,
   workflow_name,
-  workflow_version,
+  workflow_commit_hash,
+  workflow_short_commit_hash,
+  workflow_source_ref,
   status,
   context,
   blocks,
@@ -30,37 +32,43 @@ INSERT INTO requests (
   $2,
   $3,
   $4,
-  $5::jsonb,
-  $6::jsonb,
+  $5,
+  $6,
   $7::jsonb,
   $8::jsonb,
   $9::jsonb,
-  $10,
-  $11,
-  $12
+  $10::jsonb,
+  $11::jsonb,
+  $12,
+  $13,
+  $14
 )
 `
 
 type CreateRequestParams struct {
-	RequestID       string           `json:"request_id"`
-	WorkflowName    string           `json:"workflow_name"`
-	WorkflowVersion string           `json:"workflow_version"`
-	Status          string           `json:"status"`
-	RequestContext  []byte           `json:"request_context"`
-	Blocks          []byte           `json:"blocks"`
-	Executions      []byte           `json:"executions"`
-	Incident        []byte           `json:"incident"`
-	Metadata        []byte           `json:"metadata"`
-	Revision        int64            `json:"revision"`
-	CreatedAt       pgtype.Timestamp `json:"created_at"`
-	UpdatedAt       pgtype.Timestamp `json:"updated_at"`
+	RequestID               string           `json:"request_id"`
+	WorkflowName            string           `json:"workflow_name"`
+	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
+	WorkflowShortCommitHash string           `json:"workflow_short_commit_hash"`
+	WorkflowSourceRef       string           `json:"workflow_source_ref"`
+	Status                  string           `json:"status"`
+	RequestContext          []byte           `json:"request_context"`
+	Blocks                  []byte           `json:"blocks"`
+	Executions              []byte           `json:"executions"`
+	Incident                []byte           `json:"incident"`
+	Metadata                []byte           `json:"metadata"`
+	Revision                int64            `json:"revision"`
+	CreatedAt               pgtype.Timestamp `json:"created_at"`
+	UpdatedAt               pgtype.Timestamp `json:"updated_at"`
 }
 
 func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) error {
 	_, err := q.db.Exec(ctx, createRequest,
 		arg.RequestID,
 		arg.WorkflowName,
-		arg.WorkflowVersion,
+		arg.WorkflowCommitHash,
+		arg.WorkflowShortCommitHash,
+		arg.WorkflowSourceRef,
 		arg.Status,
 		arg.RequestContext,
 		arg.Blocks,
@@ -77,7 +85,9 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) er
 const getRequest = `-- name: GetRequest :one
 SELECT request_id,
        workflow_name,
-       workflow_version,
+       workflow_commit_hash,
+       workflow_short_commit_hash,
+       workflow_source_ref,
        status,
        context,
        blocks,
@@ -97,7 +107,9 @@ func (q *Queries) GetRequest(ctx context.Context, requestID string) (Request, er
 	err := row.Scan(
 		&i.RequestID,
 		&i.WorkflowName,
-		&i.WorkflowVersion,
+		&i.WorkflowCommitHash,
+		&i.WorkflowShortCommitHash,
+		&i.WorkflowSourceRef,
 		&i.Status,
 		&i.Context,
 		&i.Blocks,
@@ -114,7 +126,9 @@ func (q *Queries) GetRequest(ctx context.Context, requestID string) (Request, er
 const listActiveRequests = `-- name: ListActiveRequests :many
 SELECT request_id,
        workflow_name,
-       workflow_version,
+       workflow_commit_hash,
+       workflow_short_commit_hash,
+       workflow_source_ref,
        status,
        context,
        blocks,
@@ -125,7 +139,7 @@ SELECT request_id,
        created_at,
        updated_at
 FROM requests
-WHERE status != 'completed'
+WHERE status NOT IN ('completed', 'failed')
 ORDER BY updated_at DESC
 `
 
@@ -141,7 +155,9 @@ func (q *Queries) ListActiveRequests(ctx context.Context) ([]Request, error) {
 		if err := rows.Scan(
 			&i.RequestID,
 			&i.WorkflowName,
-			&i.WorkflowVersion,
+			&i.WorkflowCommitHash,
+			&i.WorkflowShortCommitHash,
+			&i.WorkflowSourceRef,
 			&i.Status,
 			&i.Context,
 			&i.Blocks,
@@ -165,7 +181,9 @@ func (q *Queries) ListActiveRequests(ctx context.Context) ([]Request, error) {
 const listRequests = `-- name: ListRequests :many
 SELECT request_id,
        workflow_name,
-       workflow_version,
+       workflow_commit_hash,
+       workflow_short_commit_hash,
+       workflow_source_ref,
        status,
        context,
        blocks,
@@ -191,7 +209,9 @@ func (q *Queries) ListRequests(ctx context.Context) ([]Request, error) {
 		if err := rows.Scan(
 			&i.RequestID,
 			&i.WorkflowName,
-			&i.WorkflowVersion,
+			&i.WorkflowCommitHash,
+			&i.WorkflowShortCommitHash,
+			&i.WorkflowSourceRef,
 			&i.Status,
 			&i.Context,
 			&i.Blocks,
@@ -215,38 +235,44 @@ func (q *Queries) ListRequests(ctx context.Context) ([]Request, error) {
 const updateRequest = `-- name: UpdateRequest :execrows
 UPDATE requests
 SET workflow_name = $1,
-    workflow_version = $2,
-    status = $3,
-    context = $4::jsonb,
-    blocks = $5::jsonb,
-    executions = $6::jsonb,
-    incident = $7::jsonb,
-    metadata = $8::jsonb,
-    revision = $9,
-    updated_at = $10
-WHERE request_id = $11
-  AND revision = $12
+    workflow_commit_hash = $2,
+    workflow_short_commit_hash = $3,
+    workflow_source_ref = $4,
+    status = $5,
+    context = $6::jsonb,
+    blocks = $7::jsonb,
+    executions = $8::jsonb,
+    incident = $9::jsonb,
+    metadata = $10::jsonb,
+    revision = $11,
+    updated_at = $12
+WHERE request_id = $13
+  AND revision = $14
 `
 
 type UpdateRequestParams struct {
-	WorkflowName     string           `json:"workflow_name"`
-	WorkflowVersion  string           `json:"workflow_version"`
-	Status           string           `json:"status"`
-	RequestContext   []byte           `json:"request_context"`
-	Blocks           []byte           `json:"blocks"`
-	Executions       []byte           `json:"executions"`
-	Incident         []byte           `json:"incident"`
-	Metadata         []byte           `json:"metadata"`
-	Revision         int64            `json:"revision"`
-	UpdatedAt        pgtype.Timestamp `json:"updated_at"`
-	RequestID        string           `json:"request_id"`
-	ExpectedRevision int64            `json:"expected_revision"`
+	WorkflowName            string           `json:"workflow_name"`
+	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
+	WorkflowShortCommitHash string           `json:"workflow_short_commit_hash"`
+	WorkflowSourceRef       string           `json:"workflow_source_ref"`
+	Status                  string           `json:"status"`
+	RequestContext          []byte           `json:"request_context"`
+	Blocks                  []byte           `json:"blocks"`
+	Executions              []byte           `json:"executions"`
+	Incident                []byte           `json:"incident"`
+	Metadata                []byte           `json:"metadata"`
+	Revision                int64            `json:"revision"`
+	UpdatedAt               pgtype.Timestamp `json:"updated_at"`
+	RequestID               string           `json:"request_id"`
+	ExpectedRevision        int64            `json:"expected_revision"`
 }
 
 func (q *Queries) UpdateRequest(ctx context.Context, arg UpdateRequestParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateRequest,
 		arg.WorkflowName,
-		arg.WorkflowVersion,
+		arg.WorkflowCommitHash,
+		arg.WorkflowShortCommitHash,
+		arg.WorkflowSourceRef,
 		arg.Status,
 		arg.RequestContext,
 		arg.Blocks,

@@ -28,7 +28,7 @@ func TestHandlerHealthReadyWorkflowAndOpenAPI(t *testing.T) {
 	}
 
 	rec = perform(handler, http.MethodGet, "/api/v1/workflow", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"version":"v1.0.0"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"shortCommitHash":"abc12345"`) {
 		t.Fatalf("unexpected workflow response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
@@ -55,7 +55,7 @@ func TestHandlerRequestsReceiveOperatorAndMock(t *testing.T) {
 		t.Fatalf("unexpected search response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	rec = perform(handler, http.MethodPost, "/api/v1/requests/req-1/executions/exec-1/topics/approval", `{"payload":{"approved":true}}`)
+	rec = perform(handler, http.MethodPost, "/api/v1/requests/req-1/executions/exec-1/messages/approval", `{"payload":{"approved":true}}`)
 	if rec.Code != http.StatusOK || service.lastReceiveTopic != "approval" {
 		t.Fatalf("unexpected receive response: code=%d topic=%q body=%s", rec.Code, service.lastReceiveTopic, rec.Body.String())
 	}
@@ -114,7 +114,7 @@ func TestHandlerOperatorReadEndpoints(t *testing.T) {
 		}
 	}
 
-	rec := perform(handler, http.MethodPost, "/api/v1/operator/requests/req-1/teleport", `{"targetWorkflowVersion":"v2","targetBlockId":"review"}`)
+	rec := perform(handler, http.MethodPost, "/api/v1/operator/requests/req-1/teleport", `{"targetWorkflowCommitHash":"def67890","targetBlockId":"review"}`)
 	if rec.Code != http.StatusOK || service.lastTeleport.TargetBlockID != "review" || service.lastCorrelation == "" {
 		t.Fatalf("unexpected teleport response: code=%d teleport=%+v correlation=%q body=%s", rec.Code, service.lastTeleport, service.lastCorrelation, rec.Body.String())
 	}
@@ -181,7 +181,7 @@ func perform(handler http.Handler, method, target, body string) *httptest.Respon
 type fakeService struct {
 	err              error
 	requests         []workflow.Request
-	version          workflow.WorkflowVersion
+	version          workflow.WorkflowSnapshot
 	watcher          workflow.WatcherStatus
 	lastCorrelation  string
 	lastReceiveTopic string
@@ -192,11 +192,12 @@ type fakeService struct {
 
 func newFakeService() *fakeService {
 	now := time.Now().UTC()
-	version := workflow.WorkflowVersion{
-		Version: "v1.0.0",
+	version := workflow.WorkflowSnapshot{
+		CommitHash:      "abc12345",
+		ShortCommitHash: "abc12345",
+		SourceRef:       "workflow.orq",
 		Definition: workflow.WorkflowDefinition{
-			Name:    "TestFlow",
-			Version: "v1.0.0",
+			Name: "TestFlow",
 			Entry: workflow.EntrySpec{Schema: map[string]any{
 				workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
 			}},
@@ -209,21 +210,24 @@ func newFakeService() *fakeService {
 	return &fakeService{
 		version: version,
 		watcher: workflow.WatcherStatus{
-			ObservedAt:       now,
-			Healthy:          true,
-			SourceVersion:    "v1.0.0",
-			EffectiveVersion: "v1.0.0",
+			ObservedAt:      now,
+			Healthy:         true,
+			CommitHash:      "abc12345",
+			ShortCommitHash: "abc12345",
+			SourceRef:       "workflow.orq",
 		},
 		requests: []workflow.Request{{
-			RequestID:       "req-1",
-			Status:          workflow.RequestStatusActive,
-			Context:         map[string]any{"customer_id": "c-1"},
-			Blocks:          map[string]workflow.BlockState{},
-			WorkflowName:    "TestFlow",
-			WorkflowVersion: "v1.0.0",
-			Revision:        1,
-			CreatedAt:       now,
-			UpdatedAt:       now,
+			RequestID:               "req-1",
+			Status:                  workflow.RequestStatusActive,
+			Context:                 map[string]any{"customer_id": "c-1"},
+			Blocks:                  map[string]workflow.BlockState{},
+			WorkflowName:            "TestFlow",
+			WorkflowCommitHash:      "abc12345",
+			WorkflowShortCommitHash: "abc12345",
+			WorkflowSourceRef:       "workflow.orq",
+			Revision:                1,
+			CreatedAt:               now,
+			UpdatedAt:               now,
 		}},
 	}
 }
@@ -288,7 +292,7 @@ func (s *fakeService) TopicUsages(context.Context) ([]workflow.TopicUsage, error
 	return []workflow.TopicUsage{{Topic: "validate-order", Kind: "cube", SafeToRemove: true}}, s.err
 }
 
-func (s *fakeService) ActiveWorkflow(context.Context) (workflow.WorkflowVersion, error) {
+func (s *fakeService) ActiveWorkflow(context.Context) (workflow.WorkflowSnapshot, error) {
 	return s.version, s.err
 }
 

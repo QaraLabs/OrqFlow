@@ -8,7 +8,6 @@ syntax = "orq/v1";
 package local.workflow.v1;
 
 option go_package = "github.com/QaraLabs/OrqFlow/gen/localv1;localv1";
-option sdk = "go";
 
 type UUID = string @format("uuid");
 

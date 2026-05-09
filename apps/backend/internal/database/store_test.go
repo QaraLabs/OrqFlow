@@ -38,39 +38,41 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 		}
 	}()
 
-	version := storeTestVersion("v1.0.0", 1)
+	snapshot := storeTestSnapshot("abc12345", 1)
 	watcher := workflow.WatcherStatus{
-		ObservedAt:       time.Now().UTC(),
-		Healthy:          true,
-		SourceVersion:    "v1.0.0",
-		EffectiveVersion: "v1.0.0",
-		ContractVersion:  "v1.0.0",
+		ObservedAt:      time.Now().UTC(),
+		Healthy:         true,
+		CommitHash:      "abc12345",
+		ShortCommitHash: "abc12345",
+		SourceRef:       "workflow.orq",
 	}
-	if err := store.Bootstrap(ctx, version, watcher); err != nil {
+	if err := store.Bootstrap(ctx, snapshot, watcher); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Bootstrap(ctx, version, watcher); err != nil {
+	if err := store.Bootstrap(ctx, snapshot, watcher); err != nil {
 		t.Fatalf("bootstrap should be idempotent: %v", err)
 	}
-	active, err := store.ActiveVersion(ctx)
+	active, err := store.ActiveSnapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if active.Version != "v1.0.0" {
-		t.Fatalf("unexpected active version: %+v", active)
+	if active.CommitHash != "abc12345" {
+		t.Fatalf("unexpected active snapshot: %+v", active)
 	}
-	revision, err := store.LatestRevision(ctx, "v1.0.0")
+	revision, err := store.LatestSnapshotRevision(ctx, snapshot.SourceGraphHash)
 	if err != nil || revision != 1 {
 		t.Fatalf("unexpected latest revision: revision=%d err=%v", revision, err)
 	}
 
 	now := time.Now().UTC()
 	request := workflow.Request{
-		RequestID:       "req-1",
-		WorkflowName:    "StoreFlow",
-		WorkflowVersion: "v1.0.0",
-		Status:          workflow.RequestStatusActive,
-		Context:         map[string]any{"customer_id": "customer-1"},
+		RequestID:               "req-1",
+		WorkflowName:            "StoreFlow",
+		WorkflowCommitHash:      "abc12345",
+		WorkflowShortCommitHash: "abc12345",
+		WorkflowSourceRef:       "workflow.orq",
+		Status:                  workflow.RequestStatusActive,
+		Context:                 map[string]any{"customer_id": "customer-1"},
 		Blocks: map[string]workflow.BlockState{
 			"start": {BlockID: "start", Status: workflow.BlockRuntimeStatusActive, ExecutionID: "exec-1", ActivatedAt: &now},
 		},
@@ -123,16 +125,18 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 		t.Fatalf("unexpected recent events: events=%+v err=%v", recentEvents, err)
 	}
 
-	version2 := storeTestVersion("v1.0.0-2", 2)
-	if err := store.PublishVersion(ctx, version2, watcher); err != nil {
+	snapshot2 := storeTestSnapshot("def67890", 2)
+	watcher.CommitHash = snapshot2.CommitHash
+	watcher.ShortCommitHash = snapshot2.ShortCommitHash
+	if err := store.PublishSnapshot(ctx, snapshot2, watcher); err != nil {
 		t.Fatal(err)
 	}
-	active, err = store.ActiveVersion(ctx)
-	if err != nil || active.Version != "v1.0.0-2" {
-		t.Fatalf("unexpected active version after publish: version=%+v err=%v", active, err)
+	active, err = store.ActiveSnapshot(ctx)
+	if err != nil || active.CommitHash != "def67890" {
+		t.Fatalf("unexpected active snapshot after publish: snapshot=%+v err=%v", active, err)
 	}
-	if _, err := store.WorkflowVersion(ctx, "missing"); err != workflow.ErrNotFound {
-		t.Fatalf("expected missing version to map to ErrNotFound, got %v", err)
+	if _, err := store.WorkflowSnapshot(ctx, "missing"); err != workflow.ErrNotFound {
+		t.Fatalf("expected missing snapshot to map to ErrNotFound, got %v", err)
 	}
 	watcher.Healthy = false
 	watcher.LastError = "reload failed"
@@ -177,16 +181,18 @@ func postgresTestConfig(t *testing.T) config.Config {
 	return config.Config{DatabaseURL: parsed.String(), ProjectRoot: repoRoot(t)}
 }
 
-func storeTestVersion(version string, revision int) workflow.WorkflowVersion {
+func storeTestSnapshot(commitHash string, revision int) workflow.WorkflowSnapshot {
 	now := time.Now().UTC()
-	return workflow.WorkflowVersion{
-		Version:       version,
-		SourceVersion: "v1.0.0",
-		Revision:      revision,
-		Lifecycle:     workflow.WorkflowVersionLifecycleActive,
+	return workflow.WorkflowSnapshot{
+		CommitHash:      commitHash,
+		ShortCommitHash: commitHash,
+		SourceRef:       "workflow.orq",
+		SourceGraphHash: commitHash + "-graph",
+		SourceGraph:     []workflow.SourceGraphFile{{Ref: "workflow.orq", Hash: commitHash + "-source"}},
+		Revision:        revision,
+		Lifecycle:       workflow.WorkflowSnapshotLifecycleActive,
 		Definition: workflow.WorkflowDefinition{
-			Name:    "StoreFlow",
-			Version: "v1.0.0",
+			Name: "StoreFlow",
 			Entry: workflow.EntrySpec{Schema: map[string]any{
 				workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
 			}},
@@ -197,7 +203,6 @@ func storeTestVersion(version string, revision int) workflow.WorkflowVersion {
 		},
 		SourceContract:        `syntax = "orq/v1";`,
 		PublishedAt:           now,
-		ContractVersion:       version,
 		LastContractUpdatedAt: now,
 	}
 }

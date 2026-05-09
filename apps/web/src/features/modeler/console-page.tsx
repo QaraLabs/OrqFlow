@@ -37,7 +37,7 @@ export function ConsolePage() {
   const [requestFilter, setRequestFilter] = useState("");
   const [executionFilter, setExecutionFilter] = useState("");
   const [requestTab, setRequestTab] = useState<RequestTab>("active");
-  const [workflowVersionFilter, setWorkflowVersionFilter] = useState("");
+  const [workflowCommitHashFilter, setWorkflowCommitHashFilter] = useState("");
   const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(true);
   const [requestPage, setRequestPage] = useState(1);
   const [detailRequestId, setDetailRequestId] = useState("");
@@ -60,30 +60,30 @@ export function ConsolePage() {
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
   const allRequests = useMemo(() => requests.data ?? [], [requests.data]);
-  const versionOptions = useMemo(
-    () => buildWorkflowVersionOptions(allRequests, runtime.data),
+  const commitOptions = useMemo(
+    () => buildWorkflowCommitOptions(allRequests, runtime.data),
     [allRequests, runtime.data],
   );
   useEffect(() => {
-    if (workflowVersionFilter === "" && versionOptions.length > 0) {
-      setWorkflowVersionFilter(versionOptions[0]);
+    if (workflowCommitHashFilter === "" && commitOptions.length > 0) {
+      setWorkflowCommitHashFilter(commitOptions[0]);
     }
-  }, [versionOptions, workflowVersionFilter]);
-  const effectiveWorkflowVersionFilter =
-    workflowVersionFilter || versionOptions[0] || "all";
+  }, [commitOptions, workflowCommitHashFilter]);
+  const effectiveWorkflowCommitHashFilter =
+    workflowCommitHashFilter || commitOptions[0] || "all";
   const pagedRequests = useQuery({
     queryKey: [
       "requests-page",
       requestTab,
       requestFilterDeferred,
       executionFilterDeferred,
-      effectiveWorkflowVersionFilter,
+      effectiveWorkflowCommitHashFilter,
       requestPage,
     ],
     queryFn: () => {
       const params = new URLSearchParams({
         tab: requestTab,
-        workflowVersion: effectiveWorkflowVersionFilter,
+        workflowCommitHash: effectiveWorkflowCommitHashFilter,
         requestSearch: requestFilterDeferred,
         executionSearch: executionFilterDeferred,
         page: String(requestPage),
@@ -104,11 +104,11 @@ export function ConsolePage() {
 
   const scopedRequests = useMemo(
     () =>
-      filterRequestsByWorkflowVersion(
+      filterRequestsByWorkflowCommitHash(
         allRequests,
-        effectiveWorkflowVersionFilter,
+        effectiveWorkflowCommitHashFilter,
       ),
-    [allRequests, effectiveWorkflowVersionFilter],
+    [allRequests, effectiveWorkflowCommitHashFilter],
   );
   const workflow = runtime.data?.workflowDefinition;
   const requestExample = useMemo(
@@ -168,7 +168,7 @@ export function ConsolePage() {
       topic: string;
     }) =>
       postJSON(
-        `/api/v1/requests/${requestId}/executions/${executionId}/topics/${topic}`,
+        `/api/v1/requests/${requestId}/executions/${executionId}/messages/${topic}`,
         {
           payload: {
             approved_by: "operator",
@@ -244,11 +244,11 @@ export function ConsolePage() {
 
         <FloatingToolbar
           open={isVersionSelectorOpen}
-          workflowVersionFilter={effectiveWorkflowVersionFilter}
-          workflowVersionOptions={versionOptions}
+          workflowCommitHashFilter={effectiveWorkflowCommitHashFilter}
+          workflowCommitHashOptions={commitOptions}
           onToggleOpen={() => setIsVersionSelectorOpen((current) => !current)}
-          onChangeWorkflowVersion={(value) => {
-            setWorkflowVersionFilter(value);
+          onChangeWorkflowCommitHash={(value) => {
+            setWorkflowCommitHashFilter(value);
             setRequestPage(1);
           }}
         />
@@ -418,10 +418,10 @@ export function ConsolePage() {
 
 function FloatingToolbar(props: {
   open: boolean;
-  workflowVersionFilter: string;
-  workflowVersionOptions: string[];
+  workflowCommitHashFilter: string;
+  workflowCommitHashOptions: string[];
   onToggleOpen: () => void;
-  onChangeWorkflowVersion: (version: string) => void;
+  onChangeWorkflowCommitHash: (commitHash: string) => void;
 }) {
   if (!props.open) {
     return (
@@ -430,7 +430,7 @@ function FloatingToolbar(props: {
         className="absolute left-5 top-5 z-10 rounded-lg border border-border bg-card/95 px-4 py-3 text-sm font-medium text-card-foreground shadow-lg backdrop-blur transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={props.onToggleOpen}
       >
-        Workflow Version
+        Workflow Commit
       </button>
     );
   }
@@ -438,31 +438,33 @@ function FloatingToolbar(props: {
     <div className="absolute left-5 top-5 z-10 w-[min(22rem,calc(100vw-2.5rem))] rounded-lg border border-border bg-card/95 p-3 text-card-foreground shadow-lg backdrop-blur">
       <div className="flex items-center justify-between gap-3">
         <label
-          htmlFor="canvas-workflow-version"
+          htmlFor="canvas-workflow-commit"
           className="text-xs font-medium text-muted-foreground"
         >
-          Workflow Version
+          Workflow Commit
         </label>
         <Button size="sm" variant="ghost" onClick={props.onToggleOpen}>
           Hide
         </Button>
       </div>
       <select
-        id="canvas-workflow-version"
-        name="canvas-workflow-version"
-        aria-label="Filter by workflow version"
+        id="canvas-workflow-commit"
+        name="canvas-workflow-commit"
+        aria-label="Filter by workflow commit"
         className="mt-1.5 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-        value={props.workflowVersionFilter}
-        disabled={props.workflowVersionOptions.length === 0}
-        onChange={(event) => props.onChangeWorkflowVersion(event.target.value)}
+        value={props.workflowCommitHashFilter}
+        disabled={props.workflowCommitHashOptions.length === 0}
+        onChange={(event) =>
+          props.onChangeWorkflowCommitHash(event.target.value)
+        }
       >
-        {props.workflowVersionOptions.map((version) => (
-          <option key={version} value={version}>
-            {version}
+        {props.workflowCommitHashOptions.map((commitHash) => (
+          <option key={commitHash} value={commitHash}>
+            {shortCommitHash(commitHash)}
           </option>
         ))}
-        {props.workflowVersionOptions.length === 0 ? (
-          <option value="all">No versions</option>
+        {props.workflowCommitHashOptions.length === 0 ? (
+          <option value="all">No commits</option>
         ) : null}
       </select>
     </div>
@@ -688,7 +690,7 @@ function RequestTable(props: {
                 </span>
               </td>
               <td className="border-b border-border py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
-                {request.workflowVersion}
+                {request.workflowCommitHash}
               </td>
               <td className="border-b border-border py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
                 {formatDateTime(request.createdAt)}
@@ -1016,7 +1018,7 @@ function RequestDetails(props: {
       <TechnicalDetails title="Technical Details">
         <div className="grid gap-3 md:grid-cols-2">
           <KV label="Request ID" value={request.requestId} />
-          <KV label="Workflow Version" value={request.workflowVersion} />
+          <KV label="Workflow Commit" value={request.workflowCommitHash} />
           <KV label="Status" value={request.status} />
           <KV label="Revision" value={String(request.revision)} />
         </div>
@@ -1423,32 +1425,42 @@ function buildRequestCounts(requests: Request[]): RequestCounts {
   };
 }
 
-function filterRequestsByWorkflowVersion(requests: Request[], version: string) {
-  if (version === "all") {
+function filterRequestsByWorkflowCommitHash(
+  requests: Request[],
+  commitHash: string,
+) {
+  if (commitHash === "all") {
     return requests;
   }
-  return requests.filter((request) => request.workflowVersion === version);
+  return requests.filter((request) => request.workflowCommitHash === commitHash);
 }
 
-export function buildWorkflowVersionOptions(
+export function buildWorkflowCommitOptions(
   requests: Request[],
   runtime?: RuntimeSummary,
 ) {
-  const versions = new Set<string>();
+  const commits = new Set<string>();
   for (const request of requests) {
-    if (request.workflowVersion) {
-      versions.add(request.workflowVersion);
+    if (request.workflowCommitHash) {
+      commits.add(request.workflowCommitHash);
     }
   }
-  if (runtime?.watcher.effectiveVersion) {
-    versions.add(runtime.watcher.effectiveVersion);
+  if (runtime?.watcher.commitHash) {
+    commits.add(runtime.watcher.commitHash);
   }
-  if (runtime?.watcher.contractVersion) {
-    versions.add(runtime.watcher.contractVersion);
-  }
-  return [...versions].sort((left, right) =>
+  return [...commits].sort((left, right) =>
     right.localeCompare(left, undefined, { numeric: true }),
   );
+}
+
+function shortCommitHash(commitHash: string) {
+  if (commitHash.startsWith("local:")) {
+    return commitHash.slice(0, "local:".length + 8);
+  }
+  if (commitHash.startsWith("graph:")) {
+    return commitHash.slice(0, "graph:".length + 8);
+  }
+  return commitHash.slice(0, 8);
 }
 
 function isLiveExecutionStatus(status: string) {

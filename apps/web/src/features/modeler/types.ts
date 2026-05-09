@@ -38,7 +38,7 @@ export type BlockState = {
 
 export type Request = {
   requestId: string;
-  workflowVersion: string;
+  workflowCommitHash: string;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -91,7 +91,6 @@ export type WorkflowEdge = {
 
 export type WorkflowDoc = {
   name: string;
-  version: string;
   description?: string;
   entry?: {
     description?: string;
@@ -109,10 +108,11 @@ export type RuntimeSummary = {
   workflowDefinition: WorkflowDoc;
   watcher: {
     healthy: boolean;
-    sourceVersion?: string;
-    effectiveVersion?: string;
+    commitHash?: string;
+    shortCommitHash?: string;
+    sourceRef?: string;
+    sourceGraphHash?: string;
     lastError?: string;
-    contractVersion?: string;
     contractUpdatedAt?: string;
     validationIssues?: ValidationIssue[];
   };

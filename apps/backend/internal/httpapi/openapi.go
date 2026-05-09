@@ -5,13 +5,13 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
-func BuildOpenAPI(version workflow.WorkflowVersion) *openapi3.T {
-	schema := schemaFromMap(version.Definition.Entry.Schema)
+func BuildOpenAPI(snapshot workflow.WorkflowSnapshot) *openapi3.T {
+	schema := schemaFromMap(snapshot.Definition.Entry.Schema)
 	doc := &openapi3.T{
 		OpenAPI: "3.1.0",
 		Info: &openapi3.Info{
 			Title:   "OrqFlow Runtime API",
-			Version: version.Version,
+			Version: snapshot.ShortCommitHash,
 		},
 		Paths: openapi3.NewPaths(),
 	}
@@ -25,7 +25,7 @@ func BuildOpenAPI(version workflow.WorkflowVersion) *openapi3.T {
 			RequestBody: &openapi3.RequestBodyRef{Value: &openapi3.RequestBody{
 				Required: true,
 				Content: openapi3.Content{
-					"application/json": &openapi3.MediaType{Schema: &openapi3.SchemaRef{Value: schema}, Example: version.Definition.Entry.Example},
+					"application/json": &openapi3.MediaType{Schema: &openapi3.SchemaRef{Value: schema}, Example: snapshot.Definition.Entry.Example},
 				},
 			}},
 			Responses: responses,
@@ -36,7 +36,7 @@ func BuildOpenAPI(version workflow.WorkflowVersion) *openapi3.T {
 	genericResponses.Set("200", &openapi3.ResponseRef{Value: &openapi3.Response{Description: &readDescription}})
 	doc.Paths.Set("/api/v1/workflow", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/requests/{requestId}", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/requests/{requestId}/executions/{executionId}/topics/{topic}", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set("/api/v1/requests/{requestId}/executions/{executionId}/messages/{topic}", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/operator/requests", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/operator/requests/search", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set("/api/v1/operator/runtime", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})

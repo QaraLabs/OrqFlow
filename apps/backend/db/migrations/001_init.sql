@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 CREATE TABLE IF NOT EXISTS requests (
   request_id TEXT PRIMARY KEY,
   workflow_name TEXT NOT NULL,
-  workflow_version TEXT NOT NULL,
+  workflow_commit_hash TEXT NOT NULL,
+  workflow_short_commit_hash TEXT NOT NULL,
+  workflow_source_ref TEXT NOT NULL,
   status TEXT NOT NULL,
   context JSONB NOT NULL,
   blocks JSONB NOT NULL,
@@ -30,25 +32,27 @@ CREATE TABLE IF NOT EXISTS request_events (
   occurred_at TIMESTAMP NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS workflow_versions (
-  version TEXT PRIMARY KEY,
-  source_version TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS workflow_snapshots (
+  commit_hash TEXT PRIMARY KEY,
+  short_commit_hash TEXT NOT NULL,
+  source_ref TEXT NOT NULL,
+  source_graph_hash TEXT NOT NULL,
+  source_graph JSONB NOT NULL,
   revision INTEGER NOT NULL,
   lifecycle TEXT NOT NULL,
   definition JSONB NOT NULL,
   source_contract TEXT NOT NULL,
   validation JSONB NOT NULL,
   published_at TIMESTAMP NOT NULL,
-  contract_version TEXT NOT NULL,
   contract_updated_at TIMESTAMP NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS workflow_runtime (
   name TEXT PRIMARY KEY,
-  active_version TEXT NOT NULL,
+  active_commit_hash TEXT NOT NULL,
   watcher JSONB NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_requests_status_updated_at ON requests(status, updated_at);
-CREATE INDEX IF NOT EXISTS idx_requests_workflow_version ON requests(workflow_version, status);
+CREATE INDEX IF NOT EXISTS idx_requests_workflow_commit_hash ON requests(workflow_commit_hash, status);
 CREATE INDEX IF NOT EXISTS idx_request_events_request_id_occurred_at ON request_events(request_id, occurred_at);

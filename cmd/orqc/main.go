@@ -31,7 +31,7 @@ func newCheckCommand() *cobra.Command {
 		Use:   "check",
 		Short: "Validate an .orq contract",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			doc, err := orqcontract.ParseFile(input)
+			doc, _, err := orqcontract.ResolveFile(input)
 			if err != nil {
 				return err
 			}
@@ -54,7 +54,7 @@ func newGenerateCommand() *cobra.Command {
 		Use:   "generate",
 		Short: "Generate Go SDK and server code from an .orq contract",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			doc, err := orqcontract.ParseFile(input)
+			doc, _, err := orqcontract.ResolveFile(input)
 			if err != nil {
 				return err
 			}
@@ -80,14 +80,14 @@ func newCompatibilityCommand() *cobra.Command {
 		Aliases: []string{"compat"},
 		Short:   "Check backward compatibility between two .orq contracts",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			oldDoc, err := orqcontract.ParseFile(oldPath)
+			oldDoc, _, err := orqcontract.ResolveFile(oldPath)
 			if err != nil {
 				return fmt.Errorf("parse old contract: %w", err)
 			}
 			if err := orqcontract.Validate(oldDoc); err != nil {
 				return fmt.Errorf("validate old contract: %w", err)
 			}
-			newDoc, err := orqcontract.ParseFile(newPath)
+			newDoc, _, err := orqcontract.ResolveFile(newPath)
 			if err != nil {
 				return fmt.Errorf("parse new contract: %w", err)
 			}

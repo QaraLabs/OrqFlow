@@ -4,6 +4,7 @@ type Document struct {
 	Syntax    string
 	Package   string
 	Options   map[string]string
+	Imports   []Import
 	Aliases   []Alias
 	Structs   []Struct
 	Enums     []Enum
@@ -11,6 +12,11 @@ type Document struct {
 	Cubes     []Cube
 	Flows     []Flow
 	Layouts   []Layout
+}
+
+type Import struct {
+	Path  string
+	Alias string
 }
 
 type Alias struct {
@@ -85,6 +91,7 @@ type Cube struct {
 	Uses       []string
 	Errors     []string
 	Retry      *RetryPolicy
+	OnFail     string
 	Deprecated string
 }
 

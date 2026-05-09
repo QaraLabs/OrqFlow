@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { buildFlowTokens, buildWorkflowVersionOptions } from "./console-page";
+import { buildFlowTokens, buildWorkflowCommitOptions } from "./console-page";
 import type { Request, RuntimeSummary } from "./types";
 
 const baseRequest: Request = {
   requestId: "req_1",
-  workflowVersion: "v1.0.0-r1",
+  workflowCommitHash: "abc123456789",
   status: "active",
   createdAt: "2026-05-08T00:00:00Z",
   updatedAt: "2026-05-08T00:02:00Z",
@@ -52,22 +52,26 @@ describe("operator console helpers", () => {
     ]);
   });
 
-  it("sorts workflow versions with the latest first", () => {
+  it("sorts workflow commits with the latest first", () => {
     const runtime = {
       watcher: {
         healthy: true,
-        effectiveVersion: "v1.2.0-r3",
+        commitHash: "def678901234",
       },
     } as RuntimeSummary;
 
     expect(
-      buildWorkflowVersionOptions(
+      buildWorkflowCommitOptions(
         [
           baseRequest,
-          { ...baseRequest, requestId: "req_2", workflowVersion: "v1.10.0-r1" },
+          {
+            ...baseRequest,
+            requestId: "req_2",
+            workflowCommitHash: "789abc123456",
+          },
         ],
         runtime,
       ),
-    ).toEqual(["v1.10.0-r1", "v1.2.0-r3", "v1.0.0-r1"]);
+    ).toEqual(["def678901234", "abc123456789", "789abc123456"]);
   });
 });

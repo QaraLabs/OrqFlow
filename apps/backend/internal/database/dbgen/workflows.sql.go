@@ -11,30 +11,32 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const activeVersionID = `-- name: ActiveVersionID :one
-SELECT active_version
+const activeCommitHash = `-- name: ActiveCommitHash :one
+SELECT active_commit_hash
 FROM workflow_runtime
 WHERE name = 'default'
 `
 
-func (q *Queries) ActiveVersionID(ctx context.Context) (string, error) {
-	row := q.db.QueryRow(ctx, activeVersionID)
-	var active_version string
-	err := row.Scan(&active_version)
-	return active_version, err
+func (q *Queries) ActiveCommitHash(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, activeCommitHash)
+	var active_commit_hash string
+	err := row.Scan(&active_commit_hash)
+	return active_commit_hash, err
 }
 
-const createWorkflowVersion = `-- name: CreateWorkflowVersion :exec
-INSERT INTO workflow_versions (
-  version,
-  source_version,
+const createWorkflowSnapshot = `-- name: CreateWorkflowSnapshot :exec
+INSERT INTO workflow_snapshots (
+  commit_hash,
+  short_commit_hash,
+  source_ref,
+  source_graph_hash,
+  source_graph,
   revision,
   lifecycle,
   definition,
   source_contract,
   validation,
   published_at,
-  contract_version,
   contract_updated_at
 ) VALUES (
   $1,
@@ -43,83 +45,93 @@ INSERT INTO workflow_versions (
   $4,
   $5::jsonb,
   $6,
-  $7::jsonb,
-  $8,
+  $7,
+  $8::jsonb,
   $9,
-  $10
+  $10::jsonb,
+  $11,
+  $12
 )
 `
 
-type CreateWorkflowVersionParams struct {
-	Version           string           `json:"version"`
-	SourceVersion     string           `json:"source_version"`
+type CreateWorkflowSnapshotParams struct {
+	CommitHash        string           `json:"commit_hash"`
+	ShortCommitHash   string           `json:"short_commit_hash"`
+	SourceRef         string           `json:"source_ref"`
+	SourceGraphHash   string           `json:"source_graph_hash"`
+	SourceGraph       []byte           `json:"source_graph"`
 	Revision          int32            `json:"revision"`
 	Lifecycle         string           `json:"lifecycle"`
 	Definition        []byte           `json:"definition"`
 	SourceContract    string           `json:"source_contract"`
 	Validation        []byte           `json:"validation"`
 	PublishedAt       pgtype.Timestamp `json:"published_at"`
-	ContractVersion   string           `json:"contract_version"`
 	ContractUpdatedAt pgtype.Timestamp `json:"contract_updated_at"`
 }
 
-func (q *Queries) CreateWorkflowVersion(ctx context.Context, arg CreateWorkflowVersionParams) error {
-	_, err := q.db.Exec(ctx, createWorkflowVersion,
-		arg.Version,
-		arg.SourceVersion,
+func (q *Queries) CreateWorkflowSnapshot(ctx context.Context, arg CreateWorkflowSnapshotParams) error {
+	_, err := q.db.Exec(ctx, createWorkflowSnapshot,
+		arg.CommitHash,
+		arg.ShortCommitHash,
+		arg.SourceRef,
+		arg.SourceGraphHash,
+		arg.SourceGraph,
 		arg.Revision,
 		arg.Lifecycle,
 		arg.Definition,
 		arg.SourceContract,
 		arg.Validation,
 		arg.PublishedAt,
-		arg.ContractVersion,
 		arg.ContractUpdatedAt,
 	)
 	return err
 }
 
-const getWorkflowVersion = `-- name: GetWorkflowVersion :one
-SELECT version,
-       source_version,
+const getWorkflowSnapshot = `-- name: GetWorkflowSnapshot :one
+SELECT commit_hash,
+       short_commit_hash,
+       source_ref,
+       source_graph_hash,
+       source_graph,
        revision,
        lifecycle,
        definition,
        source_contract,
        validation,
        published_at,
-       contract_version,
        contract_updated_at
-FROM workflow_versions
-WHERE version = $1
+FROM workflow_snapshots
+WHERE commit_hash = $1
 `
 
-func (q *Queries) GetWorkflowVersion(ctx context.Context, version string) (WorkflowVersion, error) {
-	row := q.db.QueryRow(ctx, getWorkflowVersion, version)
-	var i WorkflowVersion
+func (q *Queries) GetWorkflowSnapshot(ctx context.Context, commitHash string) (WorkflowSnapshot, error) {
+	row := q.db.QueryRow(ctx, getWorkflowSnapshot, commitHash)
+	var i WorkflowSnapshot
 	err := row.Scan(
-		&i.Version,
-		&i.SourceVersion,
+		&i.CommitHash,
+		&i.ShortCommitHash,
+		&i.SourceRef,
+		&i.SourceGraphHash,
+		&i.SourceGraph,
 		&i.Revision,
 		&i.Lifecycle,
 		&i.Definition,
 		&i.SourceContract,
 		&i.Validation,
 		&i.PublishedAt,
-		&i.ContractVersion,
 		&i.ContractUpdatedAt,
 	)
 	return i, err
 }
 
-const latestRevision = `-- name: LatestRevision :one
+const latestSnapshotRevision = `-- name: LatestSnapshotRevision :one
 SELECT COALESCE(MAX(revision), 0)::integer
-FROM workflow_versions
-WHERE source_version = $1
+FROM workflow_snapshots
+WHERE source_graph_hash = $1
 `
 
-func (q *Queries) LatestRevision(ctx context.Context, sourceVersion string) (int32, error) {
-	row := q.db.QueryRow(ctx, latestRevision, sourceVersion)
+func (q *Queries) LatestSnapshotRevision(ctx context.Context, sourceGraphHash string) (int32, error) {
+	row := q.db.QueryRow(ctx, latestSnapshotRevision, sourceGraphHash)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -128,7 +140,7 @@ func (q *Queries) LatestRevision(ctx context.Context, sourceVersion string) (int
 const upsertWorkflowRuntime = `-- name: UpsertWorkflowRuntime :exec
 INSERT INTO workflow_runtime (
   name,
-  active_version,
+  active_commit_hash,
   watcher
 ) VALUES (
   'default',
@@ -136,17 +148,17 @@ INSERT INTO workflow_runtime (
   $2::jsonb
 )
 ON CONFLICT (name) DO UPDATE
-SET active_version = EXCLUDED.active_version,
+SET active_commit_hash = EXCLUDED.active_commit_hash,
     watcher = EXCLUDED.watcher
 `
 
 type UpsertWorkflowRuntimeParams struct {
-	ActiveVersion string `json:"active_version"`
-	Watcher       []byte `json:"watcher"`
+	ActiveCommitHash string `json:"active_commit_hash"`
+	Watcher          []byte `json:"watcher"`
 }
 
 func (q *Queries) UpsertWorkflowRuntime(ctx context.Context, arg UpsertWorkflowRuntimeParams) error {
-	_, err := q.db.Exec(ctx, upsertWorkflowRuntime, arg.ActiveVersion, arg.Watcher)
+	_, err := q.db.Exec(ctx, upsertWorkflowRuntime, arg.ActiveCommitHash, arg.Watcher)
 	return err
 }
 

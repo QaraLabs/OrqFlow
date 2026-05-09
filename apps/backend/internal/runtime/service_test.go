@@ -35,7 +35,7 @@ func TestRuntimeProvidersAndWorkflowAccessors(t *testing.T) {
 	if _, err := service.WatcherStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.PublishWorkflow(ctx, benchmarkDefinition(), "benchmark-updated"); err != nil {
+	if _, err := service.PublishWorkflow(ctx, benchmarkDefinition(), "benchmark-updated", SourceMetadataForContent([]byte("benchmark-updated"))); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -43,9 +43,8 @@ func TestRuntimeProvidersAndWorkflowAccessors(t *testing.T) {
 func TestTimerBlockWaitsThenAdvances(t *testing.T) {
 	ctx := context.Background()
 	definition := workflow.WorkflowDefinition{
-		Name:    "TimerFlow",
-		Version: "v1.0.0",
-		Entry:   workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Name:  "TimerFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
 		Blocks: []workflow.BlockSpec{
 			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "cooldown")}},
 			{ID: "cooldown", Kind: workflow.BlockKindTimer, Duration: "0s", Outgoing: []workflow.FlowEdgeSpec{edge("cooldown", "done")}},
@@ -86,9 +85,8 @@ func TestTimerBlockWaitsThenAdvances(t *testing.T) {
 func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 	ctx := context.Background()
 	definition := workflow.WorkflowDefinition{
-		Name:    "RetryFlow",
-		Version: "v1.0.0",
-		Entry:   workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Name:  "RetryFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
 		Blocks: []workflow.BlockSpec{
 			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "flaky")}},
 			{ID: "flaky", Kind: workflow.BlockKindService, Topic: "flaky", Retry: &workflow.RetryPolicy{MaxAttempts: 2, Backoff: "0s"}, Outgoing: []workflow.FlowEdgeSpec{edge("flaky", "done")}},
@@ -127,11 +125,75 @@ func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 	}
 }
 
+func TestServiceFailRoutesToOnFailTarget(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:  "FailFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "charge")}},
+			{ID: "charge", Kind: workflow.BlockKindService, Topic: "charge", FailTarget: "manual-review", Outgoing: []workflow.FlowEdgeSpec{edge("charge", "done")}},
+			{ID: "manual-review", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{edge("manual-review", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, failExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.Status != workflow.RequestStatusActive || failed.Incident != nil || failed.ActiveExecutions[0].BlockID != "manual-review" {
+		t.Fatalf("expected fail route to manual-review without incident, got %+v", failed)
+	}
+}
+
+func TestServiceFailWithoutOnFailMarksRequestFailed(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:  "FailFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "charge")}},
+			{ID: "charge", Kind: workflow.BlockKindService, Topic: "charge", Outgoing: []workflow.FlowEdgeSpec{edge("charge", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, failExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failed.Status != workflow.RequestStatusFailed || failed.Incident != nil {
+		t.Fatalf("expected failed request without incident, got %+v", failed)
+	}
+}
+
 func TestHandleReceiveCompletesWaitingExecution(t *testing.T) {
 	ctx := context.Background()
 	definition := workflow.WorkflowDefinition{
-		Name:    "ReceiveFlow",
-		Version: "v1.0.0",
+		Name: "ReceiveFlow",
 		Entry: workflow.EntrySpec{Schema: map[string]any{
 			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
 		}},
@@ -185,11 +247,10 @@ func TestHandleReceiveCompletesWaitingExecution(t *testing.T) {
 	}
 }
 
-func TestRequestAdvancesOnPinnedWorkflowVersionAfterPublish(t *testing.T) {
+func TestRequestAdvancesOnPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 	ctx := context.Background()
 	oldDefinition := workflow.WorkflowDefinition{
-		Name:    "PinnedFlow",
-		Version: "v1.0.0",
+		Name: "PinnedFlow",
 		Entry: workflow.EntrySpec{Schema: map[string]any{
 			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
 		}},
@@ -200,8 +261,7 @@ func TestRequestAdvancesOnPinnedWorkflowVersionAfterPublish(t *testing.T) {
 		},
 	}
 	newDefinition := workflow.WorkflowDefinition{
-		Name:    "PinnedFlow",
-		Version: "v1.0.0",
+		Name: "PinnedFlow",
 		Entry: workflow.EntrySpec{Schema: map[string]any{
 			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
 		}},
@@ -219,12 +279,12 @@ func TestRequestAdvancesOnPinnedWorkflowVersionAfterPublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	published, err := service.PublishWorkflow(ctx, newDefinition, "benchmark-with-inserted-service")
+	published, err := service.PublishWorkflow(ctx, newDefinition, "benchmark-with-inserted-service", SourceMetadataForContent([]byte("benchmark-with-inserted-service")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if published.Version != "v1.0.0-2" {
-		t.Fatalf("expected revisioned workflow version, got %q", published.Version)
+	if published.CommitHash == oldRequest.WorkflowCommitHash {
+		t.Fatalf("expected new workflow commit hash, got %q", published.CommitHash)
 	}
 	newRequest, err := service.CreateRequest(ctx, map[string]any{}, "new-create")
 	if err != nil {
@@ -254,11 +314,10 @@ func TestRequestAdvancesOnPinnedWorkflowVersionAfterPublish(t *testing.T) {
 	}
 }
 
-func TestHandleReceiveUsesPinnedWorkflowVersionAfterPublish(t *testing.T) {
+func TestHandleReceiveUsesPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 	ctx := context.Background()
 	oldDefinition := workflow.WorkflowDefinition{
-		Name:    "PinnedReceiveFlow",
-		Version: "v1.0.0",
+		Name: "PinnedReceiveFlow",
 		Entry: workflow.EntrySpec{Schema: map[string]any{
 			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
 		}},
@@ -269,8 +328,7 @@ func TestHandleReceiveUsesPinnedWorkflowVersionAfterPublish(t *testing.T) {
 		},
 	}
 	newDefinition := workflow.WorkflowDefinition{
-		Name:    "PinnedReceiveFlow",
-		Version: "v1.0.0",
+		Name: "PinnedReceiveFlow",
 		Entry: workflow.EntrySpec{Schema: map[string]any{
 			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
 		}},
@@ -299,7 +357,7 @@ func TestHandleReceiveUsesPinnedWorkflowVersionAfterPublish(t *testing.T) {
 	if waiting.ActiveExecutions[0].WaitingTopic != "approval-v1" {
 		t.Fatalf("expected old waiting topic, got %+v", waiting.ActiveExecutions[0])
 	}
-	if _, err := service.PublishWorkflow(ctx, newDefinition, "benchmark-with-new-receive-topic"); err != nil {
+	if _, err := service.PublishWorkflow(ctx, newDefinition, "benchmark-with-new-receive-topic", SourceMetadataForContent([]byte("benchmark-with-new-receive-topic"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -360,8 +418,7 @@ func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
 func TestTopicUsagesReportsDeprecatedAndPinnedActiveRequests(t *testing.T) {
 	ctx := context.Background()
 	definition := workflow.WorkflowDefinition{
-		Name:    "TopicFlow",
-		Version: "v1.0.0",
+		Name: "TopicFlow",
 		Entry: workflow.EntrySpec{Schema: map[string]any{
 			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
 		}},
@@ -372,9 +429,8 @@ func TestTopicUsagesReportsDeprecatedAndPinnedActiveRequests(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	repo.versions[repo.activeVersion] = mustVersionWithSource(t, repo.versions[repo.activeVersion], `syntax = "orq/v1";
+	repo.snapshots[repo.activeCommit] = mustSnapshotWithSource(t, repo.snapshots[repo.activeCommit], `syntax = "orq/v1";
 package demo.orders.v1;
-option sdk = "go";
 
 command ApproveOrder {
   id: string = 1;
@@ -419,12 +475,11 @@ cube ValidateOrder {
 	}
 }
 
-func TestTeleportRequestCanSwitchWorkflowVersion(t *testing.T) {
+func TestTeleportRequestCanSwitchWorkflowSnapshot(t *testing.T) {
 	ctx := context.Background()
 	oldDefinition := workflow.WorkflowDefinition{
-		Name:    "TeleportFlow",
-		Version: "v1.0.0",
-		Entry:   workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Name:  "TeleportFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
 		Blocks: []workflow.BlockSpec{
 			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "old-review")}},
 			{ID: "old-review", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{edge("old-review", "done")}},
@@ -432,9 +487,8 @@ func TestTeleportRequestCanSwitchWorkflowVersion(t *testing.T) {
 		},
 	}
 	newDefinition := workflow.WorkflowDefinition{
-		Name:    "TeleportFlow",
-		Version: "v1.0.0",
-		Entry:   workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Name:  "TeleportFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
 		Blocks: []workflow.BlockSpec{
 			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "manual-review")}},
 			{ID: "manual-review", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{edge("manual-review", "done")}},
@@ -447,27 +501,27 @@ func TestTeleportRequestCanSwitchWorkflowVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	published, err := service.PublishWorkflow(ctx, newDefinition, "teleport-v2")
+	published, err := service.PublishWorkflow(ctx, newDefinition, "teleport-v2", SourceMetadataForContent([]byte("teleport-v2")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	teleported, err := service.TeleportRequest(ctx, request.RequestID, TeleportInput{TargetWorkflowVersion: published.Version, TargetBlockID: "manual-review"}, "teleport")
+	teleported, err := service.TeleportRequest(ctx, request.RequestID, TeleportInput{TargetWorkflowCommitHash: published.CommitHash, TargetBlockID: "manual-review"}, "teleport")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if teleported.WorkflowVersion != published.Version || len(teleported.ActiveExecutions) != 1 {
+	if teleported.WorkflowCommitHash != published.CommitHash || len(teleported.ActiveExecutions) != 1 {
 		t.Fatalf("unexpected teleported request: %+v", teleported)
 	}
 	latest := teleported.ActiveExecutions[0]
 	if latest.BlockID != "manual-review" || latest.Status != workflow.ExecutionStatusActive {
 		t.Fatalf("unexpected teleported execution: %+v", latest)
 	}
-	if got, _ := workflow.Get(teleported.Context, "_orqflow.workflow.version"); got != published.Version {
-		t.Fatalf("workflow.version not updated: %+v", teleported.Context)
+	if got, _ := workflow.Get(teleported.Context, "_orqflow.workflow.commitHash"); got != published.CommitHash {
+		t.Fatalf("workflow.commitHash not updated: %+v", teleported.Context)
 	}
 }
 
-func mustVersionWithSource(t *testing.T, version WorkflowVersion, source string) WorkflowVersion {
+func mustSnapshotWithSource(t *testing.T, version WorkflowSnapshot, source string) WorkflowSnapshot {
 	t.Helper()
 	version.SourceContract = source
 	return version
@@ -475,7 +529,7 @@ func mustVersionWithSource(t *testing.T, version WorkflowVersion, source string)
 
 type failingExecutor struct{}
 
-func (failingExecutor) Execute(context.Context, WorkflowVersion, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+func (failingExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
 	return nil, errExecutorFailure
 }
 
@@ -483,11 +537,21 @@ func (failingExecutor) Topics(definition WorkflowDefinition) []string {
 	return nil
 }
 
+type failExecutor struct{}
+
+func (failExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+	return nil, NewFail("business failure")
+}
+
+func (failExecutor) Topics(definition WorkflowDefinition) []string {
+	return nil
+}
+
 type failOnceExecutor struct {
 	calls int
 }
 
-func (e *failOnceExecutor) Execute(context.Context, WorkflowVersion, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+func (e *failOnceExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
 	e.calls++
 	if e.calls == 1 {
 		return nil, errExecutorFailure

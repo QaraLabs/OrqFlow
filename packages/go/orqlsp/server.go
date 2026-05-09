@@ -215,7 +215,7 @@ func diagnosticFromError(text string, err error) Diagnostic {
 }
 
 func typoDiagnostics(text string) []Diagnostic {
-	known := []string{"syntax", "package", "option", "type", "entity", "event", "command", "enum", "receiver", "cube", "flow", "layout", "relation", "accepts", "returns", "emits", "idempotency_key", "timeout", "input", "output", "uses", "error", "retry", "max_attempts", "backoff", "receive", "step", "task", "timer", "kill", "finish", "exclusive", "when", "default", "if", "else", "block"}
+	known := []string{"syntax", "package", "option", "import", "type", "entity", "event", "command", "enum", "receiver", "cube", "flow", "layout", "relation", "accepts", "returns", "emits", "idempotency_key", "timeout", "input", "output", "uses", "error", "retry", "max_attempts", "backoff", "on_fail", "receive", "step", "task", "timer", "kill", "finish", "exclusive", "when", "default", "block"}
 	knownSet := map[string]struct{}{}
 	for _, word := range known {
 		knownSet[word] = struct{}{}
@@ -223,7 +223,7 @@ func typoDiagnostics(text string) []Diagnostic {
 	var diagnostics []Diagnostic
 	for index, raw := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(stripLineComment(raw))
-		if line == "" || strings.HasPrefix(line, "@") || strings.HasPrefix(line, "->") || line == "}" || line == "} else {" {
+		if line == "" || strings.HasPrefix(line, "@") || strings.HasPrefix(line, "->") || line == "}" {
 			continue
 		}
 		word := firstWord(line)

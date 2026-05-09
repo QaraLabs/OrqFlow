@@ -114,11 +114,11 @@ func migrationVersion(name string) (int64, error) {
 	return version, nil
 }
 
-func (s *Store) Bootstrap(ctx context.Context, version workflow.WorkflowVersion, watcher workflow.WatcherStatus) error {
-	if _, err := s.ActiveVersion(ctx); err == nil {
+func (s *Store) Bootstrap(ctx context.Context, snapshot workflow.WorkflowSnapshot, watcher workflow.WatcherStatus) error {
+	if _, err := s.ActiveSnapshot(ctx); err == nil {
 		return nil
 	}
-	return s.PublishVersion(ctx, version, watcher)
+	return s.PublishSnapshot(ctx, snapshot, watcher)
 }
 
 func (s *Store) ListRequests(ctx context.Context, includeCompleted bool) ([]workflow.Request, error) {
@@ -159,18 +159,20 @@ func (s *Store) GetRequest(ctx context.Context, requestID string) (workflow.Requ
 func (s *Store) CreateRequest(ctx context.Context, request workflow.Request, events []workflow.RequestEvent) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
 		if err := q.CreateRequest(ctx, dbgen.CreateRequestParams{
-			RequestID:       request.RequestID,
-			WorkflowName:    request.WorkflowName,
-			WorkflowVersion: request.WorkflowVersion,
-			Status:          string(request.Status),
-			RequestContext:  encode(request.Context),
-			Blocks:          encode(request.Blocks),
-			Executions:      encode(request.ActiveExecutions),
-			Incident:        encodeNullable(request.Incident),
-			Metadata:        encode(request.Metadata),
-			Revision:        request.Revision,
-			CreatedAt:       pgtype.Timestamp{Time: request.CreatedAt, Valid: true},
-			UpdatedAt:       pgtype.Timestamp{Time: request.UpdatedAt, Valid: true},
+			RequestID:               request.RequestID,
+			WorkflowName:            request.WorkflowName,
+			WorkflowCommitHash:      request.WorkflowCommitHash,
+			WorkflowShortCommitHash: request.WorkflowShortCommitHash,
+			WorkflowSourceRef:       request.WorkflowSourceRef,
+			Status:                  string(request.Status),
+			RequestContext:          encode(request.Context),
+			Blocks:                  encode(request.Blocks),
+			Executions:              encode(request.ActiveExecutions),
+			Incident:                encodeNullable(request.Incident),
+			Metadata:                encode(request.Metadata),
+			Revision:                request.Revision,
+			CreatedAt:               pgtype.Timestamp{Time: request.CreatedAt, Valid: true},
+			UpdatedAt:               pgtype.Timestamp{Time: request.UpdatedAt, Valid: true},
 		}); err != nil {
 			return err
 		}
@@ -181,18 +183,20 @@ func (s *Store) CreateRequest(ctx context.Context, request workflow.Request, eve
 func (s *Store) UpdateRequest(ctx context.Context, request workflow.Request, events []workflow.RequestEvent, expectedRevision int64) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
 		affected, err := q.UpdateRequest(ctx, dbgen.UpdateRequestParams{
-			RequestID:        request.RequestID,
-			WorkflowName:     request.WorkflowName,
-			WorkflowVersion:  request.WorkflowVersion,
-			Status:           string(request.Status),
-			RequestContext:   encode(request.Context),
-			Blocks:           encode(request.Blocks),
-			Executions:       encode(request.ActiveExecutions),
-			Incident:         encodeNullable(request.Incident),
-			Metadata:         encode(request.Metadata),
-			Revision:         request.Revision,
-			UpdatedAt:        pgtype.Timestamp{Time: request.UpdatedAt, Valid: true},
-			ExpectedRevision: expectedRevision,
+			RequestID:               request.RequestID,
+			WorkflowName:            request.WorkflowName,
+			WorkflowCommitHash:      request.WorkflowCommitHash,
+			WorkflowShortCommitHash: request.WorkflowShortCommitHash,
+			WorkflowSourceRef:       request.WorkflowSourceRef,
+			Status:                  string(request.Status),
+			RequestContext:          encode(request.Context),
+			Blocks:                  encode(request.Blocks),
+			Executions:              encode(request.ActiveExecutions),
+			Incident:                encodeNullable(request.Incident),
+			Metadata:                encode(request.Metadata),
+			Revision:                request.Revision,
+			UpdatedAt:               pgtype.Timestamp{Time: request.UpdatedAt, Valid: true},
+			ExpectedRevision:        expectedRevision,
 		})
 		if err != nil {
 			return err
@@ -226,56 +230,58 @@ func (s *Store) ListRecentEvents(ctx context.Context, limit int) ([]workflow.Req
 	return decodeEvents(rows)
 }
 
-func (s *Store) PublishVersion(ctx context.Context, version workflow.WorkflowVersion, watcher workflow.WatcherStatus) error {
+func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowSnapshot, watcher workflow.WatcherStatus) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
-		if err := q.CreateWorkflowVersion(ctx, dbgen.CreateWorkflowVersionParams{
-			Version:           version.Version,
-			SourceVersion:     version.SourceVersion,
-			Revision:          int32(version.Revision),
-			Lifecycle:         string(version.Lifecycle),
-			Definition:        encode(version.Definition),
-			SourceContract:    version.SourceContract,
-			Validation:        encode(version.ValidationIssues),
-			PublishedAt:       pgtype.Timestamp{Time: version.PublishedAt, Valid: true},
-			ContractVersion:   version.ContractVersion,
-			ContractUpdatedAt: pgtype.Timestamp{Time: version.LastContractUpdatedAt, Valid: true},
+		if err := q.CreateWorkflowSnapshot(ctx, dbgen.CreateWorkflowSnapshotParams{
+			CommitHash:        snapshot.CommitHash,
+			ShortCommitHash:   snapshot.ShortCommitHash,
+			SourceRef:         snapshot.SourceRef,
+			SourceGraphHash:   snapshot.SourceGraphHash,
+			SourceGraph:       encode(snapshot.SourceGraph),
+			Revision:          int32(snapshot.Revision),
+			Lifecycle:         string(snapshot.Lifecycle),
+			Definition:        encode(snapshot.Definition),
+			SourceContract:    snapshot.SourceContract,
+			Validation:        encode(snapshot.ValidationIssues),
+			PublishedAt:       pgtype.Timestamp{Time: snapshot.PublishedAt, Valid: true},
+			ContractUpdatedAt: pgtype.Timestamp{Time: snapshot.LastContractUpdatedAt, Valid: true},
 		}); err != nil {
 			return err
 		}
-		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveVersion: version.Version, Watcher: encode(watcher)})
+		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: snapshot.CommitHash, Watcher: encode(watcher)})
 	})
 }
 
-func (s *Store) WorkflowVersion(ctx context.Context, versionID string) (workflow.WorkflowVersion, error) {
-	return s.getVersion(ctx, versionID)
+func (s *Store) WorkflowSnapshot(ctx context.Context, commitHash string) (workflow.WorkflowSnapshot, error) {
+	return s.getSnapshot(ctx, commitHash)
 }
 
-func (s *Store) LatestRevision(ctx context.Context, sourceVersion string) (int, error) {
-	revision, err := s.queries.LatestRevision(ctx, sourceVersion)
+func (s *Store) LatestSnapshotRevision(ctx context.Context, sourceGraphHash string) (int, error) {
+	revision, err := s.queries.LatestSnapshotRevision(ctx, sourceGraphHash)
 	return int(revision), err
 }
 
-func (s *Store) ActiveVersion(ctx context.Context) (workflow.WorkflowVersion, error) {
-	versionID, err := s.queries.ActiveVersionID(ctx)
+func (s *Store) ActiveSnapshot(ctx context.Context) (workflow.WorkflowSnapshot, error) {
+	commitHash, err := s.queries.ActiveCommitHash(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return workflow.WorkflowVersion{}, workflow.ErrNotFound
+		return workflow.WorkflowSnapshot{}, workflow.ErrNotFound
 	}
 	if err != nil {
-		return workflow.WorkflowVersion{}, err
+		return workflow.WorkflowSnapshot{}, err
 	}
-	return s.getVersion(ctx, versionID)
+	return s.getSnapshot(ctx, commitHash)
 }
 
 func (s *Store) UpdateWatcher(ctx context.Context, status workflow.WatcherStatus) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
-		versionID, err := q.ActiveVersionID(ctx)
+		commitHash, err := q.ActiveCommitHash(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return workflow.ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveVersion: versionID, Watcher: encode(status)})
+		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: commitHash, Watcher: encode(status)})
 	})
 }
 
@@ -294,15 +300,15 @@ func (s *Store) WatcherStatus(ctx context.Context) (workflow.WatcherStatus, erro
 	return status, nil
 }
 
-func (s *Store) getVersion(ctx context.Context, versionID string) (workflow.WorkflowVersion, error) {
-	row, err := s.queries.GetWorkflowVersion(ctx, versionID)
+func (s *Store) getSnapshot(ctx context.Context, commitHash string) (workflow.WorkflowSnapshot, error) {
+	row, err := s.queries.GetWorkflowSnapshot(ctx, commitHash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return workflow.WorkflowVersion{}, workflow.ErrNotFound
+		return workflow.WorkflowSnapshot{}, workflow.ErrNotFound
 	}
 	if err != nil {
-		return workflow.WorkflowVersion{}, err
+		return workflow.WorkflowSnapshot{}, err
 	}
-	return decodeVersion(row)
+	return decodeSnapshot(row)
 }
 
 func (s *Store) withTx(ctx context.Context, fn func(*dbgen.Queries) error) error {
@@ -337,13 +343,15 @@ func appendEvents(ctx context.Context, q *dbgen.Queries, events []workflow.Reque
 
 func decodeRequest(row dbgen.Request) (workflow.Request, error) {
 	request := workflow.Request{
-		RequestID:       row.RequestID,
-		WorkflowName:    row.WorkflowName,
-		WorkflowVersion: row.WorkflowVersion,
-		Status:          workflow.RequestStatus(row.Status),
-		Revision:        row.Revision,
-		CreatedAt:       row.CreatedAt.Time,
-		UpdatedAt:       row.UpdatedAt.Time,
+		RequestID:               row.RequestID,
+		WorkflowName:            row.WorkflowName,
+		WorkflowCommitHash:      row.WorkflowCommitHash,
+		WorkflowShortCommitHash: row.WorkflowShortCommitHash,
+		WorkflowSourceRef:       row.WorkflowSourceRef,
+		Status:                  workflow.RequestStatus(row.Status),
+		Revision:                row.Revision,
+		CreatedAt:               row.CreatedAt.Time,
+		UpdatedAt:               row.UpdatedAt.Time,
 	}
 	if err := json.Unmarshal(row.Context, &request.Context); err != nil {
 		return workflow.Request{}, fmt.Errorf("decode request context: %w", err)
@@ -387,24 +395,28 @@ func decodeEvents(rows []dbgen.RequestEvent) ([]workflow.RequestEvent, error) {
 	return events, nil
 }
 
-func decodeVersion(row dbgen.WorkflowVersion) (workflow.WorkflowVersion, error) {
-	version := workflow.WorkflowVersion{
-		Version:               row.Version,
-		SourceVersion:         row.SourceVersion,
+func decodeSnapshot(row dbgen.WorkflowSnapshot) (workflow.WorkflowSnapshot, error) {
+	snapshot := workflow.WorkflowSnapshot{
+		CommitHash:            row.CommitHash,
+		ShortCommitHash:       row.ShortCommitHash,
+		SourceRef:             row.SourceRef,
+		SourceGraphHash:       row.SourceGraphHash,
 		Revision:              int(row.Revision),
-		Lifecycle:             workflow.WorkflowVersionLifecycle(row.Lifecycle),
+		Lifecycle:             workflow.WorkflowSnapshotLifecycle(row.Lifecycle),
 		SourceContract:        row.SourceContract,
 		PublishedAt:           row.PublishedAt.Time,
-		ContractVersion:       row.ContractVersion,
 		LastContractUpdatedAt: row.ContractUpdatedAt.Time,
 	}
-	if err := json.Unmarshal(row.Definition, &version.Definition); err != nil {
-		return workflow.WorkflowVersion{}, fmt.Errorf("decode workflow definition: %w", err)
+	if err := json.Unmarshal(row.SourceGraph, &snapshot.SourceGraph); err != nil {
+		return workflow.WorkflowSnapshot{}, fmt.Errorf("decode workflow source graph: %w", err)
 	}
-	if err := json.Unmarshal(row.Validation, &version.ValidationIssues); err != nil {
-		return workflow.WorkflowVersion{}, fmt.Errorf("decode workflow validation issues: %w", err)
+	if err := json.Unmarshal(row.Definition, &snapshot.Definition); err != nil {
+		return workflow.WorkflowSnapshot{}, fmt.Errorf("decode workflow definition: %w", err)
 	}
-	return version, nil
+	if err := json.Unmarshal(row.Validation, &snapshot.ValidationIssues); err != nil {
+		return workflow.WorkflowSnapshot{}, fmt.Errorf("decode workflow validation issues: %w", err)
+	}
+	return snapshot, nil
 }
 
 var _ appruntime.Repository = (*Store)(nil)

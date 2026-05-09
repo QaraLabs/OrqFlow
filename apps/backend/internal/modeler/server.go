@@ -120,7 +120,7 @@ func (s *Server) state() (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	definition, _, err := workflow.LoadDefinitionFromContractBytes(raw)
+	definition, _, err := workflow.LoadDefinitionFile(s.workflowPath)
 	state := State{
 		WorkflowPath:    s.workflowPath,
 		SourceHash:      hash(raw),

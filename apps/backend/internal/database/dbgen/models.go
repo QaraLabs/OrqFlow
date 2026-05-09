@@ -9,18 +9,20 @@ import (
 )
 
 type Request struct {
-	RequestID       string           `json:"request_id"`
-	WorkflowName    string           `json:"workflow_name"`
-	WorkflowVersion string           `json:"workflow_version"`
-	Status          string           `json:"status"`
-	Context         []byte           `json:"context"`
-	Blocks          []byte           `json:"blocks"`
-	Executions      []byte           `json:"executions"`
-	Incident        []byte           `json:"incident"`
-	Metadata        []byte           `json:"metadata"`
-	Revision        int64            `json:"revision"`
-	CreatedAt       pgtype.Timestamp `json:"created_at"`
-	UpdatedAt       pgtype.Timestamp `json:"updated_at"`
+	RequestID               string           `json:"request_id"`
+	WorkflowName            string           `json:"workflow_name"`
+	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
+	WorkflowShortCommitHash string           `json:"workflow_short_commit_hash"`
+	WorkflowSourceRef       string           `json:"workflow_source_ref"`
+	Status                  string           `json:"status"`
+	Context                 []byte           `json:"context"`
+	Blocks                  []byte           `json:"blocks"`
+	Executions              []byte           `json:"executions"`
+	Incident                []byte           `json:"incident"`
+	Metadata                []byte           `json:"metadata"`
+	Revision                int64            `json:"revision"`
+	CreatedAt               pgtype.Timestamp `json:"created_at"`
+	UpdatedAt               pgtype.Timestamp `json:"updated_at"`
 }
 
 type RequestEvent struct {
@@ -41,20 +43,22 @@ type SchemaMigration struct {
 }
 
 type WorkflowRuntime struct {
-	Name          string `json:"name"`
-	ActiveVersion string `json:"active_version"`
-	Watcher       []byte `json:"watcher"`
+	Name             string `json:"name"`
+	ActiveCommitHash string `json:"active_commit_hash"`
+	Watcher          []byte `json:"watcher"`
 }
 
-type WorkflowVersion struct {
-	Version           string           `json:"version"`
-	SourceVersion     string           `json:"source_version"`
+type WorkflowSnapshot struct {
+	CommitHash        string           `json:"commit_hash"`
+	ShortCommitHash   string           `json:"short_commit_hash"`
+	SourceRef         string           `json:"source_ref"`
+	SourceGraphHash   string           `json:"source_graph_hash"`
+	SourceGraph       []byte           `json:"source_graph"`
 	Revision          int32            `json:"revision"`
 	Lifecycle         string           `json:"lifecycle"`
 	Definition        []byte           `json:"definition"`
 	SourceContract    string           `json:"source_contract"`
 	Validation        []byte           `json:"validation"`
 	PublishedAt       pgtype.Timestamp `json:"published_at"`
-	ContractVersion   string           `json:"contract_version"`
 	ContractUpdatedAt pgtype.Timestamp `json:"contract_updated_at"`
 }

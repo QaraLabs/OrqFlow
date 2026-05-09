@@ -11,7 +11,6 @@ import (
 func TestAnalyzeReportsKeywordTypo(t *testing.T) {
 	diagnostics := Analyze(`syntax = "orq/v1";
 package demo.orders.v1;
-option sdk = "go";
 
 reciever CreateOrderReceiver {
   accepts CreateOrder;
@@ -28,7 +27,6 @@ reciever CreateOrderReceiver {
 func TestAnalyzeDoesNotReportShortFieldNamesAsTypos(t *testing.T) {
 	diagnostics := Analyze(`syntax = "orq/v1";
 package demo.orders.v1;
-option sdk = "go";
 
 command CreateOrder {
   id: string = 1;
@@ -42,7 +40,6 @@ command CreateOrder {
 func TestAnalyzeReportsParserErrorLine(t *testing.T) {
 	diagnostics := Analyze(`syntax = "orq/v1";
 package demo.orders.v1;
-option sdk = "go";
 
 wat CreateOrderReceiver;
 `)
@@ -50,7 +47,7 @@ wat CreateOrderReceiver;
 		t.Fatalf("expected parse diagnostics, got %+v", diagnostics)
 	}
 	last := diagnostics[len(diagnostics)-1]
-	if last.Range.Start.Line != 4 {
+	if last.Range.Start.Line != 3 {
 		t.Fatalf("expected parse error on invalid statement line, got %+v", last.Range)
 	}
 }
@@ -58,7 +55,6 @@ wat CreateOrderReceiver;
 func TestAnalyzeReportsDeprecatedWarning(t *testing.T) {
 	diagnostics := Analyze(`syntax = "orq/v1";
 package demo.orders.v1;
-option sdk = "go";
 
 receiver OldReceiver {
   @deprecated(reason="Use NewReceiver")
@@ -79,7 +75,7 @@ receiver OldReceiver {
 
 func TestServerPublishesDiagnostics(t *testing.T) {
 	input := lspMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`) +
-		lspMessage(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/workflow.orq","text":"syntax = \"orq/v1\";\npackage demo.orders.v1;\noption sdk = \"go\";\nreciever Bad {\n}\n"}}}`) +
+		lspMessage(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/workflow.orq","text":"syntax = \"orq/v1\";\npackage demo.orders.v1;\nreciever Bad {\n}\n"}}}`) +
 		lspMessage(`{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}`) +
 		lspMessage(`{"jsonrpc":"2.0","method":"exit"}`)
 	var output bytes.Buffer

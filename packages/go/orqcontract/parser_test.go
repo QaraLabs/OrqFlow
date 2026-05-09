@@ -6,7 +6,6 @@ func TestParseContract(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
-option sdk = "go";
 
 type UUID = string @format("uuid");
 
@@ -60,8 +59,8 @@ flow CreateOrderFlow {
 	if doc.Syntax != "orq/v1" || doc.Package != "demo.orders.v1" {
 		t.Fatalf("unexpected header: %#v", doc)
 	}
-	if doc.Options["sdk"] != "go" {
-		t.Fatalf("unexpected sdk option %q", doc.Options["sdk"])
+	if doc.Options["go_package"] != "github.com/acme/demo;demov1" {
+		t.Fatalf("unexpected go_package option %q", doc.Options["go_package"])
 	}
 	if len(doc.Structs) != 4 {
 		t.Fatalf("expected 4 structs, got %d", len(doc.Structs))
@@ -80,7 +79,6 @@ flow CreateOrderFlow {
 func TestParseLayout(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
-option sdk = "go";
 
 command CreateOrder {
   id: string = 1;
@@ -123,7 +121,6 @@ layout CreateOrderFlow {
 func TestValidateRejectsDuplicateLayout(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
-option sdk = "go";
 
 command CreateOrder {
   id: string = 1;
@@ -162,7 +159,6 @@ layout CreateOrderFlow {
 func TestParseDeprecatedAndOptionalReceiverReturns(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
-option sdk = "go";
 
 command CreateOrder {
   id: string = 1 @deprecated(reason="Use order_id");

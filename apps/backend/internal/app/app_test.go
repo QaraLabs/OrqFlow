@@ -25,12 +25,12 @@ func TestBuildCreatesRuntimeFromLocalConfig(t *testing.T) {
 	if runtime.Service == nil || runtime.HTTPServer == nil {
 		t.Fatalf("unexpected runtime: %+v", runtime)
 	}
-	version, err := runtime.Service.ActiveWorkflow(context.Background())
+	snapshot, err := runtime.Service.ActiveWorkflow(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version.Version != "v1.0.0" {
-		t.Fatalf("unexpected active workflow version: %+v", version)
+	if snapshot.CommitHash == "" || snapshot.ShortCommitHash == "" {
+		t.Fatalf("unexpected active workflow snapshot: %+v", snapshot)
 	}
 }
 
@@ -68,18 +68,18 @@ func TestRefreshWorkflowSourcePublishesChangedContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updated := append([]byte("// version demo source update\n"), raw...)
+	updated := append([]byte("// commit demo source update\n"), raw...)
 	if err := os.WriteFile(runtime.Config.WorkflowSource, updated, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	refreshWorkflowSource(context.Background(), runtime.Service, runtime.Config.WorkflowSource, runtime.Logger)
-	version, err := runtime.Service.ActiveWorkflow(context.Background())
+	snapshot, err := runtime.Service.ActiveWorkflow(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version.Version != "v1.0.0-2" {
-		t.Fatalf("expected refreshed workflow revision, got %q", version.Version)
+	if snapshot.SourceContract == string(raw) {
+		t.Fatalf("expected refreshed workflow source to change")
 	}
 }
 
@@ -135,7 +135,6 @@ func writeWorkflow(t *testing.T, path string) {
 	raw := []byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
-option sdk = "go";
 
 command CreateOrder {
   customer_id: string = 1;

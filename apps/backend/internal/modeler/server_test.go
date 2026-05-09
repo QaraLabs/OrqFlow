@@ -64,7 +64,6 @@ func TestModelerHTTPWorkflowLayoutAndWebFallback(t *testing.T) {
 	source := strings.TrimSpace(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
-option sdk = "go";
 
 command CreateOrder {
   customer_id: string = 1;

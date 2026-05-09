@@ -21,13 +21,14 @@ type config struct {
 	Timeout  time.Duration
 }
 
-type workflowVersion struct {
-	Version string `json:"version"`
+type workflowCommitHash struct {
+	CommitHash      string `json:"commitHash"`
+	ShortCommitHash string `json:"shortCommitHash"`
 }
 
 type requestState struct {
 	RequestID        string           `json:"requestId"`
-	WorkflowVersion  string           `json:"workflowVersion"`
+	WorkflowCommit   string           `json:"workflowCommitHash"`
 	Status           string           `json:"status"`
 	ActiveExecutions []executionState `json:"activeExecutions"`
 }
@@ -77,23 +78,23 @@ func run(ctx context.Context, out io.Writer, cfg config) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "First request %s pinned to %s and waiting on %s at %s\n", first.RequestID, first.WorkflowVersion, waiting.WaitingTopic, waiting.BlockID)
+	fmt.Fprintf(out, "First request %s pinned to %s and waiting on %s at %s\n", first.RequestID, shortCommit(first.WorkflowCommit), waiting.WaitingTopic, waiting.BlockID)
 
 	if err := updateWorkflowSource(cfg.Workflow, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return err
 	}
-	nextVersion, err := waitForVersionChange(ctx, api, initial.Version, cfg.Poll)
+	nextVersion, err := waitForCommitChange(ctx, api, initial.CommitHash, cfg.Poll)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Active workflow updated from %s to %s\n", initial.Version, nextVersion.Version)
+	fmt.Fprintf(out, "Active workflow updated from %s to %s\n", shortCommit(initial.CommitHash), shortCommit(nextVersion.CommitHash))
 
 	second, err := api.createRequest(ctx, demoPayload("cust_version_demo_new"))
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Second request %s pinned to %s\n", second.RequestID, second.WorkflowVersion)
-	fmt.Fprintln(out, "Open http://localhost:5173 to compare both workflow versions.")
+	fmt.Fprintf(out, "Second request %s pinned to %s\n", second.RequestID, shortCommit(second.WorkflowCommit))
+	fmt.Fprintln(out, "Open http://localhost:5173 to compare both workflow commits.")
 	return nil
 }
 
@@ -107,10 +108,10 @@ func demoPayload(customerID string) map[string]any {
 	}
 }
 
-func (c client) workflow(ctx context.Context) (workflowVersion, error) {
-	var version workflowVersion
+func (c client) workflow(ctx context.Context) (workflowCommitHash, error) {
+	var version workflowCommitHash
 	if err := c.do(ctx, http.MethodGet, "/api/v1/workflow", nil, &version); err != nil {
-		return workflowVersion{}, err
+		return workflowCommitHash{}, err
 	}
 	return version, nil
 }
@@ -180,23 +181,33 @@ func waitForWaiting(ctx context.Context, api client, requestID string, poll time
 	}
 }
 
-func waitForVersionChange(ctx context.Context, api client, previous string, poll time.Duration) (workflowVersion, error) {
+func waitForCommitChange(ctx context.Context, api client, previous string, poll time.Duration) (workflowCommitHash, error) {
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	for {
 		version, err := api.workflow(ctx)
 		if err != nil {
-			return workflowVersion{}, err
+			return workflowCommitHash{}, err
 		}
-		if version.Version != "" && version.Version != previous {
+		if version.CommitHash != "" && version.CommitHash != previous {
 			return version, nil
 		}
 		select {
 		case <-ctx.Done():
-			return workflowVersion{}, ctx.Err()
+			return workflowCommitHash{}, ctx.Err()
 		case <-ticker.C:
 		}
 	}
+}
+
+func shortCommit(commitHash string) string {
+	if strings.HasPrefix(commitHash, "local:") {
+		return commitHash[:min(len(commitHash), len("local:")+8)]
+	}
+	if strings.HasPrefix(commitHash, "graph:") {
+		return commitHash[:min(len(commitHash), len("graph:")+8)]
+	}
+	return commitHash[:min(len(commitHash), 8)]
 }
 
 func updateWorkflowSource(path string, stamp string) error {

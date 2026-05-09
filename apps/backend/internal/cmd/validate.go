@@ -49,7 +49,7 @@ func newValidateCommand() *cobra.Command {
 				}
 				fmt.Println("payload is valid")
 			}
-			fmt.Printf("workflow %s %s is valid\n", definition.Name, definition.Version)
+			fmt.Printf("workflow %s is valid\n", definition.Name)
 			return nil
 		},
 	}

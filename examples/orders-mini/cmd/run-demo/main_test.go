@@ -23,7 +23,7 @@ func TestRunDrivesManualAutoCancelAndOperatorChecks(t *testing.T) {
 	}
 	output := out.String()
 	for _, want := range []string{
-		"Active workflow version: v1.0.0",
+		"Active workflow commit: abc12345",
 		"Manual request completed",
 		"Auto request completed",
 		"Cancelled request",
@@ -81,7 +81,7 @@ func (s *demoServerState) handle(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/readyz":
 		writeJSON(w, map[string]any{"status": "ready"})
 	case r.URL.Path == "/api/v1/workflow":
-		writeJSON(w, workflowVersion{Version: "v1.0.0"})
+		writeJSON(w, workflowCommitHash{CommitHash: "abc123456789", ShortCommitHash: "abc12345"})
 	case r.URL.Path == "/api/v1/openapi.json":
 		writeJSON(w, map[string]any{"paths": map[string]any{"/api/v1/requests": map[string]any{}}})
 	case r.URL.Path == "/api/v1/requests" && r.Method == http.MethodPost:
@@ -107,7 +107,7 @@ func (s *demoServerState) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, requestState{RequestID: "req-auto", Status: "completed", Revision: 5})
 	case r.URL.Path == "/api/v1/requests/req-cancel" && r.Method == http.MethodGet:
 		writeJSON(w, requestState{RequestID: "req-cancel", Status: "active", Revision: 1})
-	case r.URL.Path == "/api/v1/requests/req-manual/executions/exec-manual/topics/"+approvalTopic && r.Method == http.MethodPost:
+	case r.URL.Path == "/api/v1/requests/req-manual/executions/exec-manual/messages/"+approvalTopic && r.Method == http.MethodPost:
 		s.manualApproved = true
 		writeJSON(w, requestState{RequestID: "req-manual", Status: "active", Revision: 3})
 	case r.URL.Path == "/api/v1/operator/requests/req-cancel/actions" && r.Method == http.MethodPost:

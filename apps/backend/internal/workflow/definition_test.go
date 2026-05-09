@@ -7,8 +7,7 @@ import (
 
 func TestValidateDefinitionRejectsCycles(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{
-		Name:    "demo",
-		Version: "v1.0.0",
+		Name: "demo",
 		Blocks: []BlockSpec{
 			{ID: "start", Kind: "start", Outgoing: []FlowEdgeSpec{edge("start", "service")}},
 			{ID: "service", Kind: "service", Topic: "t", Outgoing: []FlowEdgeSpec{edge("service", "start")}},
@@ -24,8 +23,7 @@ func TestValidateDefinitionRejectsCycles(t *testing.T) {
 
 func TestValidateDefinitionAcceptsLinearWorkflow(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{
-		Name:    "demo",
-		Version: "v1.0.0",
+		Name: "demo",
 		Blocks: []BlockSpec{
 			{ID: "start", Kind: "start", Outgoing: []FlowEdgeSpec{edge("start", "service")}},
 			{ID: "service", Kind: "service", Topic: "t", Outgoing: []FlowEdgeSpec{edge("service", "finish")}},
@@ -39,8 +37,7 @@ func TestValidateDefinitionAcceptsLinearWorkflow(t *testing.T) {
 
 func TestValidateDefinitionAcceptsKillTerminal(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{
-		Name:    "demo",
-		Version: "v1.0.0",
+		Name: "demo",
 		Blocks: []BlockSpec{
 			{ID: "start", Kind: "start", Outgoing: []FlowEdgeSpec{edge("start", "skip")}},
 			{ID: "skip", Kind: "kill"},
@@ -53,8 +50,7 @@ func TestValidateDefinitionAcceptsKillTerminal(t *testing.T) {
 
 func TestValidateDefinitionRejectsInvalidColor(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{
-		Name:    "demo",
-		Version: "v1.0.0",
+		Name: "demo",
 		Blocks: []BlockSpec{
 			{ID: "start", Kind: "start", Color: "red", Outgoing: []FlowEdgeSpec{edge("start", "finish")}},
 			{ID: "finish", Kind: "finish"},
@@ -71,7 +67,6 @@ func TestLoadDefinitionFromContractBuildsRuntimeFlow(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
-option sdk = "go";
 
 type UUID = string;
 
@@ -132,7 +127,6 @@ func TestLoadDefinitionFromContractBuildsTaskKillAndColors(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
-option sdk = "go";
 
 command CreateOrder {
   id: string = 1;
@@ -169,7 +163,6 @@ func TestLoadDefinitionFromContractBuildsExclusiveGateway(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
-option sdk = "go";
 
 command CreateOrder {
   total: float64 = 1;

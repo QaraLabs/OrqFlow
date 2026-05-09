@@ -51,21 +51,21 @@ func Build(ctx context.Context) (*Runtime, error) {
 			_ = store.Close()
 		}
 	}()
-	definition, sourceContract, err := workflow.LoadDefinitionFile(cfg.WorkflowSource)
+	definition, sourceContract, sourceMeta, err := workflow.LoadDefinitionFileWithMetadata(cfg.WorkflowSource)
 	if err != nil {
 		return nil, err
 	}
-	embeddedMock := mockserver.New(cfg.MockAddr, func() (workflow.WorkflowVersion, error) {
-		return store.ActiveVersion(context.Background())
+	embeddedMock := mockserver.New(cfg.MockAddr, func() (workflow.WorkflowSnapshot, error) {
+		return store.ActiveSnapshot(context.Background())
 	})
 	mockController := mockserver.NewController(embeddedMock, cfg.MockEnabled)
 	executor := mockserver.NewHTTPExecutor(cfg.MockAddr, mockController.Enabled)
 	service := appruntime.NewService(store, executor)
 	service.SetRuntimeProviders(mockController.Status, logBuffer.Entries, mockController.Start, mockController.Stop)
-	if err := service.Bootstrap(ctx, definition, sourceContract); err != nil {
+	if err := service.Bootstrap(ctx, definition, sourceContract, sourceMeta); err != nil {
 		return nil, err
 	}
-	if _, err := service.PublishWorkflow(ctx, definition, sourceContract); err != nil {
+	if _, err := service.PublishWorkflow(ctx, definition, sourceContract, sourceMeta); err != nil {
 		return nil, err
 	}
 	handler := httpapi.New(service, httpapi.Options{OperatorCreateRequestsEnabled: cfg.OperatorCreateRequestsEnabled})
@@ -123,20 +123,20 @@ func runner(ctx context.Context, service *appruntime.Service, workflowSource str
 }
 
 func refreshWorkflowSource(ctx context.Context, service *appruntime.Service, workflowSource string, logger *slog.Logger) {
-	definition, sourceContract, err := workflow.LoadDefinitionFile(workflowSource)
+	definition, sourceContract, sourceMeta, err := workflow.LoadDefinitionFileWithMetadata(workflowSource)
 	if err != nil {
 		_ = service.MarkWorkflowSourceError(ctx, err)
 		logger.Warn("workflow source refresh failed", "path", workflowSource, "error", err)
 		return
 	}
 	current, _ := service.ActiveWorkflow(ctx)
-	published, err := service.PublishWorkflow(ctx, definition, sourceContract)
+	published, err := service.PublishWorkflow(ctx, definition, sourceContract, sourceMeta)
 	if err != nil {
 		_ = service.MarkWorkflowSourceError(ctx, err)
 		logger.Warn("workflow source publish failed", "path", workflowSource, "error", err)
 		return
 	}
-	if current.Version != "" && current.Version != published.Version {
-		logger.Info("workflow source published", "path", workflowSource, "version", published.Version)
+	if current.CommitHash != "" && current.CommitHash != published.CommitHash {
+		logger.Info("workflow source published", "path", workflowSource, "commit", published.ShortCommitHash)
 	}
 }

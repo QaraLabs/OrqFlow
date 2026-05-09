@@ -13,7 +13,6 @@ func TestGenerateGo(t *testing.T) {
 	doc, err := orqcontract.ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
-option sdk = "go";
 
 type UUID = string;
 
@@ -77,17 +76,15 @@ cube ValidateOrder {
 	}
 }
 
-func TestGenerateGoRequiresGoSDKOption(t *testing.T) {
+func TestGenerateGoRequiresGoPackageOption(t *testing.T) {
 	doc, err := orqcontract.ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
-option go_package = "github.com/acme/demo;demov1";
-option sdk = "java";
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := GenerateGo(doc, Options{OutDir: t.TempDir()}); err == nil || !strings.Contains(err.Error(), `option sdk = "go"`) {
-		t.Fatalf("expected Go SDK option error, got %v", err)
+	if err := GenerateGo(doc, Options{OutDir: t.TempDir()}); err == nil || !strings.Contains(err.Error(), "option go_package") {
+		t.Fatalf("expected go_package option error, got %v", err)
 	}
 }
 
@@ -95,7 +92,6 @@ func TestGenerateGoDeprecatedReceiverWithoutReturns(t *testing.T) {
 	doc, err := orqcontract.ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
-option sdk = "go";
 
 command ApproveOrder {
   order_id: string = 1;

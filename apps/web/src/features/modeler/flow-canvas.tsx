@@ -273,7 +273,9 @@ export function FlowCanvas(props: {
               <span className="text-muted-foreground">
                 {edge.default ? "Default route" : "Condition"}
               </span>
-              <div translate="no">{edge.default ? "else" : edge.condition}</div>
+              <div translate="no">
+                {edge.default ? "default" : edge.condition}
+              </div>
             </div>
           ))}
         {edges

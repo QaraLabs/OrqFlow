@@ -8,6 +8,7 @@ const (
 	RequestStatusActive              RequestStatus = "active"
 	RequestStatusCompleted           RequestStatus = "completed"
 	RequestStatusCancelled           RequestStatus = "cancelled"
+	RequestStatusFailed              RequestStatus = "failed"
 	RequestStatusIncidentRestartable RequestStatus = "incident_restartable"
 )
 
@@ -19,10 +20,10 @@ const (
 	BlockRuntimeStatusCompleted BlockRuntimeStatus = "completed"
 )
 
-type WorkflowVersionLifecycle string
+type WorkflowSnapshotLifecycle string
 
 const (
-	WorkflowVersionLifecycleActive WorkflowVersionLifecycle = "active"
+	WorkflowSnapshotLifecycleActive WorkflowSnapshotLifecycle = "active"
 )
 
 type ExecutionStatus string
@@ -37,19 +38,21 @@ const (
 )
 
 type Request struct {
-	RequestID        string                `json:"requestId"`
-	WorkflowName     string                `json:"workflowName"`
-	WorkflowVersion  string                `json:"workflowVersion"`
-	Status           RequestStatus         `json:"status"`
-	Context          map[string]any        `json:"context"`
-	Blocks           map[string]BlockState `json:"blocks"`
-	ActiveExecutions []ExecutionState      `json:"activeExecutions"`
-	Revision         int64                 `json:"revision"`
-	CreatedAt        time.Time             `json:"createdAt"`
-	UpdatedAt        time.Time             `json:"updatedAt"`
-	Incident         *Incident             `json:"incident,omitempty"`
-	Metadata         map[string]string     `json:"metadata,omitempty"`
-	Events           []RequestEvent        `json:"events,omitempty"`
+	RequestID               string                `json:"requestId"`
+	WorkflowName            string                `json:"workflowName"`
+	WorkflowCommitHash      string                `json:"workflowCommitHash"`
+	WorkflowShortCommitHash string                `json:"workflowShortCommitHash"`
+	WorkflowSourceRef       string                `json:"workflowSourceRef,omitempty"`
+	Status                  RequestStatus         `json:"status"`
+	Context                 map[string]any        `json:"context"`
+	Blocks                  map[string]BlockState `json:"blocks"`
+	ActiveExecutions        []ExecutionState      `json:"activeExecutions"`
+	Revision                int64                 `json:"revision"`
+	CreatedAt               time.Time             `json:"createdAt"`
+	UpdatedAt               time.Time             `json:"updatedAt"`
+	Incident                *Incident             `json:"incident,omitempty"`
+	Metadata                map[string]string     `json:"metadata,omitempty"`
+	Events                  []RequestEvent        `json:"events,omitempty"`
 }
 
 type ExecutionState struct {
@@ -102,42 +105,50 @@ type OperatorAction struct {
 }
 
 type TeleportInput struct {
-	TargetWorkflowVersion string `json:"targetWorkflowVersion,omitempty"`
-	TargetBlockID         string `json:"targetBlockId"`
+	TargetWorkflowCommitHash string `json:"targetWorkflowCommitHash,omitempty"`
+	TargetBlockID            string `json:"targetBlockId"`
 }
 
 type TopicUsage struct {
-	Topic            string   `json:"topic"`
-	Kind             string   `json:"kind"`
-	Name             string   `json:"name"`
-	Deprecated       string   `json:"deprecated,omitempty"`
-	ActiveRequests   int      `json:"activeRequests"`
-	WaitingRequests  int      `json:"waitingRequests"`
-	WorkflowVersions []string `json:"workflowVersions,omitempty"`
-	SafeToRemove     bool     `json:"safeToRemove"`
+	Topic                string   `json:"topic"`
+	Kind                 string   `json:"kind"`
+	Name                 string   `json:"name"`
+	Deprecated           string   `json:"deprecated,omitempty"`
+	ActiveRequests       int      `json:"activeRequests"`
+	WaitingRequests      int      `json:"waitingRequests"`
+	WorkflowCommitHashes []string `json:"workflowCommitHashes,omitempty"`
+	SafeToRemove         bool     `json:"safeToRemove"`
 }
 
-type WorkflowVersion struct {
-	Version               string                   `json:"version"`
-	SourceVersion         string                   `json:"sourceVersion"`
-	Revision              int                      `json:"revision"`
-	Lifecycle             WorkflowVersionLifecycle `json:"lifecycle"`
-	Definition            WorkflowDefinition       `json:"definition"`
-	SourceContract        string                   `json:"sourceContract"`
-	PublishedAt           time.Time                `json:"publishedAt"`
-	ValidationIssues      []ValidationIssue        `json:"validationIssues,omitempty"`
-	LastContractUpdatedAt time.Time                `json:"lastContractUpdatedAt"`
-	ContractVersion       string                   `json:"contractVersion"`
+type WorkflowSnapshot struct {
+	CommitHash            string                    `json:"commitHash"`
+	ShortCommitHash       string                    `json:"shortCommitHash"`
+	SourceRef             string                    `json:"sourceRef"`
+	SourceGraphHash       string                    `json:"sourceGraphHash"`
+	SourceGraph           []SourceGraphFile         `json:"sourceGraph,omitempty"`
+	Revision              int                       `json:"revision"`
+	Lifecycle             WorkflowSnapshotLifecycle `json:"lifecycle"`
+	Definition            WorkflowDefinition        `json:"definition"`
+	SourceContract        string                    `json:"sourceContract"`
+	PublishedAt           time.Time                 `json:"publishedAt"`
+	ValidationIssues      []ValidationIssue         `json:"validationIssues,omitempty"`
+	LastContractUpdatedAt time.Time                 `json:"lastContractUpdatedAt"`
+}
+
+type SourceGraphFile struct {
+	Ref  string `json:"ref"`
+	Hash string `json:"hash"`
 }
 
 type WatcherStatus struct {
 	ObservedAt        time.Time         `json:"observedAt"`
 	Healthy           bool              `json:"healthy"`
-	SourceVersion     string            `json:"sourceVersion"`
-	EffectiveVersion  string            `json:"effectiveVersion,omitempty"`
+	CommitHash        string            `json:"commitHash"`
+	ShortCommitHash   string            `json:"shortCommitHash"`
+	SourceRef         string            `json:"sourceRef"`
+	SourceGraphHash   string            `json:"sourceGraphHash"`
 	LastError         string            `json:"lastError,omitempty"`
 	ValidationIssues  []ValidationIssue `json:"validationIssues,omitempty"`
-	ContractVersion   string            `json:"contractVersion,omitempty"`
 	ContractUpdatedAt *time.Time        `json:"contractUpdatedAt,omitempty"`
 }
 

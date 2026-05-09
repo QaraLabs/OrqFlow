@@ -8,7 +8,6 @@ import (
 const compatibilityBaseline = `syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
-option sdk = "go";
 
 type UUID = string @format("uuid");
 
@@ -117,13 +116,6 @@ func TestCheckCompatibilityRejectsBreakingChanges(t *testing.T) {
 				doc.Options["go_package"] = "github.com/acme/demo/v2;demov2"
 			},
 			message: "go_package changed",
-		},
-		{
-			name: "sdk",
-			mutate: func(doc *Document) {
-				doc.Options["sdk"] = "java"
-			},
-			message: "sdk changed",
 		},
 		{
 			name: "alias removed",

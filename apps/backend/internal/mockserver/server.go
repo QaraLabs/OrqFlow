@@ -18,13 +18,13 @@ type Server struct {
 	addr      string
 	server    *http.Server
 	handler   http.Handler
-	loader    func() (workflow.WorkflowVersion, error)
+	loader    func() (workflow.WorkflowSnapshot, error)
 	mu        sync.Mutex
 	running   bool
 	lastError string
 }
 
-func New(addr string, loader func() (workflow.WorkflowVersion, error)) *Server {
+func New(addr string, loader func() (workflow.WorkflowSnapshot, error)) *Server {
 	mux := http.NewServeMux()
 	s := &Server{addr: addr, loader: loader}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -125,7 +125,7 @@ func NewHTTPExecutor(addr string, enabled func() bool) HTTPExecutor {
 	return HTTPExecutor{addr: addr, enabled: enabled}
 }
 
-func (e HTTPExecutor) Execute(ctx context.Context, _ workflow.WorkflowVersion, request workflow.Request, execution workflow.ExecutionState, block workflow.BlockSpec) (map[string]any, error) {
+func (e HTTPExecutor) Execute(ctx context.Context, _ workflow.WorkflowSnapshot, request workflow.Request, execution workflow.ExecutionState, block workflow.BlockSpec) (map[string]any, error) {
 	if e.enabled != nil && !e.enabled() {
 		return nil, fmt.Errorf("mock integration is disabled")
 	}

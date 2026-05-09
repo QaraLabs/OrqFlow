@@ -38,8 +38,9 @@ func (e httpError) Error() string {
 	return fmt.Sprintf("%s %s failed with %d: %s", e.Method, e.Path, e.Status, e.Body)
 }
 
-type workflowVersion struct {
-	Version string `json:"version"`
+type workflowCommitHash struct {
+	CommitHash      string `json:"commitHash"`
+	ShortCommitHash string `json:"shortCommitHash"`
 }
 
 type requestState struct {
@@ -119,11 +120,11 @@ func run(ctx context.Context, out io.Writer, cfg config) error {
 	if ready["status"] != "ready" && ready["status"] != "degraded" {
 		return fmt.Errorf("runtime is not ready: %v", ready["status"])
 	}
-	var workflow workflowVersion
+	var workflow workflowCommitHash
 	if err := client.request(ctx, http.MethodGet, "/api/v1/workflow", nil, &workflow); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Active workflow version: %s\n", workflow.Version)
+	fmt.Fprintf(out, "Active workflow commit: %s\n", workflow.ShortCommitHash)
 
 	var openapi map[string]any
 	if err := client.request(ctx, http.MethodGet, "/api/v1/openapi.json", nil, &openapi); err != nil {
@@ -330,7 +331,7 @@ func waitingExecution(state requestState, topic string) *executionState {
 }
 
 func approve(ctx context.Context, client apiClient, requestID, executionID string) error {
-	return client.request(ctx, http.MethodPost, "/api/v1/requests/"+requestID+"/executions/"+executionID+"/topics/"+approvalTopic, map[string]any{
+	return client.request(ctx, http.MethodPost, "/api/v1/requests/"+requestID+"/executions/"+executionID+"/messages/"+approvalTopic, map[string]any{
 		"payload": map[string]any{
 			"approved_by": "22222222-2222-2222-2222-222222222222",
 			"approved":    true,

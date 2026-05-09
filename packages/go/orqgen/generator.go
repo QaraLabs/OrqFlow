@@ -18,9 +18,6 @@ type Options struct {
 }
 
 func GenerateGo(doc *orqcontract.Document, options Options) error {
-	if doc.Options["sdk"] != "go" {
-		return fmt.Errorf("Go generator requires option sdk = %q", "go")
-	}
 	if err := orqcontract.Validate(doc); err != nil {
 		return err
 	}

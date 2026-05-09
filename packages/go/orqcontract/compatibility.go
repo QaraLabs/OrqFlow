@@ -31,9 +31,6 @@ func CheckCompatibility(oldDoc, newDoc *Document) error {
 	if oldDoc.Options["go_package"] != newDoc.Options["go_package"] {
 		add("go_package changed from %q to %q", oldDoc.Options["go_package"], newDoc.Options["go_package"])
 	}
-	if oldDoc.Options["sdk"] != newDoc.Options["sdk"] {
-		add("sdk changed from %q to %q", oldDoc.Options["sdk"], newDoc.Options["sdk"])
-	}
 
 	checkAliases(oldDoc, newDoc, add)
 	checkStructs(oldDoc, newDoc, add)

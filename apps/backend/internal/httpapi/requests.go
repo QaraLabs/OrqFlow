@@ -2,7 +2,7 @@ package httpapi
 
 type CreateRequestInput map[string]any
 
-type ReceiveTopicInput struct {
+type ReceiveMessageInput struct {
 	Payload map[string]any `json:"payload"`
 }
 
@@ -14,8 +14,8 @@ type OperatorActionInput struct {
 }
 
 type TeleportRequestInput struct {
-	TargetWorkflowVersion string `json:"targetWorkflowVersion,omitempty"`
-	TargetBlockID         string `json:"targetBlockId"`
+	TargetWorkflowCommitHash string `json:"targetWorkflowCommitHash,omitempty"`
+	TargetBlockID            string `json:"targetBlockId"`
 }
 
 type MockActionInput struct {

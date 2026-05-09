@@ -24,7 +24,6 @@ option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/orders
 // The contract itself is intended to be language-independent. `sdk` selects the
 // generator target for this repository. For now `go` is required and supported;
 // future targets can extend this option, for example `java` or `csharp`.
-option sdk = "go";
 
 // Aliases keep domain names stable even when the wire type is scalar.
 type UUID = string @format("uuid");
@@ -192,10 +191,9 @@ flow CreateOrderFlow {
 
   task review_note color amber;
 
-  if customer_id != "" {
-    -> done note "Valid customer reaches global finish";
-  } else {
-    -> impossible note "Defensive token-only terminal";
+  exclusive finish_route color purple {
+    when customer_id != "" -> done note "Valid customer reaches global finish";
+    default -> impossible note "Defensive token-only terminal";
   }
 
   returns price.output;
@@ -215,7 +213,7 @@ layout CreateOrderFlow {
   block auto-approve at 2080,0;
   block skip-notify at 2080,180;
   block review-note at 3120,-90;
-  block if-14 at 3640,-90;
+  block finish-route at 3640,-90;
   block impossible at 4160,80;
   block done at 4160,-180;
 }

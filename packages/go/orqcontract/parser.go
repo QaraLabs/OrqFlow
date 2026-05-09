@@ -45,6 +45,14 @@ func ParseBytes(raw []byte) (*Document, error) {
 			doc.Options[name] = value
 			continue
 		}
+		if strings.HasPrefix(line, "import ") {
+			item, err := parseImport(line)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %w", lineNo, err)
+			}
+			doc.Imports = append(doc.Imports, item)
+			continue
+		}
 		kind, name, ok := parseBlockHeader(line)
 		if !ok {
 			return nil, fmt.Errorf("line %d: unexpected statement %q", lineNo, line)
@@ -99,6 +107,26 @@ func parseOption(line string) (string, string, error) {
 		return "", "", fmt.Errorf("expected option assignment")
 	}
 	return strings.TrimSpace(parts[0]), strings.Trim(strings.TrimSpace(parts[1]), "\""), nil
+}
+
+func parseImport(line string) (Import, error) {
+	line = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(line, "import ")), ";")
+	if !strings.HasPrefix(line, `"`) {
+		return Import{}, fmt.Errorf("import path must be quoted")
+	}
+	end := strings.Index(line[1:], `"`)
+	if end < 0 {
+		return Import{}, fmt.Errorf("import path must be quoted")
+	}
+	path := line[1 : end+1]
+	alias := strings.TrimSpace(line[end+2:])
+	if path == "" || alias == "" {
+		return Import{}, fmt.Errorf("import must use import \"path\" alias")
+	}
+	if strings.Contains(alias, " ") || strings.Contains(alias, "\t") {
+		return Import{}, fmt.Errorf("import alias must be a single identifier")
+	}
+	return Import{Path: path, Alias: alias}, nil
 }
 
 func parseBlockHeader(line string) (string, string, bool) {
@@ -354,6 +382,13 @@ func parseCube(name string, body []string) (Cube, error) {
 			cube.Uses = append(cube.Uses, strings.TrimSpace(strings.TrimPrefix(line, "uses ")))
 		case strings.HasPrefix(line, "error "):
 			cube.Errors = append(cube.Errors, strings.TrimSpace(strings.TrimPrefix(line, "error ")))
+		case strings.HasPrefix(line, "on_fail "):
+			target := strings.TrimSpace(strings.TrimPrefix(line, "on_fail "))
+			target = strings.TrimSpace(strings.TrimPrefix(target, "->"))
+			if target == "" {
+				return Cube{}, fmt.Errorf("cube %s on_fail target is required", name)
+			}
+			cube.OnFail = target
 		case line == "retry {":
 			retry, nextIndex, err := parseRetryPolicy(body, index)
 			if err != nil {
@@ -468,13 +503,6 @@ func parseFlow(name string, body []string) (Flow, error) {
 			}
 			flow.Steps = append(flow.Steps, step)
 			index = nextIndex
-		case strings.HasPrefix(line, "if "):
-			step, nextIndex, err := parseIfFlowStep(body, index)
-			if err != nil {
-				return Flow{}, err
-			}
-			flow.Steps = append(flow.Steps, step)
-			index = nextIndex
 		case strings.HasPrefix(line, "returns "):
 			flow.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
 		default:
@@ -504,46 +532,6 @@ func parseExclusiveFlowStep(body []string, index int) (FlowStep, int, error) {
 		step.Routes = append(step.Routes, route)
 	}
 	return FlowStep{}, index, fmt.Errorf("exclusive gateway %s is unterminated", name)
-}
-
-func parseIfFlowStep(body []string, index int) (FlowStep, int, error) {
-	header := strings.TrimSpace(body[index])
-	condition := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(header, "if "), "{"))
-	if condition == "" {
-		return FlowStep{}, index, fmt.Errorf("if requires a condition")
-	}
-	step := FlowStep{Name: fmt.Sprintf("if_%d", index+1), Kind: "exclusive_gateway"}
-	index++
-	if index >= len(body) {
-		return FlowStep{}, index, fmt.Errorf("if is unterminated")
-	}
-	line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
-	ifRoute, err := parseArrowRoute(line)
-	if err != nil {
-		return FlowStep{}, index, err
-	}
-	ifRoute.Condition = condition
-	step.Routes = append(step.Routes, ifRoute)
-	index++
-	if index >= len(body) || strings.TrimSpace(body[index]) != "} else {" {
-		return FlowStep{}, index, fmt.Errorf("if must use '} else {' with a default route")
-	}
-	index++
-	if index >= len(body) {
-		return FlowStep{}, index, fmt.Errorf("else is unterminated")
-	}
-	elseLine := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
-	elseRoute, err := parseArrowRoute(elseLine)
-	if err != nil {
-		return FlowStep{}, index, err
-	}
-	elseRoute.IsDefault = true
-	step.Routes = append(step.Routes, elseRoute)
-	index++
-	if index >= len(body) || strings.TrimSpace(body[index]) != "}" {
-		return FlowStep{}, index, fmt.Errorf("else block is unterminated")
-	}
-	return step, index, nil
 }
 
 func parseRouteLine(line string) (FlowRoute, error) {

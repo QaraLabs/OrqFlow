@@ -13,13 +13,10 @@ import (
 
 type WorkflowDefinition struct {
 	Name        string      `json:"name"`
-	Version     string      `json:"version"`
 	Description string      `json:"description,omitempty"`
 	Entry       EntrySpec   `json:"entry"`
 	Blocks      []BlockSpec `json:"blocks"`
 }
-
-const defaultWorkflowVersion = "v1.0.0"
 
 type BlockKind string
 
@@ -68,6 +65,7 @@ type BlockSpec struct {
 	Topic       string         `json:"topic,omitempty"`
 	Duration    string         `json:"duration,omitempty"`
 	Retry       *RetryPolicy   `json:"retry,omitempty"`
+	FailTarget  string         `json:"failTarget,omitempty"`
 	Layout      *BlockLayout   `json:"layout,omitempty"`
 	Color       BlockColor     `json:"color,omitempty"`
 	Gateway     *GatewaySpec   `json:"gateway,omitempty"`
@@ -105,11 +103,24 @@ type EdgeLayout struct {
 }
 
 func LoadDefinitionFile(path string) (WorkflowDefinition, string, error) {
+	definition, source, _, err := LoadDefinitionFileWithMetadata(path)
+	return definition, source, err
+}
+
+func LoadDefinitionFileWithMetadata(path string) (WorkflowDefinition, string, SourceMetadata, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return WorkflowDefinition{}, "", err
+		return WorkflowDefinition{}, "", SourceMetadata{}, err
 	}
-	return LoadDefinitionBytes(content, path)
+	doc, files, err := orqcontract.ResolveFile(path)
+	if err != nil {
+		return WorkflowDefinition{}, string(content), SourceMetadataForFile(path, content), err
+	}
+	definition, err := LoadDefinitionFromContract(doc)
+	if err != nil {
+		return definition, string(content), SourceMetadataForResolvedFiles(path, files), err
+	}
+	return definition, string(content), SourceMetadataForResolvedFiles(path, files), nil
 }
 
 func LoadDefinitionBytes(content []byte, _ ...string) (WorkflowDefinition, string, error) {
@@ -121,18 +132,26 @@ func LoadDefinitionFromContractBytes(content []byte) (WorkflowDefinition, string
 	if err != nil {
 		return WorkflowDefinition{}, string(content), err
 	}
+	definition, err := LoadDefinitionFromContract(doc)
+	if err != nil {
+		return definition, string(content), err
+	}
+	return definition, string(content), nil
+}
+
+func LoadDefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, error) {
 	if err := orqcontract.Validate(doc); err != nil {
-		return WorkflowDefinition{}, string(content), err
+		return WorkflowDefinition{}, err
 	}
 	definition, err := DefinitionFromContract(doc)
 	if err != nil {
-		return WorkflowDefinition{}, string(content), err
+		return WorkflowDefinition{}, err
 	}
 	issues := ValidateDefinition(definition)
 	if len(issues) > 0 {
-		return definition, string(content), ValidationErrors{Issues: issues}
+		return definition, ValidationErrors{Issues: issues}
 	}
-	return definition, string(content), nil
+	return definition, nil
 }
 
 func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, error) {
@@ -142,7 +161,6 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 	flow := doc.Flows[0]
 	definition := WorkflowDefinition{
 		Name:        flow.Name,
-		Version:     defaultWorkflowVersion,
 		Description: fmt.Sprintf("Runtime flow generated from %s", doc.Package),
 		Entry:       entryFromContract(doc, flow),
 	}
@@ -195,7 +213,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 			continue
 		default:
 			cube := cubeByName(doc, step.Cube)
-			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: kebab(step.Cube), Retry: retryFromContract(cube.Retry), Color: color, Deprecated: cube.Deprecated})
+			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: kebab(step.Cube), Retry: retryFromContract(cube.Retry), FailTarget: kebab(cube.OnFail), Color: color, Deprecated: cube.Deprecated})
 		}
 		if step.Next != "" {
 			blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, annotatedEdge(id, kebab(step.Next), step.Note))
@@ -407,12 +425,6 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 	if definition.Name == "" {
 		issues = append(issues, issue("missing_name", "name", "", "workflow name is required", "set the root name field"))
 	}
-	if definition.Version == "" {
-		issues = append(issues, issue("missing_version", "version", "", "workflow version is required", "set version to vX.Y.Z"))
-	}
-	if !isBaseVersion(definition.Version) {
-		issues = append(issues, issue("invalid_version", "version", definition.Version, "workflow version must use format vX.Y.Z", "use versions like v1.0.0"))
-	}
 	if len(definition.Blocks) == 0 {
 		issues = append(issues, issue("missing_blocks", "blocks", "", "workflow requires at least start and finish blocks", "add start and finish blocks"))
 		return issues
@@ -505,6 +517,11 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 
 	edgeIDs := map[string]bool{}
 	for _, block := range definition.Blocks {
+		if block.FailTarget != "" {
+			if _, ok := blocks[block.FailTarget]; !ok {
+				issues = append(issues, issue("missing_fail_target", "blocks."+block.ID+".failTarget", block.FailTarget, fmt.Sprintf("block %q fail target %q does not exist", block.ID, block.FailTarget), "point failTarget to an existing block id"))
+			}
+		}
 		for edgeIndex, outgoing := range block.Outgoing {
 			path := fmt.Sprintf("blocks.%s.outgoing[%d]", block.ID, edgeIndex)
 			if outgoing.ID == "" {

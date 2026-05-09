@@ -12,11 +12,15 @@ func Validate(doc *Document) error {
 	if doc.Package == "" {
 		return fmt.Errorf("package is required")
 	}
-	if doc.Options["sdk"] == "" {
-		return fmt.Errorf("option sdk is required")
-	}
-	if doc.Options["sdk"] != "go" {
-		return fmt.Errorf("unsupported sdk %q", doc.Options["sdk"])
+	imports := map[string]struct{}{}
+	for _, item := range doc.Imports {
+		if item.Path == "" || item.Alias == "" {
+			return fmt.Errorf("import must declare path and alias")
+		}
+		if _, ok := imports[item.Alias]; ok {
+			return fmt.Errorf("import alias %s is declared more than once", item.Alias)
+		}
+		imports[item.Alias] = struct{}{}
 	}
 	types := map[string]string{}
 	for _, alias := range doc.Aliases {
@@ -28,11 +32,21 @@ func Validate(doc *Document) error {
 		if err := addType(types, st.Name, string(st.Kind)); err != nil {
 			return err
 		}
+	}
+	for _, enum := range doc.Enums {
+		if err := addType(types, enum.Name, "enum"); err != nil {
+			return err
+		}
+	}
+	for _, st := range doc.Structs {
 		seenTags := map[int]string{}
 		seenFields := map[string]struct{}{}
 		for _, field := range st.Fields {
 			if field.Name == "" || field.Type.Name == "" {
 				return fmt.Errorf("%s has incomplete field", st.Name)
+			}
+			if err := validateTypeRef(field.Type, types, imports); err != nil {
+				return fmt.Errorf("%s.%s: %w", st.Name, field.Name, err)
 			}
 			if field.Tag <= 0 {
 				return fmt.Errorf("%s.%s must use a positive tag", st.Name, field.Name)
@@ -50,15 +64,15 @@ func Validate(doc *Document) error {
 			if relation.Name == "" || relation.Target.Name == "" || relation.LocalField == "" || relation.RemoteType == "" || relation.RemoteField == "" {
 				return fmt.Errorf("%s has incomplete relation", st.Name)
 			}
+			if err := validateTypeRef(relation.Target, types, imports); err != nil {
+				return fmt.Errorf("relation %s.%s: %w", st.Name, relation.Name, err)
+			}
 			if _, ok := seenFields[relation.LocalField]; !ok {
 				return fmt.Errorf("relation %s.%s uses unknown local field %s", st.Name, relation.Name, relation.LocalField)
 			}
 		}
 	}
 	for _, enum := range doc.Enums {
-		if err := addType(types, enum.Name, "enum"); err != nil {
-			return err
-		}
 		if len(enum.Values) == 0 {
 			return fmt.Errorf("enum %s must contain values", enum.Name)
 		}
@@ -82,14 +96,31 @@ func Validate(doc *Document) error {
 		if receiver.Accepts == "" {
 			return fmt.Errorf("receiver %s must declare accepts", receiver.Name)
 		}
+		if err := validateNamedType(receiver.Accepts, types, imports); err != nil {
+			return fmt.Errorf("receiver %s accepts: %w", receiver.Name, err)
+		}
+		if receiver.Returns != "" {
+			if err := validateNamedType(receiver.Returns, types, imports); err != nil {
+				return fmt.Errorf("receiver %s returns: %w", receiver.Name, err)
+			}
+		}
 	}
 	for _, cube := range doc.Cubes {
 		if cube.Input == "" || cube.Output == "" {
 			return fmt.Errorf("cube %s must declare input and output", cube.Name)
 		}
+		if err := validateNamedType(cube.Input, types, imports); err != nil {
+			return fmt.Errorf("cube %s input: %w", cube.Name, err)
+		}
+		if err := validateNamedType(cube.Output, types, imports); err != nil {
+			return fmt.Errorf("cube %s output: %w", cube.Name, err)
+		}
 		if cube.Retry != nil && cube.Retry.MaxAttempts < 1 {
 			return fmt.Errorf("cube %s retry max_attempts must be at least 1", cube.Name)
 		}
+	}
+	if err := validateFlows(doc, types, imports); err != nil {
+		return err
 	}
 	flows := map[string]struct{}{}
 	for _, flow := range doc.Flows {
@@ -116,6 +147,102 @@ func Validate(doc *Document) error {
 		}
 	}
 	return nil
+}
+
+func validateFlows(doc *Document, types map[string]string, imports map[string]struct{}) error {
+	receivers := map[string]Receiver{}
+	for _, receiver := range doc.Receivers {
+		receivers[receiver.Name] = receiver
+	}
+	cubes := map[string]Cube{}
+	for _, cube := range doc.Cubes {
+		cubes[cube.Name] = cube
+	}
+	for _, flow := range doc.Flows {
+		entry, ok := receivers[flow.Receiver]
+		if !ok {
+			return fmt.Errorf("flow %s references unknown entry receiver %s", flow.Name, flow.Receiver)
+		}
+		current := entry.Accepts
+		for _, step := range flow.Steps {
+			switch step.Kind {
+			case "service":
+				cube, ok := cubes[step.Cube]
+				if !ok && !isQualifiedWithKnownImport(step.Cube, imports) {
+					return fmt.Errorf("flow %s step %s references unknown cube %s", flow.Name, step.Name, step.Cube)
+				}
+				if ok {
+					if cube.Input != current {
+						return fmt.Errorf("flow %s step %s input %s does not match current type %s", flow.Name, step.Name, cube.Input, current)
+					}
+					current = cube.Output
+				}
+			case "receive":
+				receiver, ok := receivers[step.Receiver]
+				if !ok && !isQualifiedWithKnownImport(step.Receiver, imports) {
+					return fmt.Errorf("flow %s receive %s references unknown receiver %s", flow.Name, step.Name, step.Receiver)
+				}
+				if ok {
+					current = receiver.Accepts
+				}
+			case "task", "timer", "kill", "finish", "exclusive_gateway":
+			default:
+				return fmt.Errorf("flow %s step %s has unsupported kind %s", flow.Name, step.Name, step.Kind)
+			}
+		}
+	}
+	_ = types
+	return nil
+}
+
+func validateTypeRef(ref TypeRef, types map[string]string, imports map[string]struct{}) error {
+	return validateNamedType(ref.Name, types, imports)
+}
+
+func validateNamedType(name string, types map[string]string, imports map[string]struct{}) error {
+	if name == "" {
+		return fmt.Errorf("type is required")
+	}
+	if isScalarType(name) {
+		return nil
+	}
+	if _, ok := types[name]; ok {
+		return nil
+	}
+	if isQualifiedWithKnownImport(name, imports) {
+		return nil
+	}
+	return fmt.Errorf("unknown type %s", name)
+}
+
+func isQualifiedWithKnownImport(name string, imports map[string]struct{}) bool {
+	alias, _, ok := splitQualifiedName(name)
+	if !ok {
+		return false
+	}
+	_, known := imports[alias]
+	return known
+}
+
+func splitQualifiedName(name string) (string, string, bool) {
+	for index, r := range name {
+		if r == '.' {
+			if index == 0 || index == len(name)-1 {
+				return "", "", false
+			}
+			return name[:index], name[index+1:], true
+		}
+	}
+	return "", "", false
+}
+
+func isScalarType(name string) bool {
+	switch name {
+	case "string", "bool", "int", "int32", "int64", "uint", "uint32", "uint64", "float32", "float64", "decimal", "bytes":
+		return true
+	default:
+		return false
+	}
 }
 
 func addType(types map[string]string, name, kind string) error {

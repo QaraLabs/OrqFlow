@@ -46,8 +46,8 @@ task modeler            # local workflow layout editor
 task validate           # validate local workflow.orq
 task clean APPROVE=y    # remove local runtime/Postgres/build artifacts
 task example APPROVE=y  # recreate and run the bundled example
-task demo               # drive runtime, operator, and version-pinning flows
-task version-demo       # create pinned requests across two workflow versions
+task demo               # drive runtime, operator, and commit-pinning flows
+task commit-demo       # create pinned requests across two workflow commits
 task stop               # stop local OrqFlow processes (alias: task kill)
 ```
 
@@ -75,10 +75,10 @@ The committed example lives in `examples/orders-mini`:
 - Generated gRPC, HTTP gateway, and Swagger artifacts: `examples/orders-mini/gen/ordersv1/rpc`
 - Receiver backend: `examples/orders-mini/backend.go`
 - API demo driver: `examples/orders-mini/cmd/run-demo`
-- Version pinning demo driver: `examples/orders-mini/cmd/version-demo`
+- Commit pinning demo driver: `examples/orders-mini/cmd/version-demo`
 
 Regenerate it with `task generate`, `task build`, or `task example APPROVE=y`.
-After the example is running, `task demo` covers the runtime/operator flow and then runs the version-pinning demo. `task version-demo` can be used alone to create one request that waits on the receiver, update the local root `workflow.orq`, wait for the runtime to publish the next effective version, and create a second request pinned to the new version.
+After the example is running, `task demo` covers the runtime/operator flow and then runs the commit-pinning demo. `task commit-demo` can be used alone to create one request that waits on the receiver, update the local root `workflow.orq`, wait for the runtime to publish the next effective commit, and create a second request pinned to the new commit.
 
 ## Local Runtime Files
 

@@ -17,12 +17,12 @@ const (
 )
 
 type SearchInput struct {
-	Tab             string
-	WorkflowVersion string
-	RequestSearch   string
-	ExecutionSearch string
-	Page            int
-	PageSize        int
+	Tab                string
+	WorkflowCommitHash string
+	RequestSearch      string
+	ExecutionSearch    string
+	Page               int
+	PageSize           int
 }
 
 type RequestsPage struct {
@@ -42,7 +42,7 @@ func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
 	requestSearch := strings.TrimSpace(strings.ToLower(input.RequestSearch))
 	executionSearch := strings.TrimSpace(strings.ToLower(input.ExecutionSearch))
 	filtered := lo.Filter(items, func(item workflow.Request, _ int) bool {
-		return MatchesVersion(item, input.WorkflowVersion) && MatchesTab(item, input.Tab) && MatchesSearch(item, requestSearch, executionSearch)
+		return MatchesCommit(item, input.WorkflowCommitHash) && MatchesTab(item, input.Tab) && MatchesSearch(item, requestSearch, executionSearch)
 	})
 	sort.SliceStable(filtered, func(i, j int) bool {
 		return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
@@ -59,9 +59,9 @@ func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
 	return RequestsPage{Items: filtered[start:end], Total: len(filtered), Page: page, PageSize: pageSize}
 }
 
-func MatchesVersion(request workflow.Request, version string) bool {
-	version = strings.TrimSpace(version)
-	return version == "" || version == "all" || request.WorkflowVersion == version
+func MatchesCommit(request workflow.Request, commitHash string) bool {
+	commitHash = strings.TrimSpace(commitHash)
+	return commitHash == "" || commitHash == "all" || request.WorkflowCommitHash == commitHash
 }
 
 func MatchesTab(request workflow.Request, tab string) bool {
@@ -132,7 +132,7 @@ func BusinessKey(request workflow.Request) string {
 }
 
 func IsTerminal(request workflow.Request) bool {
-	return request.Status == workflow.RequestStatusCompleted || request.Status == workflow.RequestStatusCancelled
+	return request.Status == workflow.RequestStatusCompleted || request.Status == workflow.RequestStatusCancelled || request.Status == workflow.RequestStatusFailed
 }
 
 func ParsePositiveInt(value string, fallback int) int {

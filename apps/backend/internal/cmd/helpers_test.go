@@ -242,7 +242,6 @@ func validWorkflowSource() string {
 	return `syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
-option sdk = "go";
 
 command CreateOrder {
   customer_id: string = 1;

@@ -16,7 +16,7 @@ import (
 )
 
 type TopicExecutor interface {
-	Execute(ctx context.Context, version WorkflowVersion, request Request, execution ExecutionState, block BlockSpec) (map[string]any, error)
+	Execute(ctx context.Context, version WorkflowSnapshot, request Request, execution ExecutionState, block BlockSpec) (map[string]any, error)
 	Topics(definition WorkflowDefinition) []string
 }
 
@@ -32,10 +32,9 @@ type Service struct {
 }
 
 const (
-	activeWorkflowContractVersion = 1
-	initialRequestRevision        = 1
-	requestEventHistoryLimit      = 100
-	runtimeRecentEventLimit       = 50
+	initialRequestRevision   = 1
+	requestEventHistoryLimit = 100
+	runtimeRecentEventLimit  = 50
 )
 
 type OperatorActionType string
@@ -86,27 +85,28 @@ func (s *Service) StopMock(ctx context.Context) error {
 	return s.stopMockFn(ctx)
 }
 
-func (s *Service) Bootstrap(ctx context.Context, definition WorkflowDefinition, sourceContract string) error {
-	version, err := buildVersion(definition, sourceContract, activeWorkflowContractVersion, WorkflowVersionLifecycleActive)
+func (s *Service) Bootstrap(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) error {
+	snapshot, err := buildSnapshot(definition, sourceContract, source, 1, WorkflowSnapshotLifecycleActive)
 	if err != nil {
 		return err
 	}
 	watcher := WatcherStatus{
-		ObservedAt:       time.Now().UTC(),
-		Healthy:          true,
-		SourceVersion:    definition.Version,
-		EffectiveVersion: version.Version,
-		ContractVersion:  version.ContractVersion,
+		ObservedAt:      time.Now().UTC(),
+		Healthy:         true,
+		CommitHash:      snapshot.CommitHash,
+		ShortCommitHash: snapshot.ShortCommitHash,
+		SourceRef:       snapshot.SourceRef,
+		SourceGraphHash: snapshot.SourceGraphHash,
 	}
-	return s.repo.Bootstrap(ctx, version, watcher)
+	return s.repo.Bootstrap(ctx, snapshot, watcher)
 }
 
 func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, correlationID string) (Request, error) {
-	version, err := s.repo.ActiveVersion(ctx)
+	snapshot, err := s.repo.ActiveSnapshot(ctx)
 	if err != nil {
 		return Request{}, err
 	}
-	if issues := ValidatePayload(version.Definition.Entry.Schema, payload); len(issues) > 0 {
+	if issues := ValidatePayload(snapshot.Definition.Entry.Schema, payload); len(issues) > 0 {
 		return Request{}, ValidationErrors{Issues: issues}
 	}
 	for key := range payload {
@@ -117,7 +117,7 @@ func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, cor
 	now := time.Now().UTC()
 	requestID := uuid.NewString()
 	executionID := uuid.NewString()
-	start := version.Definition.StartBlock()
+	start := snapshot.Definition.StartBlock()
 	blocks := map[string]BlockState{
 		start.ID: {
 			BlockID:     start.ID,
@@ -128,15 +128,18 @@ func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, cor
 	}
 	contextState := maps.Clone(payload)
 	SetSystemValue(contextState, "request.requestId", requestID)
-	SetSystemValue(contextState, "workflow.version", version.Version)
-	SetSystemValue(contextState, "workflow.sourceVersion", version.SourceVersion)
+	SetSystemValue(contextState, "workflow.commitHash", snapshot.CommitHash)
+	SetSystemValue(contextState, "workflow.shortCommitHash", snapshot.ShortCommitHash)
+	SetSystemValue(contextState, "workflow.sourceRef", snapshot.SourceRef)
 	request := Request{
-		RequestID:       requestID,
-		WorkflowName:    version.Definition.Name,
-		WorkflowVersion: version.Version,
-		Status:          RequestStatusActive,
-		Context:         contextState,
-		Blocks:          blocks,
+		RequestID:               requestID,
+		WorkflowName:            snapshot.Definition.Name,
+		WorkflowCommitHash:      snapshot.CommitHash,
+		WorkflowShortCommitHash: snapshot.ShortCommitHash,
+		WorkflowSourceRef:       snapshot.SourceRef,
+		Status:                  RequestStatusActive,
+		Context:                 contextState,
+		Blocks:                  blocks,
 		ActiveExecutions: []ExecutionState{{
 			ExecutionID: executionID,
 			BlockID:     start.ID,
@@ -148,7 +151,7 @@ func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, cor
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	events := []RequestEvent{NewEvent(requestID, executionID, "request_created", "request created on active workflow", map[string]any{"workflowVersion": version.Version}, correlationID)}
+	events := []RequestEvent{NewEvent(requestID, executionID, "request_created", "request created on active workflow", map[string]any{"workflowCommitHash": snapshot.CommitHash}, correlationID)}
 	events = append(events, NewEvent(requestID, executionID, "step_activated", "start block activated", map[string]any{"blockId": start.ID}, correlationID))
 	if err := s.repo.CreateRequest(ctx, request, events); err != nil {
 		return Request{}, err
@@ -170,7 +173,7 @@ func (s *Service) ListRequests(ctx context.Context, includeCompleted bool) ([]Re
 }
 
 func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
-	activeVersion, err := s.repo.ActiveVersion(ctx)
+	activeSnapshot, err := s.repo.ActiveSnapshot(ctx)
 	if err != nil {
 		return RuntimeSummary{}, err
 	}
@@ -187,7 +190,7 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 		switch request.Status {
 		case RequestStatusActive:
 			activeCount++
-		case RequestStatusCompleted:
+		case RequestStatusCompleted, RequestStatusFailed:
 			completedCount++
 		case RequestStatusIncidentRestartable:
 			incidentCount++
@@ -207,12 +210,12 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 		ActiveRequests:     activeCount,
 		CompletedRequests:  completedCount,
 		IncidentRequests:   incidentCount,
-		MockTopics:         s.executor.Topics(activeVersion.Definition),
+		MockTopics:         s.executor.Topics(activeSnapshot.Definition),
 		MockEnabled:        mockState.Enabled,
 		MockState:          mockState,
 		RecentEvents:       recentEvents,
 		RecentLogs:         recentLogs,
-		WorkflowDefinition: activeVersion.Definition,
+		WorkflowDefinition: activeSnapshot.Definition,
 		WorkflowValidation: watcher.ValidationIssues,
 	}, nil
 }
@@ -226,7 +229,7 @@ func (s *Service) HandleReceive(ctx context.Context, requestID, executionID, top
 	if err != nil {
 		return Request{}, err
 	}
-	if request.Status == RequestStatusCancelled || request.Status == RequestStatusCompleted {
+	if request.Status == RequestStatusCancelled || request.Status == RequestStatusCompleted || request.Status == RequestStatusFailed {
 		return Request{}, ErrInvalidReceiveState
 	}
 	version, err := s.workflowForRequest(ctx, request)
@@ -336,15 +339,15 @@ func (s *Service) TeleportRequest(ctx context.Context, requestID string, input T
 	if err != nil {
 		return Request{}, err
 	}
-	targetVersionID := input.TargetWorkflowVersion
-	if targetVersionID == "" {
-		targetVersionID = request.WorkflowVersion
+	targetCommitHash := input.TargetWorkflowCommitHash
+	if targetCommitHash == "" {
+		targetCommitHash = request.WorkflowCommitHash
 	}
-	version, err := s.repo.WorkflowVersion(ctx, targetVersionID)
+	snapshot, err := s.repo.WorkflowSnapshot(ctx, targetCommitHash)
 	if err != nil {
 		return Request{}, err
 	}
-	blockByID := version.Definition.BlockMap()
+	blockByID := snapshot.Definition.BlockMap()
 	block, ok := blockByID[input.TargetBlockID]
 	if !ok || block.Kind == BlockKindStart {
 		return Request{}, ErrInvalidOperator
@@ -357,16 +360,19 @@ func (s *Service) TeleportRequest(ctx context.Context, requestID string, input T
 	}
 	request.ActiveExecutions = append(request.ActiveExecutions, ExecutionState{ExecutionID: executionID, BlockID: input.TargetBlockID, Status: ExecutionStatusActive, StartedAt: now, UpdatedAt: now})
 	request.ActiveExecutions = filterActiveExecutions(request.ActiveExecutions)
-	request.WorkflowName = version.Definition.Name
-	request.WorkflowVersion = version.Version
+	request.WorkflowName = snapshot.Definition.Name
+	request.WorkflowCommitHash = snapshot.CommitHash
+	request.WorkflowShortCommitHash = snapshot.ShortCommitHash
+	request.WorkflowSourceRef = snapshot.SourceRef
 	request.Status = RequestStatusActive
 	request.Incident = nil
-	SetSystemValue(request.Context, "workflow.version", version.Version)
-	SetSystemValue(request.Context, "workflow.sourceVersion", version.SourceVersion)
+	SetSystemValue(request.Context, "workflow.commitHash", snapshot.CommitHash)
+	SetSystemValue(request.Context, "workflow.shortCommitHash", snapshot.ShortCommitHash)
+	SetSystemValue(request.Context, "workflow.sourceRef", snapshot.SourceRef)
 	request.Blocks[input.TargetBlockID] = BlockState{BlockID: input.TargetBlockID, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: ptr(now)}
 	request.Revision++
 	request.UpdatedAt = now
-	events := []RequestEvent{NewEvent(requestID, executionID, requestTeleportedEventType, "operator teleported request", map[string]any{"targetWorkflowVersion": version.Version, "targetBlockId": input.TargetBlockID}, correlationID)}
+	events := []RequestEvent{NewEvent(requestID, executionID, requestTeleportedEventType, "operator teleported request", map[string]any{"targetWorkflowCommitHash": snapshot.CommitHash, "targetBlockId": input.TargetBlockID}, correlationID)}
 	if err := s.repo.UpdateRequest(ctx, request, events, request.Revision-1); err != nil {
 		return Request{}, err
 	}
@@ -374,21 +380,21 @@ func (s *Service) TeleportRequest(ctx context.Context, requestID string, input T
 }
 
 func (s *Service) TopicUsages(ctx context.Context) ([]TopicUsage, error) {
-	activeVersion, err := s.repo.ActiveVersion(ctx)
+	activeSnapshot, err := s.repo.ActiveSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	usages := topicDeclarations(activeVersion.SourceContract)
+	usages := topicDeclarations(activeSnapshot.SourceContract)
 	requests, err := s.repo.ListRequests(ctx, false)
 	if err != nil {
 		return nil, err
 	}
 	for _, request := range requests {
-		version, err := s.repo.WorkflowVersion(ctx, request.WorkflowVersion)
+		snapshot, err := s.repo.WorkflowSnapshot(ctx, request.WorkflowCommitHash)
 		if err != nil {
 			return nil, err
 		}
-		blocks := version.Definition.BlockMap()
+		blocks := snapshot.Definition.BlockMap()
 		for _, execution := range request.ActiveExecutions {
 			block := blocks[execution.BlockID]
 			if block.Topic == "" {
@@ -402,43 +408,44 @@ func (s *Service) TopicUsages(ctx context.Context) ([]TopicUsage, error) {
 			if execution.Status == ExecutionStatusWaiting {
 				usage.WaitingRequests++
 			}
-			usage.WorkflowVersions = appendUnique(usage.WorkflowVersions, request.WorkflowVersion)
+			usage.WorkflowCommitHashes = appendUnique(usage.WorkflowCommitHashes, request.WorkflowCommitHash)
 			usages[block.Topic] = usage
 		}
 	}
 	items := make([]TopicUsage, 0, len(usages))
 	for _, usage := range usages {
 		usage.SafeToRemove = usage.ActiveRequests == 0
-		sort.Strings(usage.WorkflowVersions)
+		sort.Strings(usage.WorkflowCommitHashes)
 		items = append(items, usage)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Topic < items[j].Topic })
 	return items, nil
 }
 
-func (s *Service) ActiveWorkflow(ctx context.Context) (WorkflowVersion, error) {
-	return s.repo.ActiveVersion(ctx)
+func (s *Service) ActiveWorkflow(ctx context.Context) (WorkflowSnapshot, error) {
+	return s.repo.ActiveSnapshot(ctx)
 }
 
 func (s *Service) WatcherStatus(ctx context.Context) (WatcherStatus, error) {
 	return s.repo.WatcherStatus(ctx)
 }
 
-func (s *Service) PublishWorkflow(ctx context.Context, definition WorkflowDefinition, sourceContract string) (WorkflowVersion, error) {
-	if current, err := s.repo.ActiveVersion(ctx); err == nil && current.SourceContract == sourceContract {
+func (s *Service) PublishWorkflow(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) (WorkflowSnapshot, error) {
+	source = ensureSourceMetadata(source, sourceContract)
+	if current, err := s.repo.ActiveSnapshot(ctx); err == nil && current.CommitHash == source.CommitHash && current.SourceContract == sourceContract {
 		return current, nil
 	}
-	latestRevision, err := s.repo.LatestRevision(ctx, definition.Version)
+	latestRevision, err := s.repo.LatestSnapshotRevision(ctx, source.SourceGraphHash)
 	if err != nil {
-		return WorkflowVersion{}, err
+		return WorkflowSnapshot{}, err
 	}
-	published, err := buildVersion(definition, sourceContract, latestRevision+1, WorkflowVersionLifecycleActive)
+	published, err := buildSnapshot(definition, sourceContract, source, latestRevision+1, WorkflowSnapshotLifecycleActive)
 	if err != nil {
-		return WorkflowVersion{}, err
+		return WorkflowSnapshot{}, err
 	}
-	watcher := WatcherStatus{ObservedAt: time.Now().UTC(), Healthy: true, SourceVersion: definition.Version, EffectiveVersion: published.Version, ContractVersion: published.ContractVersion}
-	if err := s.repo.PublishVersion(ctx, published, watcher); err != nil {
-		return WorkflowVersion{}, err
+	watcher := WatcherStatus{ObservedAt: time.Now().UTC(), Healthy: true, CommitHash: published.CommitHash, ShortCommitHash: published.ShortCommitHash, SourceRef: published.SourceRef, SourceGraphHash: published.SourceGraphHash}
+	if err := s.repo.PublishSnapshot(ctx, published, watcher); err != nil {
+		return WorkflowSnapshot{}, err
 	}
 	return published, nil
 }
@@ -514,6 +521,7 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 			request.ActiveExecutions[idx].Attempts++
 			mutations, execErr := s.executor.Execute(ctx, version, request, execution, block)
 			if execErr != nil {
+				failMessage, isFail := failReason(execErr)
 				if retryAt, ok := nextRetryAt(block, request.ActiveExecutions[idx].Attempts, now); ok {
 					current.Status = BlockRuntimeStatusWaiting
 					current.LastError = execErr.Error()
@@ -523,6 +531,23 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 					request.ActiveExecutions[idx].WakeUpAt = &retryAt
 					request.ActiveExecutions[idx].UpdatedAt = now
 					events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "service_topic_retry_scheduled", "service topic retry scheduled", map[string]any{"blockId": block.ID, "topic": block.Topic, "attempt": request.ActiveExecutions[idx].Attempts, "retryAt": retryAt}, ""))
+					continue
+				}
+				if isFail {
+					current.LastError = failMessage
+					request.Blocks[block.ID] = current
+					if block.FailTarget != "" {
+						current.Status = BlockRuntimeStatusCompleted
+						current.CompletedAt = ptr(now)
+						request.Blocks[block.ID] = current
+						activateExecution(&request, idx, block.FailTarget, execution.ExecutionID, now)
+						events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "service_topic_failed", "service topic failed and routed to on_fail target", map[string]any{"blockId": block.ID, "topic": block.Topic, "error": failMessage, "to": block.FailTarget}, ""))
+						events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "step_activated", fmt.Sprintf("block %s activated", block.FailTarget), map[string]any{"blockId": block.FailTarget}, ""))
+						continue
+					}
+					request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+					request.Status = RequestStatusFailed
+					events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "request_failed", "service topic failed", map[string]any{"blockId": block.ID, "topic": block.Topic, "error": failMessage}, ""))
 					continue
 				}
 				current.LastError = execErr.Error()
@@ -668,13 +693,29 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 	return nil
 }
 
-func buildVersion(definition WorkflowDefinition, sourceContract string, revision int, lifecycle WorkflowVersionLifecycle) (WorkflowVersion, error) {
-	effective, err := ParseEffectiveVersion(definition.Version, revision)
-	if err != nil {
-		return WorkflowVersion{}, err
-	}
+func buildSnapshot(definition WorkflowDefinition, sourceContract string, source SourceMetadata, revision int, lifecycle WorkflowSnapshotLifecycle) (WorkflowSnapshot, error) {
+	source = ensureSourceMetadata(source, sourceContract)
 	now := time.Now().UTC()
-	return WorkflowVersion{Version: effective, SourceVersion: definition.Version, Revision: revision, Lifecycle: lifecycle, Definition: definition, SourceContract: sourceContract, PublishedAt: now, ContractVersion: effective, LastContractUpdatedAt: now}, nil
+	return WorkflowSnapshot{
+		CommitHash:            source.CommitHash,
+		ShortCommitHash:       source.ShortCommitHash,
+		SourceRef:             source.SourceRef,
+		SourceGraphHash:       source.SourceGraphHash,
+		SourceGraph:           source.SourceGraph,
+		Revision:              revision,
+		Lifecycle:             lifecycle,
+		Definition:            definition,
+		SourceContract:        sourceContract,
+		PublishedAt:           now,
+		LastContractUpdatedAt: now,
+	}, nil
+}
+
+func ensureSourceMetadata(source SourceMetadata, sourceContract string) SourceMetadata {
+	if source.CommitHash != "" && source.ShortCommitHash != "" && source.SourceGraphHash != "" {
+		return source
+	}
+	return SourceMetadataForContent([]byte(sourceContract))
 }
 
 func (s *Service) lock(requestID string) *sync.Mutex {
@@ -763,8 +804,8 @@ func selectExclusiveOutgoing(block BlockSpec, context map[string]any) (FlowEdgeS
 	return FlowEdgeSpec{}, fmt.Errorf("exclusive gateway %s has no default route", block.ID)
 }
 
-func (s *Service) workflowForRequest(ctx context.Context, request Request) (WorkflowVersion, error) {
-	return s.repo.WorkflowVersion(ctx, request.WorkflowVersion)
+func (s *Service) workflowForRequest(ctx context.Context, request Request) (WorkflowSnapshot, error) {
+	return s.repo.WorkflowSnapshot(ctx, request.WorkflowCommitHash)
 }
 
 func topicDeclarations(sourceContract string) map[string]TopicUsage {

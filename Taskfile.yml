@@ -242,16 +242,23 @@ tasks:
       - pnpm run example
 
   demo:
-    desc: Drive the bundled example and workflow version demo through the HTTP API
+    desc: Drive the bundled example and workflow commit demo through the HTTP API
     cmds:
       - go run ./examples/orders-mini/cmd/run-demo
-      - echo 'Running workflow version pinning demo.'
+      - echo 'Running workflow commit pinning demo.'
       - go run ./examples/orders-mini/cmd/version-demo
 
-  version-demo:
-    desc: Create requests across two active workflow versions in the running example
+  commit-demo:
+    desc: Create requests across two active workflow commits in the running example
     cmds:
       - go run ./examples/orders-mini/cmd/version-demo {{.CLI_ARGS}}
+
+  version-demo:
+    desc: Alias for commit-demo
+    cmds:
+      - task: commit-demo
+        vars:
+          CLI_ARGS: "{{.CLI_ARGS}}"
 
   # Cleanup
 

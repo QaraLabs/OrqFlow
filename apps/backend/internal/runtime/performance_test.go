@@ -121,8 +121,7 @@ func benchmarkService(tb testing.TB) *Service {
 
 func benchmarkDefinition() WorkflowDefinition {
 	definition := WorkflowDefinition{
-		Name:    "BenchmarkFlow",
-		Version: "v1.0.0",
+		Name: "BenchmarkFlow",
 		Entry: EntrySpec{Schema: map[string]any{
 			workflow.SchemaKeyType:     string(workflow.SchemaTypeObject),
 			workflow.SchemaKeyRequired: []any{"customer_id", "items"},
@@ -156,7 +155,7 @@ func (e errString) Error() string {
 	return string(e)
 }
 
-func (noopExecutor) Execute(context.Context, WorkflowVersion, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+func (noopExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
 	return nil, nil
 }
 
@@ -171,29 +170,30 @@ func (noopExecutor) Topics(definition WorkflowDefinition) []string {
 }
 
 type benchmarkRepo struct {
-	mu            sync.Mutex
-	activeVersion string
-	versions      map[string]WorkflowVersion
-	watcher       WatcherStatus
-	requests      map[string]Request
-	events        []RequestEvent
+	mu           sync.Mutex
+	activeCommit string
+	snapshots    map[string]WorkflowSnapshot
+	watcher      WatcherStatus
+	requests     map[string]Request
+	events       []RequestEvent
 }
 
 func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRepo {
 	tb.Helper()
-	version, err := buildVersion(definition, "benchmark", activeWorkflowContractVersion, WorkflowVersionLifecycleActive)
+	source := SourceMetadataForContent([]byte("benchmark"))
+	snapshot, err := buildSnapshot(definition, "benchmark", source, 1, WorkflowSnapshotLifecycleActive)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	return &benchmarkRepo{
-		activeVersion: version.Version,
-		versions:      map[string]WorkflowVersion{version.Version: version},
-		watcher:       WatcherStatus{ObservedAt: time.Now().UTC(), Healthy: true, SourceVersion: definition.Version, EffectiveVersion: version.Version},
-		requests:      map[string]Request{},
+		activeCommit: snapshot.CommitHash,
+		snapshots:    map[string]WorkflowSnapshot{snapshot.CommitHash: snapshot},
+		watcher:      WatcherStatus{ObservedAt: time.Now().UTC(), Healthy: true, CommitHash: snapshot.CommitHash, ShortCommitHash: snapshot.ShortCommitHash, SourceRef: snapshot.SourceRef, SourceGraphHash: snapshot.SourceGraphHash},
+		requests:     map[string]Request{},
 	}
 }
 
-func (r *benchmarkRepo) Bootstrap(context.Context, WorkflowVersion, WatcherStatus) error { return nil }
+func (r *benchmarkRepo) Bootstrap(context.Context, WorkflowSnapshot, WatcherStatus) error { return nil }
 
 func (r *benchmarkRepo) ListRequests(_ context.Context, includeCompleted bool) ([]Request, error) {
 	r.mu.Lock()
@@ -265,42 +265,42 @@ func (r *benchmarkRepo) ListRecentEvents(_ context.Context, limit int) ([]Reques
 	return items, nil
 }
 
-func (r *benchmarkRepo) PublishVersion(_ context.Context, version WorkflowVersion, watcher WatcherStatus) error {
+func (r *benchmarkRepo) PublishSnapshot(_ context.Context, snapshot WorkflowSnapshot, watcher WatcherStatus) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.versions[version.Version] = version
-	r.activeVersion = version.Version
+	r.snapshots[snapshot.CommitHash] = snapshot
+	r.activeCommit = snapshot.CommitHash
 	r.watcher = watcher
 	return nil
 }
 
-func (r *benchmarkRepo) ActiveVersion(context.Context) (WorkflowVersion, error) {
+func (r *benchmarkRepo) ActiveSnapshot(context.Context) (WorkflowSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	version, ok := r.versions[r.activeVersion]
+	snapshot, ok := r.snapshots[r.activeCommit]
 	if !ok {
-		return WorkflowVersion{}, ErrNotFound
+		return WorkflowSnapshot{}, ErrNotFound
 	}
-	return version, nil
+	return snapshot, nil
 }
 
-func (r *benchmarkRepo) WorkflowVersion(_ context.Context, versionID string) (WorkflowVersion, error) {
+func (r *benchmarkRepo) WorkflowSnapshot(_ context.Context, commitHash string) (WorkflowSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	version, ok := r.versions[versionID]
+	snapshot, ok := r.snapshots[commitHash]
 	if !ok {
-		return WorkflowVersion{}, ErrNotFound
+		return WorkflowSnapshot{}, ErrNotFound
 	}
-	return version, nil
+	return snapshot, nil
 }
 
-func (r *benchmarkRepo) LatestRevision(_ context.Context, sourceVersion string) (int, error) {
+func (r *benchmarkRepo) LatestSnapshotRevision(_ context.Context, sourceGraphHash string) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	latest := 0
-	for _, version := range r.versions {
-		if version.SourceVersion == sourceVersion && version.Revision > latest {
-			latest = version.Revision
+	for _, snapshot := range r.snapshots {
+		if snapshot.SourceGraphHash == sourceGraphHash && snapshot.Revision > latest {
+			latest = snapshot.Revision
 		}
 	}
 	return latest, nil

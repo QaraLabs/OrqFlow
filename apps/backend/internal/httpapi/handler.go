@@ -26,7 +26,7 @@ type workflowService interface {
 	ApplyOperatorAction(ctx context.Context, requestID string, action appruntime.OperatorAction) (workflow.Request, error)
 	TeleportRequest(ctx context.Context, requestID string, input appruntime.TeleportInput, correlationID string) (workflow.Request, error)
 	TopicUsages(ctx context.Context) ([]workflow.TopicUsage, error)
-	ActiveWorkflow(ctx context.Context) (workflow.WorkflowVersion, error)
+	ActiveWorkflow(ctx context.Context) (workflow.WorkflowSnapshot, error)
 	WatcherStatus(ctx context.Context) (workflow.WatcherStatus, error)
 }
 
@@ -79,11 +79,11 @@ func (h *Handler) healthz(w http.ResponseWriter, _ *http.Request) {
 
 func (h *Handler) readyz(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	version, versionErr := h.service.ActiveWorkflow(ctx)
+	snapshot, snapshotErr := h.service.ActiveWorkflow(ctx)
 	watcher, watcherErr := h.service.WatcherStatus(ctx)
 
-	storeOK := versionErr == nil || watcherErr == nil
-	activeWorkflowOK := versionErr == nil
+	storeOK := snapshotErr == nil || watcherErr == nil
+	activeWorkflowOK := snapshotErr == nil
 	watcherKnown := watcherErr == nil
 	watcherHealthy := watcherKnown && watcher.Healthy
 	ready := storeOK && activeWorkflowOK
@@ -107,14 +107,17 @@ func (h *Handler) readyz(w http.ResponseWriter, r *http.Request) {
 			"healthy": watcherHealthy,
 		},
 	}
-	if versionErr == nil {
-		payload["activeWorkflow"].(map[string]any)["version"] = version.Version
+	if snapshotErr == nil {
+		payload["activeWorkflow"].(map[string]any)["commitHash"] = snapshot.CommitHash
+		payload["activeWorkflow"].(map[string]any)["shortCommitHash"] = snapshot.ShortCommitHash
 	} else {
-		payload["activeWorkflow"].(map[string]any)["error"] = versionErr.Error()
+		payload["activeWorkflow"].(map[string]any)["error"] = snapshotErr.Error()
 	}
 	if watcherErr == nil {
-		payload["watcher"].(map[string]any)["sourceVersion"] = watcher.SourceVersion
-		payload["watcher"].(map[string]any)["effectiveVersion"] = watcher.EffectiveVersion
+		payload["watcher"].(map[string]any)["commitHash"] = watcher.CommitHash
+		payload["watcher"].(map[string]any)["shortCommitHash"] = watcher.ShortCommitHash
+		payload["watcher"].(map[string]any)["sourceRef"] = watcher.SourceRef
+		payload["watcher"].(map[string]any)["sourceGraphHash"] = watcher.SourceGraphHash
 		payload["watcher"].(map[string]any)["observedAt"] = watcher.ObservedAt
 		if watcher.LastError != "" {
 			payload["watcher"].(map[string]any)["lastError"] = watcher.LastError
@@ -199,8 +202,8 @@ func (h *Handler) requestByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, request)
 		return
 	}
-	if len(parts) == 5 && parts[1] == "executions" && parts[3] == "topics" && r.Method == http.MethodPost {
-		var input ReceiveTopicInput
+	if len(parts) == 5 && parts[1] == "executions" && parts[3] == "messages" && r.Method == http.MethodPost {
+		var input ReceiveMessageInput
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid receive payload"}})
 			return
@@ -258,12 +261,12 @@ func (h *Handler) operatorRequestsSearch(w http.ResponseWriter, r *http.Request)
 	}
 	query := r.URL.Query()
 	page := operator.SearchRequests(items, operator.SearchInput{
-		Tab:             query.Get("tab"),
-		WorkflowVersion: query.Get("workflowVersion"),
-		RequestSearch:   query.Get("requestSearch"),
-		ExecutionSearch: query.Get("executionSearch"),
-		Page:            operator.ParsePositiveInt(query.Get("page"), operator.DefaultPage),
-		PageSize:        operator.ParsePositiveInt(query.Get("pageSize"), operator.DefaultPageSize),
+		Tab:                query.Get("tab"),
+		WorkflowCommitHash: query.Get("workflowCommitHash"),
+		RequestSearch:      query.Get("requestSearch"),
+		ExecutionSearch:    query.Get("executionSearch"),
+		Page:               operator.ParsePositiveInt(query.Get("page"), operator.DefaultPage),
+		PageSize:           operator.ParsePositiveInt(query.Get("pageSize"), operator.DefaultPageSize),
 	})
 	writeJSON(w, http.StatusOK, page)
 }
@@ -293,7 +296,7 @@ func (h *Handler) operatorRequestByID(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid teleport payload"}})
 			return
 		}
-		request, err = h.service.TeleportRequest(r.Context(), parts[0], appruntime.TeleportInput{TargetWorkflowVersion: input.TargetWorkflowVersion, TargetBlockID: input.TargetBlockID}, correlationID(r.Context()))
+		request, err = h.service.TeleportRequest(r.Context(), parts[0], appruntime.TeleportInput{TargetWorkflowCommitHash: input.TargetWorkflowCommitHash, TargetBlockID: input.TargetBlockID}, correlationID(r.Context()))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
