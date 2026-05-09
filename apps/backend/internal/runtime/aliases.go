@@ -60,16 +60,19 @@ const (
 )
 
 var (
-	ErrConflict              = workflow.ErrConflict
-	ErrInvalidOperator       = workflow.ErrInvalidOperator
-	ErrInvalidReceiveState   = workflow.ErrInvalidReceiveState
-	ErrNoActiveWorkflow      = workflow.ErrNoActiveWorkflow
-	ErrNotFound              = workflow.ErrNotFound
-	EvaluateCondition        = workflow.EvaluateCondition
-	LoadDefinitionGitSource  = workflow.LoadDefinitionGitSource
-	NewEvent                 = workflow.NewEvent
-	Set                      = workflow.Set
-	SetSystemValue           = workflow.SetSystemValue
-	SourceMetadataForContent = workflow.SourceMetadataForContent
-	ValidatePayload          = workflow.ValidatePayload
+	ErrConflict                    = workflow.ErrConflict
+	ErrInvalidOperator             = workflow.ErrInvalidOperator
+	ErrInvalidReceiveState         = workflow.ErrInvalidReceiveState
+	ErrNoActiveWorkflow            = workflow.ErrNoActiveWorkflow
+	ErrNotFound                    = workflow.ErrNotFound
+	EvaluateCondition              = workflow.EvaluateCondition
+	LoadDefinitionDeploymentSource = workflow.LoadDefinitionDeploymentSource
+	LoadDefinitionGitSource        = workflow.LoadDefinitionGitSource
+	MatchBlockError                = workflow.MatchBlockError
+	NewEvent                       = workflow.NewEvent
+	ErrorRouteTarget               = workflow.ErrorRouteTarget
+	Set                            = workflow.Set
+	SetSystemValue                 = workflow.SetSystemValue
+	SourceMetadataForContent       = workflow.SourceMetadataForContent
+	ValidatePayload                = workflow.ValidatePayload
 )

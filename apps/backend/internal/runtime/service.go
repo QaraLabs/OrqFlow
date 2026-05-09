@@ -434,7 +434,7 @@ func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInpu
 		input.Source.Type = "git"
 	}
 	current, currentErr := s.repo.ActiveSnapshot(ctx)
-	definition, sourceContract, sourceMeta, err := LoadDefinitionGitSource(ctx, input.Source)
+	definition, sourceContract, sourceMeta, err := LoadDefinitionDeploymentSource(ctx, input.Source)
 	if err != nil {
 		_ = s.MarkWorkflowDeploymentError(ctx, err)
 		return WorkflowDeployment{}, err
@@ -457,7 +457,11 @@ func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInpu
 		Snapshot:     snapshot,
 		CreatedAt:    time.Now().UTC(),
 	}
+	if deployment.Source.CommitHash == "" {
+		deployment.Source.CommitHash = snapshot.CommitHash
+	}
 	deployment.Source.ShortCommitHash = snapshot.ShortCommitHash
+	deployment.Source.Content = ""
 	if err := s.repo.CreateDeployment(ctx, deployment); err != nil {
 		return WorkflowDeployment{}, err
 	}
@@ -533,6 +537,34 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 			mutations, execErr := s.executor.Execute(ctx, version, request, execution, block)
 			if execErr != nil {
 				failMessage, isFail := failReason(execErr)
+				if declared, ok := MatchBlockError(block, execErr.Error()); ok {
+					errorName := declared.Name
+					errorMessage := block.Title + "." + errorName
+					current.LastError = errorMessage
+					request.Blocks[block.ID] = current
+					if target := ErrorRouteTarget(block, errorName); target != "" {
+						current.Status = BlockRuntimeStatusCompleted
+						current.CompletedAt = ptr(now)
+						request.Blocks[block.ID] = current
+						activateExecution(&request, idx, target, execution.ExecutionID, now)
+						events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "service_topic_error_routed", "declared service error routed", map[string]any{"blockId": block.ID, "topic": block.Topic, "error": errorName, "to": target}, ""))
+						events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "step_activated", fmt.Sprintf("block %s activated", target), map[string]any{"blockId": target}, ""))
+						continue
+					}
+					if block.FailTarget != "" {
+						current.Status = BlockRuntimeStatusCompleted
+						current.CompletedAt = ptr(now)
+						request.Blocks[block.ID] = current
+						activateExecution(&request, idx, block.FailTarget, execution.ExecutionID, now)
+						events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "service_topic_failed", "declared service error routed to on_fail target", map[string]any{"blockId": block.ID, "topic": block.Topic, "error": errorName, "to": block.FailTarget}, ""))
+						events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "step_activated", fmt.Sprintf("block %s activated", block.FailTarget), map[string]any{"blockId": block.FailTarget}, ""))
+						continue
+					}
+					request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+					request.Status = RequestStatusFailed
+					events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "request_failed", "declared service error failed request", map[string]any{"blockId": block.ID, "topic": block.Topic, "error": errorName}, ""))
+					continue
+				}
 				if retryAt, ok := nextRetryAt(block, request.ActiveExecutions[idx].Attempts, now); ok {
 					current.Status = BlockRuntimeStatusWaiting
 					current.LastError = execErr.Error()

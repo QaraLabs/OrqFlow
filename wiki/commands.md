@@ -11,20 +11,17 @@ The root `Taskfile.yml` is the source of truth. Run `task` or `task --list` to l
 - `task test`: generate local outputs, run Go tests, and run web tests.
 - `task lint`: generate local outputs, validate sqlc queries and contracts, run Go vet/cached golangci-lint, cached web lint, and cached web type-check.
 - `task fmt`: format Go files with gofumpt/gci and web files with Prettier.
-- `task test-db`: run Postgres integration tests when `ORQFLOW_TEST_DATABASE_URL` is set.
-- `task bench`: run the workflow create-and-complete benchmark.
-- `task soak`: run the concurrent workflow reliability smoke test.
 - `task dev`: run the web dev server.
 - `task demo`: drive the runtime/operator flow against a running example.
 - `task example`: prepare local runtime files, start the runtime, deploy the example workflow, and start the example processes; prompts before overwriting `.env`, `workflow.yaml`, or `workflow.yml`.
-- `task example APPROVE=y`: reset local runtime files without prompting and start the example processes.
+- `task example APPROVE=y`: overwrite local runtime files without prompting and start the example processes.
 - `task stop`: stop local OrqFlow runtime, modeler, example receiver, and web dev processes. `task kill` is an alias.
 - `task init`: create local `.env`.
 - `task serve`: run the OrqFlow runtime without an active workflow until deploy.
 - `task deploy`: deploy a committed `.orq` file to the running OrqFlow API.
 - `task modeler`: run the local workflow layout modeler.
 - `task validate`: validate a local workflow file.
-- `task clean APPROVE=y`: stop local processes, stop local Compose services, and remove local runtime/Postgres/build artifacts.
+- `task clean APPROVE=y`: stop local processes, stop local Compose services, remove the local Postgres Docker volume, and remove local runtime/build artifacts.
 
 Internal tasks start with `_` and are intentionally hidden from `task --list`.
 
@@ -43,12 +40,13 @@ Internal tasks start with `_` and are intentionally hidden from `task --list`.
 
 ## Example Session
 
-`task example` copies `.env.example` to `.env`, starts the runtime through `npm-run-all2`, then deploys `examples/orders-mini/workflow.orq` with `orqflow deploy`. If local runtime files already exist, it asks for confirmation before overwriting them. Use `task example APPROVE=y` to skip the prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data under `.orqflow/postgres`.
+`task example` copies `.env.example` to `.env`, starts the runtime through `npm-run-all2`, then deploys the current local `examples/orders-mini/workflow.orq` content with `orqflow deploy --local`. If local runtime files already exist, it asks for confirmation before overwriting them. Use `task example APPROVE=y` to skip the prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data in the Compose volume.
 
 The parallel processes are:
 
 - `./bin/orqflow serve`: runtime API and operator UI backend.
-- `./bin/orqflow deploy examples/orders-mini/workflow.orq`: first workflow deployment.
+- `./bin/orqflow deploy examples/orders-mini/workflow.orq`: first committed workflow deployment.
+- `./bin/orqflow deploy --local examples/orders-mini/workflow.orq`: local workflow deployment for examples and development.
 - `go run ./examples/orders-mini`: receiver backend.
 - `pnpm --filter @orqflow/web dev`: web UI on `http://localhost:5173`.
 

@@ -7,7 +7,7 @@ func TestParseContract(t *testing.T) {
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
 
-type UUID = string @format("uuid");
+type UUID = uuid;
 
 entity Order {
   id: UUID = 1;
@@ -207,5 +207,73 @@ flow CreateOrderFlow {
 	}
 	if got := doc.Structs[0].Fields[0].Deprecated; got != "Use order_id" {
 		t.Fatalf("unexpected field deprecation %q", got)
+	}
+}
+
+func TestValidateCubeErrorRoutes(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+
+  error CustomerNotFound;
+  on_error CustomerNotFound -> reject_order;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate = ValidateOrder;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Cubes[0].OnErrors; len(got) != 1 || got[0].Error != "CustomerNotFound" || got[0].Target != "reject_order" {
+		t.Fatalf("unexpected on_error routes: %#v", got)
+	}
+}
+
+func TestValidateRejectsUnknownCubeErrorRoute(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+
+  on_error CustomerNotFound -> reject_order;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate = ValidateOrder;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err == nil {
+		t.Fatal("expected undeclared on_error validation error")
 	}
 }

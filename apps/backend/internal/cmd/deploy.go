@@ -23,12 +23,19 @@ func newDeployCommand() *cobra.Command {
 	var token string
 	var remoteName string
 	var sourceRemote string
+	var local bool
 	cmd := &cobra.Command{
 		Use:   "deploy [workflow.orq]",
 		Short: "Deploy a committed .orq workflow to a running OrqFlow API",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_ = godotenv.Load()
-			request, err := deploymentRequestFromGit(cmd.Context(), args, remoteName, sourceRemote)
+			var request workflow.CreateDeploymentInput
+			var err error
+			if local {
+				request, err = deploymentRequestFromLocal(cmd.Context(), args)
+			} else {
+				request, err = deploymentRequestFromGit(cmd.Context(), args, remoteName, sourceRemote)
+			}
 			if err != nil {
 				return err
 			}
@@ -38,7 +45,7 @@ func newDeployCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s@%s:%s as %s\n", request.Source.Remote, request.Source.ShortCommitHash, request.Source.Path, deployment.Snapshot.ShortCommitHash)
+			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s as %s\n", deploymentSourceLabel(request.Source), deployment.Snapshot.ShortCommitHash)
 			return nil
 		},
 	}
@@ -46,7 +53,48 @@ func newDeployCommand() *cobra.Command {
 	cmd.Flags().StringVar(&token, "token", "", "deployment bearer token (default ORQFLOW_TOKEN or ORQFLOW_DEPLOY_TOKEN)")
 	cmd.Flags().StringVar(&remoteName, "remote", "origin", "git remote name")
 	cmd.Flags().StringVar(&sourceRemote, "source", "", "override git remote URL sent to the OrqFlow server")
+	cmd.Flags().BoolVar(&local, "local", false, "deploy current local workflow file content without requiring a clean git commit")
 	return cmd
+}
+
+func deploymentRequestFromLocal(ctx context.Context, args []string) (workflow.CreateDeploymentInput, error) {
+	workflowPath := ""
+	if len(args) > 0 {
+		workflowPath = args[0]
+	} else {
+		root, err := gitOutputContext(ctx, "", "rev-parse", "--show-toplevel")
+		if err != nil {
+			return workflow.CreateDeploymentInput{}, err
+		}
+		workflowPath, err = discoverSingleOrqFile(ctx, root)
+		if err != nil {
+			return workflow.CreateDeploymentInput{}, err
+		}
+	}
+	if !strings.HasSuffix(strings.ToLower(workflowPath), ".orq") {
+		return workflow.CreateDeploymentInput{}, fmt.Errorf("workflow path must point to a .orq file")
+	}
+	content, err := os.ReadFile(workflowPath)
+	if err != nil {
+		return workflow.CreateDeploymentInput{}, err
+	}
+	path := filepath.ToSlash(workflowPath)
+	return workflow.CreateDeploymentInput{
+		Activate: true,
+		Source: workflow.DeploymentSource{
+			Type:    "local",
+			Path:    path,
+			Content: string(content),
+		},
+		Actor: deployActor(),
+	}, nil
+}
+
+func deploymentSourceLabel(source workflow.DeploymentSource) string {
+	if source.Type == "local" {
+		return "local:" + source.Path
+	}
+	return fmt.Sprintf("%s@%s:%s", source.Remote, source.ShortCommitHash, source.Path)
 }
 
 func deploymentRequestFromGit(ctx context.Context, args []string, remoteName string, sourceRemote string) (workflow.CreateDeploymentInput, error) {

@@ -24,7 +24,7 @@ The internal contract generation task writes code into `examples/orders-mini/gen
 task example
 ```
 
-The example prepares local runtime files, starts the OrqFlow runtime without an active workflow, deploys the committed `examples/orders-mini/workflow.orq` contract with `orqflow deploy`, then starts the receiver backend and web UI with `npm-run-all2`. If local runtime files already exist, `task example` asks before overwriting them; use `task example APPROVE=y` to skip the prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data and recreate the example from scratch. The receiver exposes active and deprecated topics side-by-side:
+The example prepares local runtime files, starts the OrqFlow runtime without an active workflow, deploys the current local `examples/orders-mini/workflow.orq` contract with `orqflow deploy --local`, then starts the receiver backend and web UI with `npm-run-all2`. If local runtime files already exist, `task example` asks before overwriting them; use `task example APPROVE=y` to skip the prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data in the Compose volume and recreate the example from scratch. The receiver exposes active and deprecated topics side-by-side:
 
 ```txt
 POST /receivers/create-order-receiver
@@ -36,7 +36,7 @@ The same generated package can register a gRPC receiver service with reflection 
 
 `workflow.orq` demonstrates the compatibility policy: `ValidateOrder` and `ApproveOrderReceiver` are deprecated but still generated, while the active flow uses `ValidateOrderV2` and `ApproveOrderReceiverV2`.
 
-It also acts as the OrqFlow feature showcase: typed entities/events/commands, aliases, relations, enum stability, receiver timeouts/idempotency, service cubes, cube retry policy, timer wait, receive wait, task blocks, exclusive gateways with default routes, edge annotations, colors, kill/finish terminals, deprecated declarations, commit-pinned topics, and modeler layout.
+It also acts as the OrqFlow feature showcase: typed entities/events/commands, aliases, enum stability, receiver timeouts/idempotency, service cubes, typed cube errors with `on_error` routes, cube retry policy, timer wait, receive wait, task blocks, exclusive gateways with default routes, edge annotations, colors, kill/finish terminals, deprecated declarations, commit-pinned topics, and modeler layout.
 
 ## Drive the Example
 

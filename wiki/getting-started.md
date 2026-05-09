@@ -23,7 +23,7 @@ task example
 `task setup` installs only the JS workspace dependencies for `apps/web`. Backend commands use Go directly through the root `Taskfile.yml`.
 `task generate` refreshes sqlc and example contract outputs needed by local builds and tests.
 
-`task example` asks before overwriting local `.env`, `workflow.yaml`, or `workflow.yml`. Use `task example APPROVE=y` when you intentionally want to reset local runtime files without a prompt.
+`task example` asks before overwriting local `.env`, `workflow.yaml`, or `workflow.yml`. Use `task example APPROVE=y` when you intentionally want to overwrite local runtime files without a prompt.
 Use `task clean APPROVE=y` first when you want to remove local Postgres data and recreate the example from scratch.
 
 ## Local Runtime
@@ -51,8 +51,6 @@ The modeler resolves `--workflow` when provided. Without it, the command uses th
 
 ```bash
 task check
-task bench
-task soak
 ```
 
-`task check` is the full quality gate. `task bench` measures create-and-complete request throughput for the in-memory workflow service. `task soak` runs the concurrent workflow reliability smoke test.
+`task check` is the full quality gate.

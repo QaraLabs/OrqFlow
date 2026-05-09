@@ -68,7 +68,7 @@ func TestLoadDefinitionFromContractBuildsRuntimeFlow(t *testing.T) {
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
 
-type UUID = string;
+type UUID = uuid;
 
 command CreateOrder {
   customer_id: UUID = 1;
@@ -91,6 +91,9 @@ receiver ApproveOrderReceiver {
 cube ValidateOrder {
   input CreateOrder;
   output CreateOrder;
+
+  error CustomerNotFound;
+  on_error CustomerNotFound -> approval;
 }
 
 flow CreateOrderFlow {
@@ -112,6 +115,12 @@ flow CreateOrderFlow {
 	if definition.Blocks[1].ID != "validate" || definition.Blocks[1].Topic != "validate-order" {
 		t.Fatalf("unexpected service block %+v", definition.Blocks[1])
 	}
+	if got := definition.Blocks[1].Errors; len(got) != 1 || got[0].Name != "CustomerNotFound" {
+		t.Fatalf("unexpected service errors %+v", got)
+	}
+	if got := definition.Blocks[1].ErrorRoutes; len(got) != 1 || got[0].Error != "CustomerNotFound" || got[0].Target != "approval" {
+		t.Fatalf("unexpected service error routes %+v", got)
+	}
 	if definition.Blocks[2].ID != "approval" || definition.Blocks[2].Kind != "receive" || definition.Blocks[2].Topic != "approve-order-receiver" {
 		t.Fatalf("unexpected receive block %+v", definition.Blocks[2])
 	}
@@ -120,6 +129,11 @@ flow CreateOrderFlow {
 	}
 	if got := definition.Entry.Schema["type"]; got != "object" {
 		t.Fatalf("unexpected entry schema type %v", got)
+	}
+	properties, _ := definition.Entry.Schema[SchemaKeyProperties].(map[string]any)
+	customerID, _ := properties["customer_id"].(map[string]any)
+	if customerID[SchemaKeyType] != string(SchemaTypeString) || customerID[SchemaKeyFormat] != SchemaFormatUUID {
+		t.Fatalf("expected UUID field to generate string uuid schema, got %+v", customerID)
 	}
 }
 

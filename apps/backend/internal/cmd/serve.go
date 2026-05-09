@@ -7,10 +7,16 @@ import (
 	"net/http"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/app"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/spf13/cobra"
+)
+
+const (
+	localPostgresStartupTimeout = 30 * time.Second
+	localPostgresRetryInterval  = 200 * time.Millisecond
 )
 
 func newServeCommand() *cobra.Command {
@@ -28,7 +34,7 @@ func newServeCommand() *cobra.Command {
 				if output, composeErr := cmd.CombinedOutput(); composeErr != nil {
 					return fmt.Errorf("start local postgres with docker compose: %w: %s", composeErr, string(output))
 				}
-				runtime, err = app.Build(context.Background())
+				runtime, err = waitForRuntime(context.Background(), app.Build, localPostgresStartupTimeout, localPostgresRetryInterval)
 			}
 			if err != nil {
 				return err
@@ -38,5 +44,33 @@ func newServeCommand() *cobra.Command {
 			}
 			return nil
 		},
+	}
+}
+
+func waitForRuntime(ctx context.Context, build func(context.Context) (*app.Runtime, error), timeout, interval time.Duration) (*app.Runtime, error) {
+	if interval <= 0 {
+		interval = localPostgresRetryInterval
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var lastErr error
+	for {
+		runtime, err := build(ctx)
+		if err == nil {
+			return runtime, nil
+		}
+		lastErr = err
+
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			if lastErr != nil {
+				return nil, fmt.Errorf("wait for local postgres readiness: %w", lastErr)
+			}
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
 }

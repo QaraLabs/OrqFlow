@@ -166,6 +166,7 @@ type DeploymentSource struct {
 	ShortCommitHash string `json:"shortCommitHash,omitempty"`
 	Branch          string `json:"branch,omitempty"`
 	Path            string `json:"path"`
+	Content         string `json:"content,omitempty"`
 }
 
 type DeploymentCI struct {

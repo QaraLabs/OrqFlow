@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
+
 	rpc "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1/rpc"
 	gatewayruntime "github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
@@ -22,7 +24,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-type UUID string
+type UUID = uuid.UUID
 
 type Money string
 
@@ -213,41 +215,9 @@ func (c *Client) GetOrder(ctx context.Context, id string) (Order, error) {
 	return out, nil
 }
 
-func (c *Client) OrderCustomer(ctx context.Context, value Order) (Customer, error) {
-	var out Customer
-	if err := c.do(ctx, http.MethodGet, "/order/"+fmt.Sprint(value.Id)+"/relations/customer", nil, &out); err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
-func (c *Client) OrderItems(ctx context.Context, value Order) ([]OrderItem, error) {
-	var out []OrderItem
-	if err := c.do(ctx, http.MethodGet, "/order/"+fmt.Sprint(value.Id)+"/relations/items", nil, &out); err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
 func (c *Client) GetOrderItem(ctx context.Context, id string) (OrderItem, error) {
 	var out OrderItem
 	if err := c.do(ctx, http.MethodGet, "/order-item/"+id, nil, &out); err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
-func (c *Client) OrderItemOrder(ctx context.Context, value OrderItem) (Order, error) {
-	var out Order
-	if err := c.do(ctx, http.MethodGet, "/order-item/"+fmt.Sprint(value.Id)+"/relations/order", nil, &out); err != nil {
-		return out, err
-	}
-	return out, nil
-}
-
-func (c *Client) OrderItemProduct(ctx context.Context, value OrderItem) (Product, error) {
-	var out Product
-	if err := c.do(ctx, http.MethodGet, "/order-item/"+fmt.Sprint(value.Id)+"/relations/product", nil, &out); err != nil {
 		return out, err
 	}
 	return out, nil
@@ -521,7 +491,7 @@ func fromRPCCreateOrderItemsSlice(values []*rpc.CreateOrderItem) []CreateOrderIt
 
 func toRPCCustomer(value Customer) *rpc.Customer {
 	return &rpc.Customer{
-		Id:    string(value.Id),
+		Id:    value.Id.String(),
 		Email: string(value.Email),
 		Name:  string(value.Name),
 	}
@@ -532,7 +502,7 @@ func fromRPCCustomer(value *rpc.Customer) Customer {
 		return Customer{}
 	}
 	return Customer{
-		Id:    UUID(value.GetId()),
+		Id:    uuid.MustParse(value.GetId()),
 		Email: value.GetEmail(),
 		Name:  value.GetName(),
 	}
@@ -540,7 +510,7 @@ func fromRPCCustomer(value *rpc.Customer) Customer {
 
 func toRPCProduct(value Product) *rpc.Product {
 	return &rpc.Product{
-		Id:    string(value.Id),
+		Id:    value.Id.String(),
 		Sku:   string(value.Sku),
 		Title: string(value.Title),
 	}
@@ -551,7 +521,7 @@ func fromRPCProduct(value *rpc.Product) Product {
 		return Product{}
 	}
 	return Product{
-		Id:    UUID(value.GetId()),
+		Id:    uuid.MustParse(value.GetId()),
 		Sku:   value.GetSku(),
 		Title: value.GetTitle(),
 	}
@@ -559,8 +529,8 @@ func fromRPCProduct(value *rpc.Product) Product {
 
 func toRPCOrder(value Order) *rpc.Order {
 	return &rpc.Order{
-		Id:         string(value.Id),
-		CustomerId: string(value.CustomerId),
+		Id:         value.Id.String(),
+		CustomerId: value.CustomerId.String(),
 		Status:     rpc.OrderStatus(value.Status),
 		Total:      string(value.Total),
 	}
@@ -571,8 +541,8 @@ func fromRPCOrder(value *rpc.Order) Order {
 		return Order{}
 	}
 	return Order{
-		Id:         UUID(value.GetId()),
-		CustomerId: UUID(value.GetCustomerId()),
+		Id:         uuid.MustParse(value.GetId()),
+		CustomerId: uuid.MustParse(value.GetCustomerId()),
 		Status:     OrderStatus(value.GetStatus()),
 		Total:      Money(value.GetTotal()),
 	}
@@ -580,9 +550,9 @@ func fromRPCOrder(value *rpc.Order) Order {
 
 func toRPCOrderItem(value OrderItem) *rpc.OrderItem {
 	return &rpc.OrderItem{
-		Id:        string(value.Id),
-		OrderId:   string(value.OrderId),
-		ProductId: string(value.ProductId),
+		Id:        value.Id.String(),
+		OrderId:   value.OrderId.String(),
+		ProductId: value.ProductId.String(),
 		Quantity:  value.Quantity,
 		Price:     string(value.Price),
 	}
@@ -593,9 +563,9 @@ func fromRPCOrderItem(value *rpc.OrderItem) OrderItem {
 		return OrderItem{}
 	}
 	return OrderItem{
-		Id:        UUID(value.GetId()),
-		OrderId:   UUID(value.GetOrderId()),
-		ProductId: UUID(value.GetProductId()),
+		Id:        uuid.MustParse(value.GetId()),
+		OrderId:   uuid.MustParse(value.GetOrderId()),
+		ProductId: uuid.MustParse(value.GetProductId()),
 		Quantity:  value.GetQuantity(),
 		Price:     Money(value.GetPrice()),
 	}
@@ -603,8 +573,8 @@ func fromRPCOrderItem(value *rpc.OrderItem) OrderItem {
 
 func toRPCOrderCreated(value OrderCreated) *rpc.OrderCreated {
 	return &rpc.OrderCreated{
-		OrderId:    string(value.OrderId),
-		CustomerId: string(value.CustomerId),
+		OrderId:    value.OrderId.String(),
+		CustomerId: value.CustomerId.String(),
 		Total:      string(value.Total),
 	}
 }
@@ -614,15 +584,15 @@ func fromRPCOrderCreated(value *rpc.OrderCreated) OrderCreated {
 		return OrderCreated{}
 	}
 	return OrderCreated{
-		OrderId:    UUID(value.GetOrderId()),
-		CustomerId: UUID(value.GetCustomerId()),
+		OrderId:    uuid.MustParse(value.GetOrderId()),
+		CustomerId: uuid.MustParse(value.GetCustomerId()),
 		Total:      Money(value.GetTotal()),
 	}
 }
 
 func toRPCCreateOrder(value CreateOrder) *rpc.CreateOrder {
 	return &rpc.CreateOrder{
-		CustomerId: string(value.CustomerId),
+		CustomerId: value.CustomerId.String(),
 		Items:      toRPCCreateOrderItemsSlice(value.Items),
 	}
 }
@@ -632,14 +602,14 @@ func fromRPCCreateOrder(value *rpc.CreateOrder) CreateOrder {
 		return CreateOrder{}
 	}
 	return CreateOrder{
-		CustomerId: UUID(value.GetCustomerId()),
+		CustomerId: uuid.MustParse(value.GetCustomerId()),
 		Items:      fromRPCCreateOrderItemsSlice(value.GetItems()),
 	}
 }
 
 func toRPCApproveOrder(value ApproveOrder) *rpc.ApproveOrder {
 	return &rpc.ApproveOrder{
-		ApprovedBy: string(value.ApprovedBy),
+		ApprovedBy: value.ApprovedBy.String(),
 		Comment:    string(value.Comment),
 	}
 }
@@ -649,14 +619,14 @@ func fromRPCApproveOrder(value *rpc.ApproveOrder) ApproveOrder {
 		return ApproveOrder{}
 	}
 	return ApproveOrder{
-		ApprovedBy: UUID(value.GetApprovedBy()),
+		ApprovedBy: uuid.MustParse(value.GetApprovedBy()),
 		Comment:    value.GetComment(),
 	}
 }
 
 func toRPCApproveOrderV2(value ApproveOrderV2) *rpc.ApproveOrderV2 {
 	return &rpc.ApproveOrderV2{
-		ApprovedBy: string(value.ApprovedBy),
+		ApprovedBy: value.ApprovedBy.String(),
 		Approved:   value.Approved,
 		Comment:    string(value.Comment),
 	}
@@ -667,7 +637,7 @@ func fromRPCApproveOrderV2(value *rpc.ApproveOrderV2) ApproveOrderV2 {
 		return ApproveOrderV2{}
 	}
 	return ApproveOrderV2{
-		ApprovedBy: UUID(value.GetApprovedBy()),
+		ApprovedBy: uuid.MustParse(value.GetApprovedBy()),
 		Approved:   value.GetApproved(),
 		Comment:    value.GetComment(),
 	}
@@ -675,7 +645,7 @@ func fromRPCApproveOrderV2(value *rpc.ApproveOrderV2) ApproveOrderV2 {
 
 func toRPCCreateOrderItem(value CreateOrderItem) *rpc.CreateOrderItem {
 	return &rpc.CreateOrderItem{
-		ProductId: string(value.ProductId),
+		ProductId: value.ProductId.String(),
 		Quantity:  value.Quantity,
 	}
 }
@@ -685,7 +655,7 @@ func fromRPCCreateOrderItem(value *rpc.CreateOrderItem) CreateOrderItem {
 		return CreateOrderItem{}
 	}
 	return CreateOrderItem{
-		ProductId: UUID(value.GetProductId()),
+		ProductId: uuid.MustParse(value.GetProductId()),
 		Quantity:  value.GetQuantity(),
 	}
 }

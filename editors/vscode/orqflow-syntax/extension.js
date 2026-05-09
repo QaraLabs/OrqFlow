@@ -18,6 +18,7 @@ class OrqLspClient {
   constructor(context) {
     this.context = context;
     this.sequence = 1;
+    this.pending = new Map();
     this.buffer = Buffer.alloc(0);
     this.openDocuments = new Set();
     this.output = vscode.window.createOutputChannel("OrqFlow LSP");
@@ -29,6 +30,11 @@ class OrqLspClient {
     this.context.subscriptions.push(vscode.workspace.onDidOpenTextDocument((document) => this.didOpen(document)));
     this.context.subscriptions.push(vscode.workspace.onDidChangeTextDocument((event) => this.didChange(event.document)));
     this.context.subscriptions.push(vscode.workspace.onDidSaveTextDocument((document) => this.didSave(document)));
+    this.context.subscriptions.push(
+      vscode.languages.registerDefinitionProvider({ language: "orq" }, {
+        provideDefinition: (document, position) => this.provideDefinition(document, position),
+      }),
+    );
 
     for (const document of vscode.workspace.textDocuments) {
       this.didOpen(document);
@@ -127,6 +133,12 @@ class OrqLspClient {
   }
 
   handleMessage(message) {
+    if (message.id !== undefined && this.pending.has(message.id)) {
+      const pending = this.pending.get(message.id);
+      this.pending.delete(message.id);
+      pending.resolve(message.result);
+      return;
+    }
     if (message.method !== "textDocument/publishDiagnostics") {
       return;
     }
@@ -149,8 +161,47 @@ class OrqLspClient {
     this.diagnostics.set(uri, diagnostics);
   }
 
+  async provideDefinition(document, position) {
+    if (!isOrqDocument(document) || !this.process) {
+      return undefined;
+    }
+    if (!this.openDocuments.has(document.uri.toString())) {
+      this.didOpen(document);
+    }
+    const result = await this.request("textDocument/definition", {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+    });
+    if (!result) {
+      return undefined;
+    }
+    return new vscode.Location(
+      vscode.Uri.parse(result.uri),
+      new vscode.Range(
+        result.range.start.line,
+        result.range.start.character,
+        result.range.end.line,
+        result.range.end.character,
+      ),
+    );
+  }
+
   request(method, params) {
-    this.send({ jsonrpc: "2.0", id: this.sequence++, method, params });
+    const id = this.sequence++;
+    const pending = new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(id);
+        resolve(undefined);
+      }, 2000);
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timeout);
+          resolve(value);
+        },
+      });
+    });
+    this.send({ jsonrpc: "2.0", id, method, params });
+    return pending;
   }
 
   notify(method, params) {

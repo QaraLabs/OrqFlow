@@ -9,7 +9,7 @@ const compatibilityBaseline = `syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
 
-type UUID = string @format("uuid");
+type UUID = uuid;
 
 entity Order {
   id: UUID = 1;

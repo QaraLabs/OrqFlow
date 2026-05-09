@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
@@ -31,6 +32,24 @@ func TestHTTPServiceExecutorDispatchesServiceTask(t *testing.T) {
 	}
 	if got["requestId"] != "req-1" || got["executionId"] != "exec-1" || output["total"] != "100.00" {
 		t.Fatalf("unexpected dispatch got=%+v output=%+v", got, output)
+	}
+}
+
+func TestHTTPServiceExecutorReturnsDeclaredCubeError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "ValidateOrder.CustomerNotFound", http.StatusUnprocessableEntity)
+	}))
+	defer server.Close()
+
+	executor := NewHTTPServiceExecutor(server.URL)
+	_, err := executor.Execute(context.Background(), workflow.WorkflowSnapshot{}, workflow.Request{RequestID: "req-1", Context: map[string]any{}}, workflow.ExecutionState{ExecutionID: "exec-1"}, workflow.BlockSpec{
+		ID:     "validate",
+		Title:  "ValidateOrder",
+		Topic:  "validate-order",
+		Errors: []workflow.CubeErrorSpec{{Name: "CustomerNotFound"}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "ValidateOrder.CustomerNotFound") {
+		t.Fatalf("expected declared cube error, got %v", err)
 	}
 }
 

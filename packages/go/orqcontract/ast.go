@@ -88,11 +88,16 @@ type Cube struct {
 	Name       string
 	Input      string
 	Output     string
-	Uses       []string
 	Errors     []string
+	OnErrors   []ErrorRoute
 	Retry      *RetryPolicy
 	OnFail     string
 	Deprecated string
+}
+
+type ErrorRoute struct {
+	Error  string
+	Target string
 }
 
 type RetryPolicy struct {

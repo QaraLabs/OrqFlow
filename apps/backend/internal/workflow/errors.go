@@ -1,6 +1,9 @@
 package workflow
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 var (
 	ErrNotFound            = errors.New("resource not found")
@@ -32,4 +35,31 @@ func (v ValidationErrors) Error() string {
 		return ErrValidation.Error()
 	}
 	return v.Issues[0].Message
+}
+
+func MatchBlockError(block BlockSpec, message string) (CubeErrorSpec, bool) {
+	message = strings.TrimSpace(message)
+	message = strings.Trim(message, "\"")
+	if message == "" {
+		return CubeErrorSpec{}, false
+	}
+	for _, declared := range block.Errors {
+		if declared.Name == "" {
+			continue
+		}
+		fullName := block.Title + "." + declared.Name
+		if message == declared.Name || message == fullName || strings.Contains(message, fullName) {
+			return declared, true
+		}
+	}
+	return CubeErrorSpec{}, false
+}
+
+func ErrorRouteTarget(block BlockSpec, errorName string) string {
+	for _, route := range block.ErrorRoutes {
+		if route.Error == errorName {
+			return route.Target
+		}
+	}
+	return ""
 }

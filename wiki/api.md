@@ -13,7 +13,7 @@ The runtime exposes operator and request endpoints from `apps/backend/internal/h
 
 ## Deployment API
 
-- `POST /api/v1/deployments`: deploy a committed `.orq` workflow from a git remote and activate it after validation.
+- `POST /api/v1/deployments`: deploy a `.orq` workflow from a git remote or local inline source and activate it after validation.
 
 ```json
 {

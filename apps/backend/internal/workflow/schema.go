@@ -2,10 +2,13 @@ package workflow
 
 const (
 	SchemaKeyItems      = "items"
+	SchemaKeyFormat     = "format"
 	SchemaKeyProperties = "properties"
 	SchemaKeyRequired   = "required"
 	SchemaKeyType       = "type"
 )
+
+const SchemaFormatUUID = "uuid"
 
 type SchemaType string
 

@@ -107,6 +107,17 @@ func TestHandlerDeploymentsRequiresTokenAndDeploys(t *testing.T) {
 	}
 }
 
+func TestHandlerDeploymentsAcceptsLocalSource(t *testing.T) {
+	service := newFakeService()
+	handler := New(service)
+	body := `{"source":{"type":"local","path":"workflow.orq","content":"syntax = \"orq/v1\";"}}`
+
+	rec := perform(handler, http.MethodPost, "/api/v1/deployments", body)
+	if rec.Code != http.StatusCreated || service.deployment.Source.Type != "local" || service.deployment.Source.Content == "" {
+		t.Fatalf("unexpected local deployment response: code=%d deployment=%+v body=%s", rec.Code, service.deployment, rec.Body.String())
+	}
+}
+
 func TestHandlerOperatorReadEndpoints(t *testing.T) {
 	service := newFakeService()
 	handler := New(service)

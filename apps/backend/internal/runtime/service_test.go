@@ -146,6 +146,55 @@ func TestServiceFailRoutesToOnFailTarget(t *testing.T) {
 	}
 }
 
+func TestServiceDeclaredErrorRoutesToOnErrorTarget(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:  "DeclaredErrorFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "validate")}},
+			{
+				ID:          "validate",
+				Title:       "ValidateOrder",
+				Kind:        workflow.BlockKindService,
+				Topic:       "validate-order",
+				Retry:       &workflow.RetryPolicy{MaxAttempts: 3, Backoff: "1s"},
+				Errors:      []workflow.CubeErrorSpec{{Name: "CustomerNotFound"}},
+				ErrorRoutes: []workflow.ErrorRouteSpec{{Error: "CustomerNotFound", Target: "reject"}},
+				Outgoing:    []workflow.FlowEdgeSpec{edge("validate", "done")},
+			},
+			{ID: "reject", Kind: workflow.BlockKindKill},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	executor := &declaredErrorExecutor{}
+	service := NewService(repo, executor)
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	routed, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executor.calls != 1 {
+		t.Fatalf("declared business error should not retry, calls=%d", executor.calls)
+	}
+	if routed.Status != workflow.RequestStatusActive || routed.ActiveExecutions[0].BlockID != "reject" {
+		t.Fatalf("expected declared error route to reject, got %+v", routed)
+	}
+	if got := routed.Blocks["validate"].LastError; got != "ValidateOrder.CustomerNotFound" {
+		t.Fatalf("unexpected last error %q", got)
+	}
+}
+
 func TestServiceFailWithoutOnFailMarksRequestFailed(t *testing.T) {
 	ctx := context.Background()
 	definition := workflow.WorkflowDefinition{
@@ -532,6 +581,19 @@ func (failExecutor) Execute(context.Context, WorkflowSnapshot, Request, Executio
 }
 
 func (failExecutor) Topics(definition WorkflowDefinition) []string {
+	return nil
+}
+
+type declaredErrorExecutor struct {
+	calls int
+}
+
+func (e *declaredErrorExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+	e.calls++
+	return nil, errString("ValidateOrder.CustomerNotFound")
+}
+
+func (e *declaredErrorExecutor) Topics(definition WorkflowDefinition) []string {
 	return nil
 }
 

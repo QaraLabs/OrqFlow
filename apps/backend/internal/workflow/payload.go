@@ -3,8 +3,11 @@ package workflow
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 )
+
+var uuidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func ValidatePayload(schema map[string]any, payload map[string]any) []ValidationIssue {
 	if len(schema) == 0 {
@@ -38,6 +41,10 @@ func ValidatePayload(schema map[string]any, payload map[string]any) []Validation
 			issues = append(issues, issue("invalid_payload_type", "payload."+key, key, fmt.Sprintf("payload field %q must be %s", key, expected), "fix the payload field type to match entry.schema"))
 			continue
 		}
+		if format, _ := spec[SchemaKeyFormat].(string); format != "" && !matchesFormat(format, value) {
+			issues = append(issues, issue("invalid_payload_format", "payload."+key, key, fmt.Sprintf("payload field %q must use %s format", key, format), "fix the payload field format to match entry.schema"))
+			continue
+		}
 		switch SchemaType(expected) {
 		case SchemaTypeObject:
 			childPayload, _ := value.(map[string]any)
@@ -61,6 +68,16 @@ func ValidatePayload(schema map[string]any, payload map[string]any) []Validation
 		}
 	}
 	return issues
+}
+
+func matchesFormat(format string, value any) bool {
+	switch format {
+	case SchemaFormatUUID:
+		text, ok := value.(string)
+		return ok && uuidPattern.MatchString(text)
+	default:
+		return true
+	}
 }
 
 func matchesType(expected string, value any) bool {

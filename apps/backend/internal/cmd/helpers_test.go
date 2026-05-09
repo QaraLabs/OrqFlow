@@ -2,10 +2,15 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/app"
 )
 
 func TestMergeEnvTemplatePreservesValuesAndAppendsExtras(t *testing.T) {
@@ -210,6 +215,23 @@ func TestCommandErrorPaths(t *testing.T) {
 	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "bad")
 	if err := serveCmd.Execute(); err == nil || !strings.Contains(err.Error(), "ORQFLOW_RUNTIME_INTERVAL") {
 		t.Fatalf("expected serve config error, got %v", err)
+	}
+}
+
+func TestWaitForRuntimeRetriesUntilBuildSucceeds(t *testing.T) {
+	attempts := 0
+	runtime, err := waitForRuntime(context.Background(), func(context.Context) (*app.Runtime, error) {
+		attempts++
+		if attempts < 3 {
+			return nil, errors.New("database is not ready")
+		}
+		return &app.Runtime{}, nil
+	}, time.Second, time.Nanosecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime == nil || attempts != 3 {
+		t.Fatalf("expected third attempt to succeed, runtime=%v attempts=%d", runtime, attempts)
 	}
 }
 

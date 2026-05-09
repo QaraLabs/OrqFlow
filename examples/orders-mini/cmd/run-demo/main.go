@@ -280,6 +280,9 @@ func expectValidationFailure(ctx context.Context, client apiClient) error {
 }
 
 func createOrder(ctx context.Context, client apiClient, customerID string) (requestState, error) {
+	if customerID == "" {
+		customerID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	}
 	var state requestState
 	err := client.request(ctx, http.MethodPost, "/api/v1/requests", map[string]any{
 		"customer_id": customerID,

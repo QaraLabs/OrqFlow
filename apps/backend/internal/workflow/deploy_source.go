@@ -9,6 +9,43 @@ import (
 	"strings"
 )
 
+func LoadDefinitionDeploymentSource(ctx context.Context, source DeploymentSource) (WorkflowDefinition, string, SourceMetadata, error) {
+	if strings.TrimSpace(source.Type) == "" {
+		source.Type = "git"
+	}
+	switch source.Type {
+	case "git":
+		return LoadDefinitionGitSource(ctx, source)
+	case "local":
+		return LoadDefinitionLocalSource(source)
+	default:
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("unsupported deployment source type %q", source.Type)
+	}
+}
+
+func LoadDefinitionLocalSource(source DeploymentSource) (WorkflowDefinition, string, SourceMetadata, error) {
+	if strings.TrimSpace(source.Path) == "" {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path is required")
+	}
+	if !strings.HasSuffix(strings.ToLower(source.Path), ".orq") {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path must point to a .orq file")
+	}
+	if strings.TrimSpace(source.Content) == "" {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source content is required")
+	}
+	content := []byte(source.Content)
+	definition, sourceContract, err := LoadDefinitionFromContractBytes(content)
+	if err != nil {
+		return WorkflowDefinition{}, "", SourceMetadata{}, err
+	}
+	meta := SourceMetadataForContent(content)
+	meta.SourceRef = "local:" + source.Path
+	for idx := range meta.SourceGraph {
+		meta.SourceGraph[idx].Ref = source.Path
+	}
+	return definition, sourceContract, meta, nil
+}
+
 func LoadDefinitionGitSource(ctx context.Context, source DeploymentSource) (WorkflowDefinition, string, SourceMetadata, error) {
 	if strings.TrimSpace(source.Type) == "" {
 		source.Type = "git"

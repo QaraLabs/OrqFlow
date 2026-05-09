@@ -143,7 +143,7 @@ func (s *demoServerState) createRequest(w http.ResponseWriter, r *http.Request) 
 	switch payload["customer_id"] {
 	case "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa":
 		writeJSON(w, requestState{RequestID: "req-manual", Status: "active", Revision: 1})
-	case "":
+	case "cccccccc-cccc-cccc-cccc-cccccccccccc":
 		writeJSON(w, requestState{RequestID: "req-auto", Status: "active", Revision: 1})
 	default:
 		writeJSON(w, requestState{RequestID: "req-cancel", Status: "active", Revision: 1})

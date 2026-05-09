@@ -378,10 +378,14 @@ func parseCube(name string, body []string) (Cube, error) {
 			cube.Input = strings.TrimSpace(strings.TrimPrefix(line, "input "))
 		case strings.HasPrefix(line, "output "):
 			cube.Output = strings.TrimSpace(strings.TrimPrefix(line, "output "))
-		case strings.HasPrefix(line, "uses "):
-			cube.Uses = append(cube.Uses, strings.TrimSpace(strings.TrimPrefix(line, "uses ")))
 		case strings.HasPrefix(line, "error "):
 			cube.Errors = append(cube.Errors, strings.TrimSpace(strings.TrimPrefix(line, "error ")))
+		case strings.HasPrefix(line, "on_error "):
+			route, err := parseErrorRoute(strings.TrimSpace(strings.TrimPrefix(line, "on_error ")))
+			if err != nil {
+				return Cube{}, fmt.Errorf("cube %s: %w", name, err)
+			}
+			cube.OnErrors = append(cube.OnErrors, route)
 		case strings.HasPrefix(line, "on_fail "):
 			target := strings.TrimSpace(strings.TrimPrefix(line, "on_fail "))
 			target = strings.TrimSpace(strings.TrimPrefix(target, "->"))
@@ -401,6 +405,19 @@ func parseCube(name string, body []string) (Cube, error) {
 		}
 	}
 	return cube, nil
+}
+
+func parseErrorRoute(line string) (ErrorRoute, error) {
+	errorName, target, ok := strings.Cut(line, "->")
+	if !ok {
+		return ErrorRoute{}, fmt.Errorf("on_error must use '<error> -> <target>'")
+	}
+	errorName = strings.TrimSpace(errorName)
+	target = strings.TrimSpace(target)
+	if errorName == "" || target == "" {
+		return ErrorRoute{}, fmt.Errorf("on_error must include error and target")
+	}
+	return ErrorRoute{Error: errorName, Target: target}, nil
 }
 
 func parseRetryPolicy(body []string, index int) (*RetryPolicy, int, error) {

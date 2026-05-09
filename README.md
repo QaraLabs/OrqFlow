@@ -45,7 +45,7 @@ task serve              # runtime API, starts without workflow until deploy
 task deploy             # deploy a committed .orq workflow to a running runtime
 task modeler            # local workflow layout editor
 task validate           # validate the example workflow, or WORKFLOW=path/to/file.orq
-task clean APPROVE=y    # remove local runtime/Postgres/build artifacts
+task clean APPROVE=y    # remove local runtime/Postgres volume/build artifacts
 task example APPROVE=y  # recreate and run the bundled example
 task demo               # drive runtime and operator flows
 task stop               # stop local OrqFlow processes (alias: task kill)
@@ -77,7 +77,7 @@ The committed example lives in `examples/orders-mini`:
 - API demo driver: `examples/orders-mini/cmd/run-demo`
 
 Regenerate it with `task generate`, `task build`, or `task example APPROVE=y`.
-`task example` starts the runtime without an active workflow, then deploys the committed example contract through `orqflow deploy examples/orders-mini/workflow.orq`. After the example is running, `task demo` covers the runtime/operator flow.
+`task example` starts the runtime without an active workflow, then deploys the current local example contract through `orqflow deploy --local examples/orders-mini/workflow.orq`. After the example is running, `task demo` covers the runtime/operator flow.
 
 ## Deployment
 
@@ -89,11 +89,11 @@ ORQFLOW_TOKEN=$ORQFLOW_DEPLOY_TOKEN \
 orqflow deploy path/to/workflow.orq
 ```
 
-`orqflow deploy` reads git remote, current commit hash, branch metadata, actor, and CI metadata from the current repository. The server fetches the committed `.orq` file from the git remote, validates it, stores a workflow snapshot, and activates it. Different runtime environments are separate OrqFlow URLs/tokens; the deployment payload has no environment field.
+By default, `orqflow deploy` reads git remote, current commit hash, branch metadata, actor, and CI metadata from the current repository. The server fetches the committed `.orq` file from the git remote, validates it, stores a workflow snapshot, and activates it. For local examples, `orqflow deploy --local path/to/workflow.orq` posts the current file content without requiring a clean git commit. Different runtime environments are separate OrqFlow URLs/tokens; the deployment payload has no environment field.
 
 ## Local Runtime Files
 
-`task init` creates local `.env` without overwriting edited files. Postgres data is stored under `.orqflow/postgres`; use `task clean APPROVE=y` when you want to recreate local runtime state from scratch. Run `task generate` after cloning and after changing generator inputs.
+`task init` creates local `.env` without overwriting edited files. Local Postgres data is stored in the Compose `postgres-data` volume; use `task clean APPROVE=y` when you want to recreate local runtime state from scratch. Run `task generate` after cloning and after changing generator inputs.
 
 ## Documentation
 

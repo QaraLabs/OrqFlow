@@ -126,7 +126,11 @@ func render(doc *orqcontract.Document, pkg string, rpcImportPath string) ([]byte
 	f("\t\"fmt\"\n")
 	f("\t\"net/http\"\n")
 	f("\t\"strconv\"\n")
-	f("\t\"strings\"\n\n")
+	f("\t\"strings\"\n")
+	if usesUUIDScalar(doc) {
+		f("\n\t\"github.com/google/uuid\"\n")
+	}
+	f("\n")
 	f("\tgatewayruntime \"github.com/grpc-ecosystem/grpc-gateway/v2/runtime\"\n")
 	f("\trpc \"%s\"\n", rpcImportPath)
 	f("\t\"google.golang.org/grpc\"\n")
@@ -159,6 +163,10 @@ func render(doc *orqcontract.Document, pkg string, rpcImportPath string) ([]byte
 
 func renderAliases(b *bytes.Buffer, doc *orqcontract.Document) {
 	for _, alias := range doc.Aliases {
+		if resolvedScalarName(doc, alias.TargetType.Name) == "uuid" {
+			fmt.Fprintf(b, "type %s = uuid.UUID\n\n", orqcontract.ExportName(alias.Name))
+			continue
+		}
 		fmt.Fprintf(b, "type %s %s\n\n", orqcontract.ExportName(alias.Name), goType(alias.TargetType))
 	}
 }
@@ -448,6 +456,8 @@ func toRPCValueExpr(doc *orqcontract.Document, ref orqcontract.TypeRef, expr str
 	}
 	scalar := resolvedScalarName(doc, base.Name)
 	switch scalar {
+	case "uuid":
+		return expr + ".String()"
 	case "string", "decimal":
 		return "string(" + expr + ")"
 	case "int":
@@ -471,6 +481,8 @@ func fromRPCValueExpr(doc *orqcontract.Document, ref orqcontract.TypeRef, expr s
 	scalar := resolvedScalarName(doc, base.Name)
 	native := goType(base)
 	switch scalar {
+	case "uuid":
+		return "uuid.MustParse(" + expr + ")"
 	case "int":
 		return "int(" + expr + ")"
 	case "string", "decimal":
@@ -530,6 +542,8 @@ func protoGoType(doc *orqcontract.Document, ref orqcontract.TypeRef) string {
 
 func scalarType(name string) string {
 	switch name {
+	case "uuid":
+		return "uuid.UUID"
 	case "string":
 		return "string"
 	case "bool":
@@ -547,7 +561,7 @@ func scalarType(name string) string {
 
 func protoScalarType(name string) string {
 	switch name {
-	case "string", "decimal":
+	case "string", "uuid", "decimal":
 		return "string"
 	case "bool":
 		return "bool"
@@ -572,6 +586,8 @@ func protoScalarType(name string) string {
 
 func protoScalarGoType(name string) string {
 	switch name {
+	case "uuid":
+		return "string"
 	case "decimal":
 		return "string"
 	case "int":
@@ -585,6 +601,22 @@ func protoScalarGoType(name string) string {
 	default:
 		return scalarType(name)
 	}
+}
+
+func usesUUIDScalar(doc *orqcontract.Document) bool {
+	for _, alias := range doc.Aliases {
+		if resolvedScalarName(doc, alias.Name) == "uuid" || resolvedScalarName(doc, alias.TargetType.Name) == "uuid" {
+			return true
+		}
+	}
+	for _, st := range doc.Structs {
+		for _, field := range st.Fields {
+			if resolvedScalarName(doc, field.Type.Name) == "uuid" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func receiverMethodName(receiver orqcontract.Receiver) string {

@@ -50,7 +50,8 @@ func (s *Server) handle(msg requestMessage) error {
 	case "initialize":
 		return s.respond(msg.ID, initializeResult{
 			Capabilities: serverCapabilities{
-				TextDocumentSync: 1,
+				TextDocumentSync:   1,
+				DefinitionProvider: true,
 			},
 		})
 	case "shutdown":
@@ -86,6 +87,17 @@ func (s *Server) handle(msg requestMessage) error {
 			text = s.docs[params.TextDocument.URI]
 		}
 		return s.publishDiagnostics(params.TextDocument.URI, text)
+	case "textDocument/definition":
+		var params definitionParams
+		if err := json.Unmarshal(msg.Params, &params); err != nil {
+			return s.respond(msg.ID, nil)
+		}
+		text := s.docs[params.TextDocument.URI]
+		location := Definition(params.TextDocument.URI, text, params.Position)
+		if location == nil {
+			return s.respond(msg.ID, nil)
+		}
+		return s.respond(msg.ID, location)
 	default:
 		if msg.ID != nil {
 			return s.respondError(msg.ID, -32601, "method not found")
@@ -122,6 +134,205 @@ func Analyze(text string) []Diagnostic {
 		diagnostics = append(diagnostics, diagnosticFromError(text, err))
 	}
 	return diagnostics
+}
+
+func Definition(uri string, text string, position Position) *Location {
+	word, ok := wordAtPosition(text, position)
+	if !ok {
+		return nil
+	}
+	cube, ok := cubeAtPosition(text, position.Line)
+	if !ok {
+		if location, ok := topLevelDefinition(text, word); ok {
+			return location.withURI(uri)
+		}
+		if location, ok := flowBlockDefinition(text, word); ok {
+			return location.withURI(uri)
+		}
+		return nil
+	}
+	for line := cube.StartLine; line <= cube.EndLine; line++ {
+		raw := lineAt(text, line)
+		name, start, ok := cubeErrorDeclaration(raw)
+		if !ok || name != word {
+			continue
+		}
+		return &Location{
+			URI: uri,
+			Range: Range{
+				Start: Position{Line: line, Character: start},
+				End:   Position{Line: line, Character: start + len(name)},
+			},
+		}
+	}
+	if location, ok := topLevelDefinition(text, word); ok {
+		return location.withURI(uri)
+	}
+	if location, ok := flowBlockDefinition(text, word); ok {
+		return location.withURI(uri)
+	}
+	return nil
+}
+
+type locationRange struct {
+	Range Range
+}
+
+func (l locationRange) withURI(uri string) *Location {
+	return &Location{URI: uri, Range: l.Range}
+}
+
+type cubeRange struct {
+	StartLine int
+	EndLine   int
+}
+
+var (
+	topLevelDeclarationPattern = regexp.MustCompile(`^\s*(?:entity|event|command|enum|receiver|cube|flow|layout)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	typeDeclarationPattern     = regexp.MustCompile(`^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	flowBlockPatterns          = []*regexp.Regexp{
+		regexp.MustCompile(`^\s*step\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		regexp.MustCompile(`^\s*receive\s+([A-Za-z_][A-Za-z0-9_]*)\s*=`),
+		regexp.MustCompile(`^\s*timer\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		regexp.MustCompile(`^\s*task\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		regexp.MustCompile(`^\s*kill\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		regexp.MustCompile(`^\s*finish\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		regexp.MustCompile(`^\s*exclusive\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+	}
+	cubeHeaderPattern     = regexp.MustCompile(`^\s*cube\s+[A-Za-z_][A-Za-z0-9_]*\s*\{`)
+	cubeErrorPattern      = regexp.MustCompile(`^\s*error\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$`)
+	identifierCharPattern = regexp.MustCompile(`[A-Za-z0-9_]`)
+)
+
+func topLevelDefinition(text string, word string) (locationRange, bool) {
+	for lineNumber, raw := range strings.Split(text, "\n") {
+		line := stripLineComment(raw)
+		if location, ok := declarationLocation(lineNumber, line, word, topLevelDeclarationPattern); ok {
+			return location, true
+		}
+		if location, ok := declarationLocation(lineNumber, line, word, typeDeclarationPattern); ok {
+			return location, true
+		}
+	}
+	return locationRange{}, false
+}
+
+func flowBlockDefinition(text string, word string) (locationRange, bool) {
+	for lineNumber, raw := range strings.Split(text, "\n") {
+		line := stripLineComment(raw)
+		for _, pattern := range flowBlockPatterns {
+			if location, ok := declarationLocation(lineNumber, line, word, pattern); ok {
+				return location, true
+			}
+		}
+	}
+	return locationRange{}, false
+}
+
+func declarationLocation(lineNumber int, line string, word string, pattern *regexp.Regexp) (locationRange, bool) {
+	match := pattern.FindStringSubmatchIndex(line)
+	if len(match) != 4 {
+		return locationRange{}, false
+	}
+	if line[match[2]:match[3]] != word {
+		return locationRange{}, false
+	}
+	return locationRange{Range: Range{
+		Start: Position{Line: lineNumber, Character: match[2]},
+		End:   Position{Line: lineNumber, Character: match[3]},
+	}}, true
+}
+
+func cubeAtPosition(text string, line int) (cubeRange, bool) {
+	lines := strings.Split(text, "\n")
+	for index := 0; index < len(lines); index++ {
+		if !cubeHeaderPattern.MatchString(lines[index]) {
+			continue
+		}
+		depth := braceDelta(lines[index])
+		for end := index; end < len(lines); end++ {
+			if end > index {
+				depth += braceDelta(lines[end])
+			}
+			if depth <= 0 {
+				if line >= index && line <= end {
+					return cubeRange{StartLine: index, EndLine: end}, true
+				}
+				index = end
+				break
+			}
+		}
+	}
+	return cubeRange{}, false
+}
+
+func braceDelta(line string) int {
+	delta := 0
+	inString := false
+	escaped := false
+	for _, r := range line {
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if r == '\\' {
+				escaped = true
+				continue
+			}
+			if r == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch r {
+		case '"':
+			inString = true
+		case '{':
+			delta++
+		case '}':
+			delta--
+		}
+	}
+	return delta
+}
+
+func cubeErrorDeclaration(line string) (string, int, bool) {
+	match := cubeErrorPattern.FindStringSubmatchIndex(line)
+	if len(match) != 4 {
+		return "", 0, false
+	}
+	return line[match[2]:match[3]], match[2], true
+}
+
+func wordAtPosition(text string, position Position) (string, bool) {
+	line := lineAt(text, position.Line)
+	if line == "" || position.Character < 0 || position.Character > len(line) {
+		return "", false
+	}
+	start := position.Character
+	if start == len(line) {
+		start--
+	}
+	for start > 0 && identifierCharPattern.MatchString(line[start-1:start]) {
+		start--
+	}
+	end := position.Character
+	for end < len(line) && identifierCharPattern.MatchString(line[end:end+1]) {
+		end++
+	}
+	if start >= end {
+		return "", false
+	}
+	return line[start:end], true
+}
+
+func lineAt(text string, line int) string {
+	lines := strings.Split(text, "\n")
+	if line < 0 || line >= len(lines) {
+		return ""
+	}
+	return lines[line]
 }
 
 func deprecatedDiagnostics(text string) []Diagnostic {
@@ -215,7 +426,7 @@ func diagnosticFromError(text string, err error) Diagnostic {
 }
 
 func typoDiagnostics(text string) []Diagnostic {
-	known := []string{"syntax", "package", "option", "import", "type", "entity", "event", "command", "enum", "receiver", "cube", "flow", "layout", "relation", "accepts", "returns", "emits", "idempotency_key", "timeout", "input", "output", "uses", "error", "retry", "max_attempts", "backoff", "on_fail", "receive", "step", "task", "timer", "kill", "finish", "exclusive", "when", "default", "block"}
+	known := []string{"syntax", "package", "option", "import", "type", "entity", "event", "command", "enum", "receiver", "cube", "flow", "layout", "relation", "accepts", "returns", "emits", "idempotency_key", "timeout", "input", "output", "error", "retry", "max_attempts", "backoff", "on_fail", "on_error", "receive", "step", "task", "timer", "kill", "finish", "exclusive", "when", "default", "block"}
 	knownSet := map[string]struct{}{}
 	for _, word := range known {
 		knownSet[word] = struct{}{}
@@ -353,7 +564,8 @@ type initializeResult struct {
 }
 
 type serverCapabilities struct {
-	TextDocumentSync int `json:"textDocumentSync"`
+	TextDocumentSync   int  `json:"textDocumentSync"`
+	DefinitionProvider bool `json:"definitionProvider"`
 }
 
 type didOpenParams struct {
@@ -383,6 +595,11 @@ type didSaveParams struct {
 	Text         string                 `json:"text,omitempty"`
 }
 
+type definitionParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Position     Position               `json:"position"`
+}
+
 type textDocumentIdentifier struct {
 	URI string `json:"uri"`
 }
@@ -402,6 +619,11 @@ type Diagnostic struct {
 type Range struct {
 	Start Position `json:"start"`
 	End   Position `json:"end"`
+}
+
+type Location struct {
+	URI   string `json:"uri"`
+	Range Range  `json:"range"`
 }
 
 type Position struct {

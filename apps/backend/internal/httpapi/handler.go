@@ -190,8 +190,8 @@ func (h *Handler) deployments(w http.ResponseWriter, r *http.Request) {
 	if input.Source.Type == "" {
 		input.Source.Type = "git"
 	}
-	if input.Source.Type != "git" || input.Source.Remote == "" || input.Source.CommitHash == "" || input.Source.Path == "" || !strings.HasSuffix(strings.ToLower(input.Source.Path), ".orq") {
-		writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_deployment", Message: "deployment source must include git remote, commitHash, and .orq path"}})
+	if err := validateDeploymentSource(input.Source); err != nil {
+		writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_deployment", Message: err.Error()}})
 		return
 	}
 	deployment, err := h.service.DeployWorkflow(r.Context(), input)
@@ -200,6 +200,25 @@ func (h *Handler) deployments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, deployment)
+}
+
+func validateDeploymentSource(source workflow.DeploymentSource) error {
+	if source.Path == "" || !strings.HasSuffix(strings.ToLower(source.Path), ".orq") {
+		return errors.New("deployment source must include a .orq path")
+	}
+	switch source.Type {
+	case "git":
+		if source.Remote == "" || source.CommitHash == "" {
+			return errors.New("git deployment source must include remote and commitHash")
+		}
+	case "local":
+		if strings.TrimSpace(source.Content) == "" {
+			return errors.New("local deployment source must include content")
+		}
+	default:
+		return errors.New("deployment source type must be git or local")
+	}
+	return nil
 }
 
 func (h *Handler) requests(w http.ResponseWriter, r *http.Request) {

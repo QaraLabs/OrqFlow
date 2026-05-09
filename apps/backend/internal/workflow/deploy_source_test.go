@@ -37,12 +37,36 @@ func TestLoadDefinitionGitSourceFetchesCommittedOrqFile(t *testing.T) {
 	}
 }
 
+func TestLoadDefinitionLocalSourceParsesInlineContent(t *testing.T) {
+	raw := deployWorkflowContent()
+	definition, sourceContract, meta, err := LoadDefinitionLocalSource(DeploymentSource{
+		Type:    "local",
+		Path:    "flows/orders.orq",
+		Content: string(raw),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if definition.Name != "DeployFlow" || !strings.Contains(sourceContract, "DeployCommand") {
+		t.Fatalf("unexpected loaded definition=%+v source=%s", definition, sourceContract)
+	}
+	if !strings.HasPrefix(meta.CommitHash, "local:") || meta.SourceRef != "local:flows/orders.orq" || meta.SourceGraph[0].Ref != "flows/orders.orq" {
+		t.Fatalf("unexpected source metadata: %+v", meta)
+	}
+}
+
 func writeDeployWorkflow(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	raw := []byte(`syntax = "orq/v1";
+	if err := os.WriteFile(path, deployWorkflowContent(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func deployWorkflowContent() []byte {
+	return []byte(`syntax = "orq/v1";
 package deploy.test.v1;
 option go_package = "github.com/acme/deploy/testv1;testv1";
 
@@ -60,9 +84,6 @@ flow DeployFlow {
   returns start.output;
 }
 `)
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func runGit(t *testing.T, dir string, args ...string) {

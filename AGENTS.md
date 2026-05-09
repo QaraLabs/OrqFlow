@@ -31,13 +31,13 @@
 ## Generated And Local Files
 - Generated files are committed. If changing `.orq` parsing/validation/generation, SQL queries, migrations, or `examples/orders-mini/workflow.orq`, run `task generate` before build/test commands and include regenerated output.
 - The committed workflow source is `examples/orders-mini/workflow.orq`; `.env` and `.orqflow/` are ignored local runtime state created by `task init` or `task example APPROVE=y`.
-- `task example` prepares local `.env` and `.orqflow`, starts the runtime without an active workflow, then deploys `examples/orders-mini/workflow.orq` through `orqflow deploy`. It prompts before overwriting existing `.env`, `workflow.yaml`, or `workflow.yml`. `task example APPROVE=y` skips the prompt. The actual runtime, deploy command, receiver, and web processes run through `pnpm run example` using `npm-run-all2`.
+- `task example` prepares local `.env` and `.orqflow`, starts the runtime without an active workflow, then deploys the current local `examples/orders-mini/workflow.orq` content through `orqflow deploy --local`. It prompts before overwriting existing `.env`, `workflow.yaml`, or `workflow.yml`. `task example APPROVE=y` skips the prompt. The actual runtime, deploy command, receiver, and web processes run through `pnpm run example` using `npm-run-all2`.
 - `task demo` expects `task example APPROVE=y` to be running and exercises the deployed workflow through HTTP API requests.
 - `task stop` stops local OrqFlow runtime, modeler, example receiver, and web dev processes; `task kill` is an alias.
-- `task clean APPROVE=y` stops local processes, stops local Compose services, and removes local runtime/Postgres/build artifacts, including `.env`, `.orqflow`, `bin`, and web `dist`.
+- `task clean APPROVE=y` stops local processes, stops local Compose services, removes the local Postgres Docker volume, and removes local runtime/build artifacts, including `.env`, `.orqflow`, `bin`, and web `dist`.
 
 ## Runtime And Web Quirks
-- Default runtime uses Postgres data under `.orqflow/postgres`, API on `:17400`, and backend service handlers from `ORQFLOW_BACKEND_URL`. It starts without an active workflow until `orqflow deploy` or `POST /api/v1/deployments` publishes the first committed `.orq` file.
+- Default runtime uses the local Compose Postgres volume, API on `:17400`, and backend service handlers from `ORQFLOW_BACKEND_URL`. It starts without an active workflow until `orqflow deploy` or `POST /api/v1/deployments` publishes the first `.orq` workflow.
 - Workflow changes are activated only by deployment events. There is no runtime file watcher and no `ORQFLOW_WORKFLOW_FILE`; existing requests stay pinned to their original workflow commit hash.
 - `task serve` can start Docker Compose service `postgres` in local mode when Postgres is unavailable.
 - Web dev server is `task dev` / Vite on port `5173`; Vite proxies `/api`, `/healthz`, `/readyz`, and `/metrics` to `http://127.0.0.1:17400`.

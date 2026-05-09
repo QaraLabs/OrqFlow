@@ -10,9 +10,10 @@
     "generate": "task generate",
     "lint": "task lint",
     "test": "task test",
-    "example": "run-p example:runtime example:deploy example:worker example:web",
+    "example": "run-p example:runtime example:worker example:deploy-and-web",
     "example:runtime": "./bin/orqflow serve",
-    "example:deploy": "bash -uc 'for _ in {1..100}; do ./bin/orqflow deploy examples/orders-mini/workflow.orq --source \"$(pwd)\" --url http://127.0.0.1:17400 && exit 0; sleep 0.2; done; exit 1'",
+    "example:deploy-and-web": "run-s example:deploy example:web",
+    "example:deploy": "bash scripts/example-deploy.sh",
     "example:worker": "go run ./examples/orders-mini",
     "example:demo": "go run ./examples/orders-mini/cmd/run-demo",
     "example:web": "pnpm --filter @orqflow/web dev"

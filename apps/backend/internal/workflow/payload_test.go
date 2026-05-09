@@ -63,3 +63,19 @@ func TestValidatePayloadAcceptsIntegerFloatAndRejectsInvalidEntrySchema(t *testi
 		t.Fatalf("expected invalid entry schema issue, got %+v", issues)
 	}
 }
+
+func TestValidatePayloadRejectsInvalidUUIDFormat(t *testing.T) {
+	schema := map[string]any{
+		SchemaKeyType: string(SchemaTypeObject),
+		SchemaKeyProperties: map[string]any{
+			"customer_id": map[string]any{SchemaKeyType: string(SchemaTypeString), SchemaKeyFormat: SchemaFormatUUID},
+		},
+	}
+	if issues := ValidatePayload(schema, map[string]any{"customer_id": "11111111-1111-1111-1111-111111111111"}); len(issues) != 0 {
+		t.Fatalf("expected valid uuid to pass, got %+v", issues)
+	}
+	issues := ValidatePayload(schema, map[string]any{"customer_id": "customer-1"})
+	if len(issues) != 1 || issues[0].Type != "invalid_payload_format" || issues[0].Path != "payload.customer_id" {
+		t.Fatalf("expected invalid uuid format issue, got %+v", issues)
+	}
+}

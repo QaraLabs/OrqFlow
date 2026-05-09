@@ -57,19 +57,30 @@ type EntrySpec struct {
 }
 
 type BlockSpec struct {
-	ID          string         `json:"id"`
-	Title       string         `json:"title"`
-	Kind        BlockKind      `json:"kind"`
-	Description string         `json:"description,omitempty"`
-	Outgoing    []FlowEdgeSpec `json:"outgoing,omitempty"`
-	Topic       string         `json:"topic,omitempty"`
-	Duration    string         `json:"duration,omitempty"`
-	Retry       *RetryPolicy   `json:"retry,omitempty"`
-	FailTarget  string         `json:"failTarget,omitempty"`
-	Layout      *BlockLayout   `json:"layout,omitempty"`
-	Color       BlockColor     `json:"color,omitempty"`
-	Gateway     *GatewaySpec   `json:"gateway,omitempty"`
-	Deprecated  string         `json:"deprecated,omitempty"`
+	ID          string           `json:"id"`
+	Title       string           `json:"title"`
+	Kind        BlockKind        `json:"kind"`
+	Description string           `json:"description,omitempty"`
+	Outgoing    []FlowEdgeSpec   `json:"outgoing,omitempty"`
+	Topic       string           `json:"topic,omitempty"`
+	Duration    string           `json:"duration,omitempty"`
+	Retry       *RetryPolicy     `json:"retry,omitempty"`
+	Errors      []CubeErrorSpec  `json:"errors,omitempty"`
+	ErrorRoutes []ErrorRouteSpec `json:"errorRoutes,omitempty"`
+	FailTarget  string           `json:"failTarget,omitempty"`
+	Layout      *BlockLayout     `json:"layout,omitempty"`
+	Color       BlockColor       `json:"color,omitempty"`
+	Gateway     *GatewaySpec     `json:"gateway,omitempty"`
+	Deprecated  string           `json:"deprecated,omitempty"`
+}
+
+type CubeErrorSpec struct {
+	Name string `json:"name"`
+}
+
+type ErrorRouteSpec struct {
+	Error  string `json:"error"`
+	Target string `json:"target"`
 }
 
 type RetryPolicy struct {
@@ -213,7 +224,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 			continue
 		default:
 			cube := cubeByName(doc, step.Cube)
-			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: kebab(step.Cube), Retry: retryFromContract(cube.Retry), FailTarget: kebab(cube.OnFail), Color: color, Deprecated: cube.Deprecated})
+			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: kebab(step.Cube), Retry: retryFromContract(cube.Retry), Errors: errorsFromContract(cube.Errors), ErrorRoutes: errorRoutesFromContract(cube.OnErrors), FailTarget: kebab(cube.OnFail), Color: color, Deprecated: cube.Deprecated})
 		}
 		if step.Next != "" {
 			blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, annotatedEdge(id, kebab(step.Next), step.Note))
@@ -318,6 +329,28 @@ func retryFromContract(policy *orqcontract.RetryPolicy) *RetryPolicy {
 	return &RetryPolicy{MaxAttempts: policy.MaxAttempts, Backoff: policy.Backoff}
 }
 
+func errorsFromContract(errors []string) []CubeErrorSpec {
+	if len(errors) == 0 {
+		return nil
+	}
+	out := make([]CubeErrorSpec, 0, len(errors))
+	for _, name := range errors {
+		out = append(out, CubeErrorSpec{Name: name})
+	}
+	return out
+}
+
+func errorRoutesFromContract(routes []orqcontract.ErrorRoute) []ErrorRouteSpec {
+	if len(routes) == 0 {
+		return nil
+	}
+	out := make([]ErrorRouteSpec, 0, len(routes))
+	for _, route := range routes {
+		out = append(out, ErrorRouteSpec{Error: route.Error, Target: kebab(route.Target)})
+	}
+	return out
+}
+
 func structByName(doc *orqcontract.Document, name string) orqcontract.Struct {
 	for _, st := range doc.Structs {
 		if st.Name == name {
@@ -341,6 +374,8 @@ func exampleForStruct(doc *orqcontract.Document, st orqcontract.Struct) map[stri
 
 func exampleForType(doc *orqcontract.Document, ref orqcontract.TypeRef) any {
 	switch scalarName(doc, ref.Name) {
+	case "uuid":
+		return "11111111-1111-1111-1111-111111111111"
 	case "bool":
 		return true
 	case "int", "int32", "int64", "uint", "uint32", "uint64":
@@ -380,6 +415,8 @@ func schemaForType(doc *orqcontract.Document, ref orqcontract.TypeRef) map[strin
 		return schemaForStruct(doc, st)
 	}
 	switch scalarName(doc, ref.Name) {
+	case "uuid":
+		return map[string]any{SchemaKeyType: string(SchemaTypeString), SchemaKeyFormat: SchemaFormatUUID}
 	case "bool":
 		return map[string]any{SchemaKeyType: string(SchemaTypeBoolean)}
 	case "int", "int32", "int64", "uint", "uint32", "uint64":
@@ -522,6 +559,24 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 				issues = append(issues, issue("missing_fail_target", "blocks."+block.ID+".failTarget", block.FailTarget, fmt.Sprintf("block %q fail target %q does not exist", block.ID, block.FailTarget), "point failTarget to an existing block id"))
 			}
 		}
+		declaredErrors := map[string]struct{}{}
+		for _, item := range block.Errors {
+			declaredErrors[item.Name] = struct{}{}
+		}
+		seenErrorRoutes := map[string]struct{}{}
+		for routeIndex, route := range block.ErrorRoutes {
+			path := fmt.Sprintf("blocks.%s.errorRoutes[%d]", block.ID, routeIndex)
+			if _, ok := declaredErrors[route.Error]; !ok {
+				issues = append(issues, issue("unknown_error_route", path+".error", route.Error, fmt.Sprintf("block %q routes undeclared error %q", block.ID, route.Error), "declare the cube error before routing it"))
+			}
+			if _, ok := seenErrorRoutes[route.Error]; ok {
+				issues = append(issues, issue("duplicate_error_route", path+".error", route.Error, fmt.Sprintf("block %q repeats route for error %q", block.ID, route.Error), "keep at most one route per error"))
+			}
+			seenErrorRoutes[route.Error] = struct{}{}
+			if _, ok := blocks[route.Target]; !ok {
+				issues = append(issues, issue("missing_error_target", path+".target", route.Target, fmt.Sprintf("block %q error route target %q does not exist", block.ID, route.Target), "point error routes to an existing block id"))
+			}
+		}
 		for edgeIndex, outgoing := range block.Outgoing {
 			path := fmt.Sprintf("blocks.%s.outgoing[%d]", block.ID, edgeIndex)
 			if outgoing.ID == "" {
@@ -557,6 +612,16 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 		for _, outgoing := range block.Outgoing {
 			if _, ok := blocks[outgoing.To]; ok {
 				walk(outgoing.To, append(trail, blockID))
+			}
+		}
+		if block.FailTarget != "" {
+			if _, ok := blocks[block.FailTarget]; ok {
+				walk(block.FailTarget, append(trail, blockID))
+			}
+		}
+		for _, route := range block.ErrorRoutes {
+			if _, ok := blocks[route.Target]; ok {
+				walk(route.Target, append(trail, blockID))
 			}
 		}
 		stack[blockID] = false

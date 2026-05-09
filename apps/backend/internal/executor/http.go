@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -54,6 +55,11 @@ func (e HTTPServiceExecutor) Execute(ctx context.Context, _ workflow.WorkflowSna
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(resp.Body)
+		body := strings.TrimSpace(string(raw))
+		if declared, ok := workflow.MatchBlockError(block, body); ok {
+			return nil, fmt.Errorf("%s.%s", block.Title, declared.Name)
+		}
 		return nil, fmt.Errorf("service %s returned %s", block.Topic, resp.Status)
 	}
 	if resp.StatusCode == http.StatusNoContent {

@@ -48,16 +48,16 @@ func TestGeneratedTransportServesGRPCGatewaySwaggerAndReflection(t *testing.T) {
 
 	client := rpc.NewOrdersReceiverServiceClient(conn)
 	created, err := client.CreateOrder(ctx, &rpc.CreateOrder{
-		CustomerId: "cust_001",
+		CustomerId: "44444444-4444-4444-4444-444444444444",
 		Items: []*rpc.CreateOrderItem{{
-			ProductId: "prod_001",
+			ProductId: "55555555-5555-5555-5555-555555555555",
 			Quantity:  1,
 		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.GetOrderId() != "ord_local_001" || created.GetCustomerId() != "cust_001" {
+	if created.GetOrderId() != localOrderID.String() || created.GetCustomerId() != "44444444-4444-4444-4444-444444444444" {
 		t.Fatalf("unexpected gRPC response: %+v", created)
 	}
 
@@ -68,7 +68,7 @@ func TestGeneratedTransportServesGRPCGatewaySwaggerAndReflection(t *testing.T) {
 	httpServer := httptest.NewServer(gateway)
 	t.Cleanup(httpServer.Close)
 
-	response, err := http.Post(httpServer.URL+"/receivers/create-order-receiver", "application/json", strings.NewReader(`{"customer_id":"cust_002","items":[{"product_id":"prod_002","quantity":2}]}`))
+	response, err := http.Post(httpServer.URL+"/receivers/create-order-receiver", "application/json", strings.NewReader(`{"customer_id":"66666666-6666-6666-6666-666666666666","items":[{"product_id":"77777777-7777-7777-7777-777777777777","quantity":2}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +80,11 @@ func TestGeneratedTransportServesGRPCGatewaySwaggerAndReflection(t *testing.T) {
 	if err := json.NewDecoder(response.Body).Decode(&gatewayCreated); err != nil {
 		t.Fatal(err)
 	}
-	if gatewayCreated["order_id"] != "ord_local_001" || gatewayCreated["customer_id"] != "cust_002" {
+	if gatewayCreated["order_id"] != localOrderID.String() || gatewayCreated["customer_id"] != "66666666-6666-6666-6666-666666666666" {
 		t.Fatalf("unexpected gateway response: %+v", gatewayCreated)
 	}
 
-	response, err = http.Post(httpServer.URL+"/receivers/approve-order-receiver-v2", "application/json", strings.NewReader(`{"approved_by":"operator_001","approved":true,"comment":"ok"}`))
+	response, err = http.Post(httpServer.URL+"/receivers/approve-order-receiver-v2", "application/json", strings.NewReader(`{"approved_by":"88888888-8888-8888-8888-888888888888","approved":true,"comment":"ok"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

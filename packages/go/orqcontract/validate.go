@@ -1,6 +1,10 @@
 package orqcontract
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+	"unicode"
+)
 
 func Validate(doc *Document) error {
 	if doc.Syntax == "" {
@@ -115,6 +119,9 @@ func Validate(doc *Document) error {
 		if err := validateNamedType(cube.Output, types, imports); err != nil {
 			return fmt.Errorf("cube %s output: %w", cube.Name, err)
 		}
+		if err := validateCubeErrors(cube); err != nil {
+			return err
+		}
 		if cube.Retry != nil && cube.Retry.MaxAttempts < 1 {
 			return fmt.Errorf("cube %s retry max_attempts must be at least 1", cube.Name)
 		}
@@ -147,6 +154,51 @@ func Validate(doc *Document) error {
 		}
 	}
 	return nil
+}
+
+func validateCubeErrors(cube Cube) error {
+	errors := map[string]struct{}{}
+	for _, name := range cube.Errors {
+		if !isIdentifier(name) {
+			return fmt.Errorf("cube %s declares invalid error %s", cube.Name, name)
+		}
+		if _, ok := errors[name]; ok {
+			return fmt.Errorf("cube %s repeats error %s", cube.Name, name)
+		}
+		errors[name] = struct{}{}
+	}
+	routes := map[string]struct{}{}
+	for _, route := range cube.OnErrors {
+		if _, ok := errors[route.Error]; !ok {
+			return fmt.Errorf("cube %s on_error references undeclared error %s", cube.Name, route.Error)
+		}
+		if strings.TrimSpace(route.Target) == "" {
+			return fmt.Errorf("cube %s on_error %s target is required", cube.Name, route.Error)
+		}
+		if _, ok := routes[route.Error]; ok {
+			return fmt.Errorf("cube %s repeats on_error route for %s", cube.Name, route.Error)
+		}
+		routes[route.Error] = struct{}{}
+	}
+	return nil
+}
+
+func isIdentifier(value string) bool {
+	if value == "" {
+		return false
+	}
+	for index, r := range value {
+		if index == 0 {
+			if r != '_' && !unicode.IsLetter(r) {
+				return false
+			}
+			continue
+		}
+		if r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func validateFlows(doc *Document, types map[string]string, imports map[string]struct{}) error {
@@ -238,7 +290,7 @@ func splitQualifiedName(name string) (string, string, bool) {
 
 func isScalarType(name string) bool {
 	switch name {
-	case "string", "bool", "int", "int32", "int64", "uint", "uint32", "uint64", "float32", "float64", "decimal", "bytes":
+	case "string", "uuid", "bool", "int", "int32", "int64", "uint", "uint32", "uint64", "float32", "float64", "decimal", "bytes":
 		return true
 	default:
 		return false

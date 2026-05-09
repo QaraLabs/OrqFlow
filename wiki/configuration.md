@@ -17,7 +17,7 @@ task init
 - `ORQFLOW_DEPLOY_TOKEN`: bearer token required by `POST /api/v1/deployments` when set.
 - `ORQFLOW_OPERATOR_CREATE_REQUESTS`: enables the local operator UI create-request form when set to `true`.
 
-Workflow source is not configured through `.env`. Start the runtime first, then activate a committed `.orq` file with `orqflow deploy path/to/workflow.orq` or `POST /api/v1/deployments`.
+Workflow source is not configured through `.env`. Start the runtime first, then activate a committed `.orq` file with `orqflow deploy path/to/workflow.orq` or local content with `orqflow deploy --local path/to/workflow.orq`.
 
 ## Local Files
 

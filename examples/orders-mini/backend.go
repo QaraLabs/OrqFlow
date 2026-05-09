@@ -9,7 +9,10 @@ import (
 	"strings"
 
 	"github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1"
+	"github.com/google/uuid"
 )
+
+var localOrderID = uuid.MustParse("33333333-3333-3333-3333-333333333333")
 
 func main() {
 	addr := os.Getenv("ORDERS_BACKEND_ADDR")
@@ -32,7 +35,7 @@ func main() {
 
 func createOrder(_ context.Context, input ordersv1.CreateOrder) (ordersv1.OrderCreated, error) {
 	return ordersv1.OrderCreated{
-		OrderId:    ordersv1.UUID("ord_local_001"),
+		OrderId:    localOrderID,
 		CustomerId: input.CustomerId,
 		Total:      ordersv1.Money("100.00"),
 	}, nil
@@ -40,8 +43,8 @@ func createOrder(_ context.Context, input ordersv1.CreateOrder) (ordersv1.OrderC
 
 func approveOrder(_ context.Context, input ordersv1.ApproveOrder) (ordersv1.OrderCreated, error) {
 	return ordersv1.OrderCreated{
-		OrderId:    ordersv1.UUID("ord_local_001"),
-		CustomerId: ordersv1.UUID(input.ApprovedBy),
+		OrderId:    localOrderID,
+		CustomerId: input.ApprovedBy,
 		Total:      ordersv1.Money("100.00"),
 	}, nil
 }
@@ -78,10 +81,10 @@ func handleService(w http.ResponseWriter, r *http.Request) {
 	var output map[string]any
 	switch topic {
 	case "validate-order", "validate-order-v2":
-		output = input.Context
+		output = createOrderOutput(input.Context)
 	case "price-order":
 		output = map[string]any{
-			"id":          "ord_local_001",
+			"id":          localOrderID.String(),
 			"customer_id": input.Context["customer_id"],
 			"status":      "pending",
 			"total":       "100.00",
@@ -92,4 +95,11 @@ func handleService(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"output": output})
+}
+
+func createOrderOutput(context map[string]any) map[string]any {
+	return map[string]any{
+		"customer_id": context["customer_id"],
+		"items":       context["items"],
+	}
 }

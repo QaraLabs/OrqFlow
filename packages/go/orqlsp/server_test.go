@@ -73,6 +73,89 @@ receiver OldReceiver {
 	}
 }
 
+func TestDefinitionResolvesOnErrorToCubeErrorDeclaration(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+
+  error CustomerNotFound;
+  on_error CustomerNotFound -> reject_order;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate = ValidateOrder;
+}
+`
+	location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, "on_error CustomerNotFound", "CustomerNotFound"))
+	if location == nil {
+		t.Fatal("expected definition location")
+	}
+	if location.Range.Start.Line != 15 {
+		t.Fatalf("expected definition on error declaration line, got %+v", location.Range)
+	}
+}
+
+func TestDefinitionResolvesTopLevelAndFlowBlockReferences(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+type UUID = string;
+
+command CreateOrder {
+  id: UUID = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+cube ValidateOrderV2 {
+  input CreateOrder;
+  output CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate = ValidateOrderV2 -> done;
+  finish done;
+}
+`
+	for _, tt := range []struct {
+		name        string
+		linePattern string
+		word        string
+		wantLine    int
+	}{
+		{name: "cube", linePattern: "ValidateOrderV2 ->", word: "ValidateOrderV2", wantLine: 13},
+		{name: "receiver", linePattern: "receive CreateOrderReceiver", word: "CreateOrderReceiver", wantLine: 9},
+		{name: "command", linePattern: "input CreateOrder", word: "CreateOrder", wantLine: 5},
+		{name: "type", linePattern: "id: UUID", word: "UUID", wantLine: 3},
+		{name: "block", linePattern: "-> done", word: "done", wantLine: 21},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, tt.linePattern, tt.word))
+			if location == nil {
+				t.Fatal("expected definition location")
+			}
+			if location.Range.Start.Line != tt.wantLine {
+				t.Fatalf("unexpected definition for %s: %+v", tt.word, location.Range)
+			}
+		})
+	}
+}
+
 func TestServerPublishesDiagnostics(t *testing.T) {
 	input := lspMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`) +
 		lspMessage(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/workflow.orq","text":"syntax = \"orq/v1\";\npackage demo.orders.v1;\nreciever Bad {\n}\n"}}}`) +
@@ -110,6 +193,56 @@ func TestServerPublishesDiagnostics(t *testing.T) {
 	}
 }
 
+func TestServerRespondsToDefinitionRequest(t *testing.T) {
+	text := "syntax = \"orq/v1\";\npackage demo.orders.v1;\n\ncommand CreateOrder {\n  id: string = 1;\n}\n\nreceiver CreateOrderReceiver {\n  accepts CreateOrder;\n}\n\ncube ValidateOrder {\n  input CreateOrder;\n  output CreateOrder;\n\n  error CustomerNotFound;\n  on_error CustomerNotFound -> reject_order;\n}\n"
+	input := lspMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`) +
+		lspMessage(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/workflow.orq","text":`+strconv.Quote(text)+`}}}`) +
+		lspMessage(`{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///tmp/workflow.orq"},"position":{"line":16,"character":13}}}`) +
+		lspMessage(`{"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}`) +
+		lspMessage(`{"jsonrpc":"2.0","method":"exit"}`)
+	var output bytes.Buffer
+	server := NewServer(strings.NewReader(input), &output)
+	if err := server.Run(); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := DecodeMessages(output.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range messages {
+		var msg struct {
+			ID     int      `json:"id"`
+			Result Location `json:"result"`
+		}
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			t.Fatal(err)
+		}
+		if msg.ID == 2 {
+			if msg.Result.Range.Start.Line != 15 {
+				t.Fatalf("unexpected definition response: %+v", msg.Result)
+			}
+			return
+		}
+	}
+	t.Fatalf("expected definition response in %s", output.String())
+}
+
 func lspMessage(payload string) string {
 	return "Content-Length: " + strconv.Itoa(len(payload)) + "\r\n\r\n" + payload
+}
+
+func positionOf(t *testing.T, text string, linePattern string, word string) Position {
+	t.Helper()
+	for line, raw := range strings.Split(text, "\n") {
+		if !strings.Contains(raw, linePattern) {
+			continue
+		}
+		character := strings.Index(raw, word)
+		if character < 0 {
+			t.Fatalf("word %q not found in line %q", word, raw)
+		}
+		return Position{Line: line, Character: character}
+	}
+	t.Fatalf("line pattern %q not found", linePattern)
+	return Position{}
 }

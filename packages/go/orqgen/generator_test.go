@@ -14,7 +14,7 @@ func TestGenerateGo(t *testing.T) {
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
 
-type UUID = string;
+type UUID = uuid;
 
 entity Order {
   id: UUID = 1;
@@ -36,6 +36,8 @@ receiver CreateOrderReceiver {
 cube ValidateOrder {
   input CreateOrder;
   output CreateOrder;
+
+  error OrderNotFound;
 }
 `))
 	if err != nil {
@@ -50,7 +52,7 @@ cube ValidateOrder {
 		t.Fatal(err)
 	}
 	source := string(raw)
-	for _, want := range []string{"type Order struct", "type CreateOrderReceiver interface", "func (c *Client) CreateOrder", "func (s *Server) RegisterCreateOrderReceiver", "func (s *Server) RegisterGRPC", "func NewGateway"} {
+	for _, want := range []string{"type Order struct", "var ErrValidateOrderOrderNotFound", "type CreateOrderReceiver interface", "func (c *Client) CreateOrder", "func (s *Server) RegisterCreateOrderReceiver", "func (s *Server) RegisterGRPC", "func NewGateway"} {
 		t.Run(want, func(t *testing.T) {
 			if !strings.Contains(source, want) {
 				t.Fatalf("generated source missing %q:\n%s", want, source)

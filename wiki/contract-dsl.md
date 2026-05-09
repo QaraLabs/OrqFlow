@@ -65,6 +65,22 @@ cube PriceOrder {
 }
 ```
 
+Cubes can also declare typed business errors. The generator emits Go sentinel errors, and the runtime can route declared errors before generic retry/incident handling:
+
+```orq
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+
+  error CustomerNotFound;
+  error ProductNotFound;
+  on_error CustomerNotFound -> reject_order;
+  on_error ProductNotFound -> reject_order;
+}
+```
+
+Service handlers return the generated error name, for example `ValidateOrder.CustomerNotFound`. Declared errors are treated as business outcomes: `on_error` routes first, then `on_fail`, then request failure. Undeclared service failures still follow retry and incident behavior.
+
 ## Flow Graph
 
 Flows are graph-shaped. Each non-terminal block emits one or more outgoing edges. A linear flow can still omit explicit targets:
@@ -154,7 +170,7 @@ Published workflows are immutable runtime snapshots identified by the deployed g
 
 This means adding a cube, moving cubes, changing edges, or changing receive topics affects only new requests created after the updated contract is published. Existing active requests continue on their original graph and can finish without being silently moved to the new pipeline.
 
-Changing a workflow requires a new deployment through `orqflow deploy` or `POST /api/v1/deployments`. There is no file watcher; new requests use the active deployed commit, while old requests keep their stored `workflowCommitHash`.
+Changing a workflow requires a new deployment through `orqflow deploy` or `POST /api/v1/deployments`. There is no file watcher; new requests use the active deployed workflow snapshot, while old requests keep their stored `workflowCommitHash`.
 
 Compatibility rules:
 
@@ -200,11 +216,17 @@ cube ValidateOrder {
   @deprecated(reason="Use ValidateOrderV2")
   input CreateOrder;
   output CreateOrder;
+
+  error CustomerNotFound;
+  on_error CustomerNotFound -> reject_order;
 }
 
 cube ValidateOrderV2 {
   input CreateOrder;
   output CreateOrder;
+
+  error CustomerNotFound;
+  on_error CustomerNotFound -> reject_order;
 }
 ```
 

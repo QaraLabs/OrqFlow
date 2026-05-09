@@ -9,7 +9,7 @@ package local.workflow.v1;
 
 option go_package = "github.com/QaraLabs/OrqFlow/gen/localv1;localv1";
 
-type UUID = string @format("uuid");
+type UUID = uuid;
 
 command StartWorkflow {
   request_id: UUID = 1;

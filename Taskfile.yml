@@ -64,36 +64,12 @@ tasks:
       - pnpm --filter @orqflow/web lint
       - pnpm --filter @orqflow/web type-check
 
-  test-db:
-    desc: Run Postgres integration tests when ORQFLOW_TEST_DATABASE_URL is set
-    cmds:
-      - go test ./apps/backend/internal/database ./apps/backend/internal/app
-
-  test-coverage:
-    desc: Run backend coverage report
-    cmds:
-      - mkdir -p .orqflow
-      - go test ./apps/backend/internal/... -coverprofile=.orqflow/backend.coverprofile
-      - go tool cover -func=.orqflow/backend.coverprofile
-
   fmt:
     desc: Format Go and web files
     cmds:
       - bash -uc 'git ls-files --cached --others --exclude-standard --deduplicate "*.go" | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | xargs -0 -r gofumpt -l -w'
       - bash -uc 'git ls-files --cached --others --exclude-standard --deduplicate "*.go" | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | xargs -0 -r gci write'
       - pnpm --filter @orqflow/web format
-
-  # Performance
-
-  bench:
-    desc: Run workflow runtime benchmark
-    cmds:
-      - go test ./apps/backend/internal/runtime -run '^$' -bench BenchmarkCreateAndCompleteRequest -benchmem
-
-  soak:
-    desc: Run workflow runtime soak test
-    cmds:
-      - go test ./apps/backend/internal/runtime -run TestWorkflowSoakCompletesRequestsWithoutIncidents -count=1 -v
 
   # Runtime and local development
 
@@ -194,13 +170,6 @@ tasks:
       - task: _build-orqflow
       - '{{.BIN}}/orqflow validate --workflow {{.WORKFLOW}}'
 
-  orqflow:
-    desc: Run the local orqflow binary after building it
-    cmds:
-      - sqlc generate
-      - task: _build-orqflow
-      - '{{.BIN}}/orqflow {{.CLI_ARGS}}'
-
   deploy:
     desc: Deploy a committed .orq workflow to the running OrqFlow API
     vars:
@@ -209,18 +178,6 @@ tasks:
       - sqlc generate
       - task: _build-orqflow
       - '{{.BIN}}/orqflow deploy {{.WORKFLOW}} {{.CLI_ARGS}}'
-
-  orqc:
-    desc: Run the local orqc binary after building it
-    cmds:
-      - task: _build-orqc
-      - '{{.BIN}}/orqc {{.CLI_ARGS}}'
-
-  orqlsp:
-    desc: Run the OrqFlow language server after building it
-    cmds:
-      - task: _build-orqlsp
-      - '{{.BIN}}/orqlsp {{.CLI_ARGS}}'
 
   # Example workflows
 
@@ -244,9 +201,10 @@ tasks:
           fi;
         fi
       - cp .env.example .env
-      - rm -rf .orqflow
+      - mkdir -p .orqflow
+      - rm -rf .orqflow/build .orqflow/cache
       - echo 'Starting OrqFlow example with npm-run-all2.'
-      - echo 'The example deploys examples/orders-mini/workflow.orq through orqflow deploy after the runtime is reachable.'
+      - echo 'The example deploys examples/orders-mini/workflow.orq through orqflow deploy --local after the runtime is reachable.'
       - echo 'Open http://localhost:5173 after Vite is ready.'
       - pnpm run example
 
@@ -271,7 +229,7 @@ tasks:
       - |
         bash -uc '
           if command -v docker >/dev/null 2>&1; then
-            docker compose down --remove-orphans || true;
+            docker compose down --remove-orphans --volumes || true;
           fi
         '
       - rm -rf .orqflow bin dist apps/web/dist apps/web/tsconfig.tsbuildinfo apps/**/.turbo .turbo tmp coverage .vite

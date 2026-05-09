@@ -3,10 +3,13 @@
 # The backend serve command can start this service when the default localhost
 # Postgres URL is unavailable. The service name must remain "postgres". The explicit port mapping
 # keeps localhost:5432 working across Linux, macOS, and Docker Desktop setups.
+# Data lives in a Docker volume so container-owned Postgres files do not make
+# the repository-local .orqflow directory unreadable to local tooling.
 
 services:
   postgres:
     image: postgres:16-alpine
+    network_mode: bridge
     ports:
       - "5432:5432"
     environment:
@@ -14,4 +17,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     volumes:
-      - ./.orqflow/postgres:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql/data
+
+volumes:
+  postgres-data:

@@ -1,6 +1,6 @@
 # OrqFlow Syntax for VS Code
 
-This extension provides `.orq` syntax highlighting and starts `orqlsp` for parser, validator, and typo diagnostics.
+This extension provides `.orq` syntax highlighting and starts `orqlsp` for parser, validator, typo diagnostics, and go-to-definition on cube `on_error` references.
 
 Build the language server from the repository root before using the extension locally:
 

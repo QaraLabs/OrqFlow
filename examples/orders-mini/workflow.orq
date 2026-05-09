@@ -21,33 +21,28 @@ package commerce.orders.v1;
 option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1";
 
 // Aliases keep domain names stable even when the wire type is scalar.
-type UUID = string @format("uuid");
-type Money = decimal @scale(2);
+type UUID = uuid;
+type Money = decimal;
 
-// Entities describe durable domain objects and relations between them.
+// Entities describe durable domain objects.
 // Field numbers are part of the compatibility contract.
 entity Customer {
   id: UUID = 1;
-  email: string = 2 @pii @unique;
+  email: string = 2;
   name: string = 3;
 }
 
 entity Product {
   id: UUID = 1;
-  sku: string = 2 @unique;
+  sku: string = 2;
   title: string = 3;
 }
 
-// Relations are named, typed navigation edges. They are generated as helper
-// methods in SDKs and can also be used by verifiers/modelers.
 entity Order {
   id: UUID = 1;
   customer_id: UUID = 2;
   status: OrderStatus = 3;
   total: Money = 4;
-
-  relation customer: Customer by customer_id -> Customer.id;
-  relation items: OrderItem[] by id -> OrderItem.order_id;
 }
 
 entity OrderItem {
@@ -56,9 +51,6 @@ entity OrderItem {
   product_id: UUID = 3;
   quantity: int32 = 4;
   price: Money = 5;
-
-  relation order: Order by order_id -> Order.id;
-  relation product: Product by product_id -> Product.id;
 }
 
 // Enum numeric values are stable. Add new values instead of renumbering old
@@ -95,7 +87,7 @@ command ApproveOrderV2 {
 
 type CreateOrderItem {
   product_id: UUID = 1;
-  quantity: int32 = 2 @min(1);
+  quantity: int32 = 2;
 }
 
 // Receivers are integration entrypoints. Generated Go code creates a typed
@@ -131,30 +123,25 @@ cube ValidateOrder {
   input CreateOrder;
   output CreateOrder;
 
-  uses Customer;
-  uses Product;
-
   error CustomerNotFound;
   error ProductNotFound;
+  on_error CustomerNotFound -> skip_notify;
+  on_error ProductNotFound -> skip_notify;
 }
 
 cube ValidateOrderV2 {
   input CreateOrder;
   output CreateOrder;
 
-  uses Customer;
-  uses Product;
-
   error CustomerNotFound;
   error ProductNotFound;
+  on_error CustomerNotFound -> skip_notify;
+  on_error ProductNotFound -> skip_notify;
 }
 
 cube PriceOrder {
   input CreateOrder;
   output Order;
-
-  uses Product;
-  uses OrderItem;
 
   retry {
     max_attempts = 3;
@@ -174,7 +161,7 @@ flow CreateOrderFlow {
   step price = PriceOrder color blue -> route_order note "Pricing result drives routing";
 
   exclusive route_order color purple {
-    when customer_id != "" -> approval_timer note "Known customer requires approval after a timer";
+    when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> approval_timer note "Known customer requires approval after a timer";
     when items != null -> auto_approve note "Fallback automated path";
     default -> skip_notify note "No usable order data";
   }
