@@ -85,7 +85,7 @@ func parseLogLevel(value string) slog.Level {
 func (r *Runtime) Serve(ctx context.Context) error {
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	r.Logger.Info("starting OrqFlow runtime", "httpAddr", r.Config.HTTPAddr, "storageDriver", r.Config.StorageDriver, "runtimeInterval", r.Config.RuntimeInterval, "watchInterval", r.Config.WatchInterval)
+	r.Logger.Info("starting OrqFlow runtime", "httpAddr", r.Config.HTTPAddr, "runtimeInterval", r.Config.RuntimeInterval, "watchInterval", r.Config.WatchInterval)
 	if r.Mock != nil && r.Mock.Enabled() {
 		if err := r.Mock.Start(); err != nil {
 			return err

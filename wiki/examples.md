@@ -5,7 +5,7 @@
 Path: `examples/orders-mini`
 
 - `workflow.orq`: feature showcase workflow contract.
-- `gen/ordersv1`: committed generated Go integration package.
+- `gen/ordersv1`: generated Go integration package created by `task generate`.
 - `backend.go`: tiny receiver backend using generated server helpers.
 - `README.md`: example-specific instructions.
 

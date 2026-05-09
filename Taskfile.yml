@@ -9,6 +9,8 @@ vars:
   EXAMPLE_GEN: ./examples/orders-mini/gen
 
 tasks:
+  # General
+
   default:
     desc: List available tasks
     cmds:
@@ -19,29 +21,53 @@ tasks:
     cmds:
       - pnpm install
 
-  build:
-    desc: Generate contracts and build Go binaries plus web assets
+  # Generation and build
+
+  generate:
+    desc: Generate sqlc, go generate outputs, and example contract code
     cmds:
+      - sqlc generate
       - task: _contracts-generate
+      - go generate ./...
+
+  build:
+    desc: Generate local outputs and build Go binaries plus web assets
+    cmds:
+      - task: generate
       - task: _build-go
       - task: _build-web
+
+  # Quality
 
   check:
     desc: Run the full quality gate
     cmds:
-      - task: _contracts-check
+      - task: test
+      - task: lint
+
+  test:
+    desc: Generate local outputs and run Go plus web tests
+    cmds:
+      - task: generate
       - go test ./...
+      - pnpm --filter @orqflow/web test
+
+  lint:
+    desc: Run sqlc, contract, Go, and web linters
+    cmds:
+      - mkdir -p .orqflow/cache/golangci-lint .orqflow/cache/eslint .orqflow/cache/tsc
+      - task: generate
+      - sqlc vet
+      - task: _contracts-check
       - go vet ./...
-      - golangci-lint run ./...
+      - GOLANGCI_LINT_CACHE="$(pwd)/.orqflow/cache/golangci-lint" golangci-lint run ./...
       - pnpm --filter @orqflow/web lint
       - pnpm --filter @orqflow/web type-check
 
-  test:
-    desc: Regenerate contracts and run Go plus web tests
+  test-db:
+    desc: Run Postgres integration tests when ORQFLOW_TEST_DATABASE_URL is set
     cmds:
-      - task: _contracts-generate
-      - go test ./...
-      - pnpm --filter @orqflow/web test
+      - go test ./apps/backend/internal/database ./apps/backend/internal/app
 
   test-coverage:
     desc: Run backend coverage report
@@ -51,10 +77,13 @@ tasks:
       - go tool cover -func=.orqflow/backend.coverprofile
 
   fmt:
-    desc: Format Go files
+    desc: Format Go and web files
     cmds:
       - bash -uc 'git ls-files --cached --others --exclude-standard --deduplicate "*.go" | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | xargs -0 -r gofumpt -l -w'
       - bash -uc 'git ls-files --cached --others --exclude-standard --deduplicate "*.go" | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | xargs -0 -r gci write'
+      - pnpm --filter @orqflow/web format
+
+  # Performance
 
   bench:
     desc: Run workflow runtime benchmark
@@ -66,48 +95,12 @@ tasks:
     cmds:
       - go test ./apps/backend/internal/runtime -run TestWorkflowSoakCompletesRequestsWithoutIncidents -count=1 -v
 
+  # Runtime and local development
+
   dev:
     desc: Run the web dev server
     cmds:
       - pnpm --filter @orqflow/web dev
-
-  example:
-    desc: Prepare local runtime files and run the bundled example
-    vars:
-      APPROVE: '{{.APPROVE | default ""}}'
-    cmds:
-      - task: _build-orqflow
-      - task: _contracts-generate
-      - |
-        if [ "{{.APPROVE}}" != "y" ] && [ "{{.APPROVE}}" != "yes" ]; then
-          existing="";
-          for file in .env workflow.orq workflow.yaml workflow.yml; do
-            if [ -e "$file" ]; then existing="${existing} ${file}"; fi;
-          done;
-          if [ -n "${existing}" ]; then
-            if [ ! -t 0 ]; then echo "Refusing to overwrite:${existing}. Run: task example APPROVE=y"; exit 1; fi;
-            read -r -p "Overwrite local runtime files (${existing# })? [y/N] " answer;
-            case "$answer" in y|Y|yes|YES) ;; *) echo 'Cancelled.'; exit 1;; esac;
-          fi;
-        fi
-      - cp .env.example .env
-      - cp {{.EXAMPLE_WORKFLOW}} workflow.orq
-      - rm -rf .orqflow
-      - echo 'Starting OrqFlow example with npm-run-all2.'
-      - echo 'Open http://localhost:5173 after Vite is ready.'
-      - pnpm run example
-
-  demo:
-    desc: Drive the bundled example and workflow version demo through the HTTP API
-    cmds:
-      - go run ./examples/orders-mini/cmd/run-demo
-      - echo 'Running workflow version pinning demo.'
-      - go run ./examples/orders-mini/cmd/version-demo
-
-  version-demo:
-    desc: Create requests across two active workflow versions in the running example
-    cmds:
-      - go run ./examples/orders-mini/cmd/version-demo {{.CLI_ARGS}}
 
   stop:
     desc: Stop local OrqFlow runtime, modeler, example, and web processes
@@ -173,18 +166,21 @@ tasks:
   init:
     desc: Create local runtime files
     cmds:
+      - sqlc generate
       - task: _build-orqflow
       - '{{.BIN}}/orqflow init'
 
   serve:
     desc: Run the OrqFlow runtime
     cmds:
+      - sqlc generate
       - task: _build-orqflow
       - '{{.BIN}}/orqflow serve {{.CLI_ARGS}}'
 
   modeler:
     desc: Run the local workflow layout modeler
     cmds:
+      - task: generate
       - task: _build-orqflow
       - task: _build-web
       - '{{.BIN}}/orqflow modeler {{.CLI_ARGS}}'
@@ -194,12 +190,14 @@ tasks:
     vars:
       WORKFLOW: '{{.WORKFLOW | default "workflow.orq"}}'
     cmds:
+      - sqlc generate
       - task: _build-orqflow
       - '{{.BIN}}/orqflow validate --workflow {{.WORKFLOW}}'
 
   orqflow:
     desc: Run the local orqflow binary after building it
     cmds:
+      - sqlc generate
       - task: _build-orqflow
       - '{{.BIN}}/orqflow {{.CLI_ARGS}}'
 
@@ -215,6 +213,48 @@ tasks:
       - task: _build-orqlsp
       - '{{.BIN}}/orqlsp {{.CLI_ARGS}}'
 
+  # Example workflows
+
+  example:
+    desc: Prepare local runtime files and run the bundled example
+    vars:
+      APPROVE: '{{.APPROVE | default ""}}'
+    cmds:
+      - task: generate
+      - task: _build-orqflow
+      - |
+        if [ "{{.APPROVE}}" != "y" ] && [ "{{.APPROVE}}" != "yes" ]; then
+          existing="";
+          for file in .env workflow.orq workflow.yaml workflow.yml; do
+            if [ -e "$file" ]; then existing="${existing} ${file}"; fi;
+          done;
+          if [ -n "${existing}" ]; then
+            if [ ! -t 0 ]; then echo "Refusing to overwrite:${existing}. Run: task example APPROVE=y"; exit 1; fi;
+            read -r -p "Overwrite local runtime files (${existing# })? [y/N] " answer;
+            case "$answer" in y|Y|yes|YES) ;; *) echo 'Cancelled.'; exit 1;; esac;
+          fi;
+        fi
+      - cp .env.example .env
+      - cp {{.EXAMPLE_WORKFLOW}} workflow.orq
+      - rm -rf .orqflow
+      - echo 'Starting OrqFlow example with npm-run-all2.'
+      - echo 'Open http://localhost:5173 after Vite is ready.'
+      - pnpm run example
+
+  demo:
+    desc: Drive the bundled example and workflow version demo through the HTTP API
+    cmds:
+      - go run ./examples/orders-mini/cmd/run-demo
+      - echo 'Running workflow version pinning demo.'
+      - go run ./examples/orders-mini/cmd/version-demo
+
+  version-demo:
+    desc: Create requests across two active workflow versions in the running example
+    cmds:
+      - go run ./examples/orders-mini/cmd/version-demo {{.CLI_ARGS}}
+
+  # Cleanup
+
   clean:
     desc: Remove local runtime and build artifacts
     vars:
@@ -225,8 +265,15 @@ tasks:
           echo 'Refusing to clean. Run: task clean APPROVE=y';
           exit 1;
         fi
+      - task: stop
+      - |
+        bash -uc '
+          if command -v docker >/dev/null 2>&1; then
+            docker compose down --remove-orphans || true;
+          fi
+        '
       - rm -rf .orqflow bin dist apps/web/dist apps/web/tsconfig.tsbuildinfo apps/**/.turbo .turbo tmp coverage .vite
-      - rm -f .env workflow.* *.db *.sqlite *.sqlite3 *.db-shm *.db-wal *.sqlite-shm *.sqlite-wal *.coverprofile coverage.out
+      - rm -f .env workflow.* *.db *.db-shm *.db-wal *.coverprofile coverage.out
 
   _build-go:
     internal: true
@@ -241,7 +288,7 @@ tasks:
       - mkdir -p {{.BIN}} {{.BUILD_STATE}}
       - |
         bash -uc '
-          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum sqlc.yaml apps/backend/db | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
           stamp="{{.BUILD_STATE}}/orqflow.sha256";
           if [ -x "{{.BIN}}/orqflow" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
             echo "orqflow is up to date";
@@ -256,7 +303,7 @@ tasks:
       - mkdir -p {{.BIN}} {{.BUILD_STATE}}
       - |
         bash -uc '
-          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum sqlc.yaml apps/backend/db | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
           stamp="{{.BUILD_STATE}}/orqc.sha256";
           if [ -x "{{.BIN}}/orqc" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
             echo "orqc is up to date";
@@ -271,7 +318,7 @@ tasks:
       - mkdir -p {{.BIN}} {{.BUILD_STATE}}
       - |
         bash -uc '
-          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum sqlc.yaml apps/backend/db | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
           stamp="{{.BUILD_STATE}}/orqlsp.sha256";
           if [ -x "{{.BIN}}/orqlsp" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
             echo "orqlsp is up to date";

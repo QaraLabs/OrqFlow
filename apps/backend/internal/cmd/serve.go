@@ -22,7 +22,7 @@ func newServeCommand() *cobra.Command {
 				return err
 			}
 			runtime, err := app.Build(context.Background())
-			if err != nil && cfg.Environment == config.EnvironmentLocal && cfg.StorageDriver == config.StorageDriverPostgres {
+			if err != nil && cfg.Environment == config.EnvironmentLocal {
 				cmd := exec.CommandContext(context.Background(), "docker", "compose", "up", "-d", "postgres")
 				if output, composeErr := cmd.CombinedOutput(); composeErr != nil {
 					return fmt.Errorf("start local postgres with docker compose: %w: %s", composeErr, string(output))

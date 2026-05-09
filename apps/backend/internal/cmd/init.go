@@ -50,7 +50,7 @@ func newInitCommand() *cobra.Command {
 				}
 				fmt.Println(line)
 			}
-			fmt.Println("Workspace is ready for local SQLite mode. Re-run `orqflow init` after upgrades to refresh `.env` comments and keep the local .orq workflow template available.")
+			fmt.Println("Workspace is ready for local Postgres mode. Re-run `orqflow init` after upgrades to refresh `.env` comments and keep the local .orq workflow template available.")
 			return nil
 		},
 	}
@@ -121,10 +121,6 @@ func ensureGitIgnore() error {
 		"*.db",
 		"*.db-shm",
 		"*.db-wal",
-		"*.sqlite",
-		"*.sqlite3",
-		"*.sqlite-shm",
-		"*.sqlite-wal",
 		"*.coverprofile",
 		"coverage.out",
 		"*.test",

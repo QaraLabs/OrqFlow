@@ -2,13 +2,17 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestBuildCreatesRuntimeFromLocalConfig(t *testing.T) {
@@ -85,8 +89,7 @@ func buildTestRuntime(t *testing.T) *Runtime {
 	prepareMigrations(t, dir)
 	writeWorkflow(t, filepath.Join(dir, "workflow.orq"))
 	chdir(t, dir)
-	t.Setenv("ORQFLOW_STORAGE_DRIVER", "sqlite")
-	t.Setenv("ORQFLOW_SQLITE_PATH", filepath.Join(dir, ".orqflow", "test.sqlite"))
+	t.Setenv("ORQFLOW_DATABASE_URL", postgresTestDatabaseURL(t))
 	t.Setenv("ORQFLOW_HTTP_ADDR", "127.0.0.1:0")
 	t.Setenv("ORQFLOW_MOCK_ENABLED", "false")
 	t.Setenv("ORQFLOW_WATCH_INTERVAL", "10ms")
@@ -114,11 +117,11 @@ func TestParseLogLevel(t *testing.T) {
 func prepareMigrations(t *testing.T, dir string) {
 	t.Helper()
 	root := repoRoot(t)
-	raw, err := os.ReadFile(filepath.Join(root, "apps", "backend", "db", "migrations", "sqlite", "001_init.sql"))
+	raw, err := os.ReadFile(filepath.Join(root, "apps", "backend", "db", "migrations", "001_init.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	targetDir := filepath.Join(dir, "apps", "backend", "db", "migrations", "sqlite")
+	targetDir := filepath.Join(dir, "apps", "backend", "db", "migrations")
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +154,38 @@ flow CreateOrderFlow {
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func postgresTestDatabaseURL(t *testing.T) string {
+	t.Helper()
+	raw := os.Getenv("ORQFLOW_TEST_DATABASE_URL")
+	if raw == "" {
+		t.Skip("ORQFLOW_TEST_DATABASE_URL is not set")
+	}
+	db, err := sql.Open("pgx", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	reset, err := os.ReadFile(filepath.Join(repoRoot(t), "apps", "backend", "db", "testschemas", "app_reset.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(reset)); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	query.Set("search_path", "orqflow_app_test")
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
 }
 
 func chdir(t *testing.T, dir string) {

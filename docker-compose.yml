@@ -1,10 +1,8 @@
-# Optional local Postgres helper for OrqFlow.
+# Local Postgres helper for OrqFlow.
 #
-# You do not need Docker for the default SQLite workflow.
-# Use this compose file only when ORQFLOW_STORAGE_DRIVER=postgres or when you want local
-# parity with server mode. The backend serve command expects the service name to remain
-# "postgres". The explicit port mapping keeps localhost:5432 working across Linux,
-# macOS, and Docker Desktop setups.
+# The backend serve command can start this service in local mode when Postgres is
+# unavailable. The service name must remain "postgres". The explicit port mapping
+# keeps localhost:5432 working across Linux, macOS, and Docker Desktop setups.
 
 services:
   postgres:

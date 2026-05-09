@@ -11,10 +11,8 @@ import (
 
 type Config struct {
 	Environment                   Environment
-	StorageDriver                 StorageDriver
 	HTTPAddr                      string
 	DatabaseURL                   string
-	SQLitePath                    string
 	WorkflowFile                  string
 	LogLevel                      string
 	MockEnabled                   bool
@@ -30,13 +28,6 @@ type Environment string
 
 const (
 	EnvironmentLocal Environment = "local"
-)
-
-type StorageDriver string
-
-const (
-	StorageDriverPostgres StorageDriver = "postgres"
-	StorageDriverSQLite   StorageDriver = "sqlite"
 )
 
 func Load() (Config, error) {
@@ -58,10 +49,8 @@ func Load() (Config, error) {
 
 	cfg := Config{
 		Environment:                   Environment(getenv("ORQFLOW_ENV", string(EnvironmentLocal))),
-		StorageDriver:                 StorageDriver(getenv("ORQFLOW_STORAGE_DRIVER", string(StorageDriverSQLite))),
 		HTTPAddr:                      getenv("ORQFLOW_HTTP_ADDR", ":17400"),
 		DatabaseURL:                   getenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"),
-		SQLitePath:                    getenv("ORQFLOW_SQLITE_PATH", filepath.Join(".orqflow", "orqflow.sqlite")),
 		WorkflowFile:                  getenv("ORQFLOW_WORKFLOW_FILE", "workflow.orq"),
 		LogLevel:                      getenv("ORQFLOW_LOG_LEVEL", "info"),
 		MockEnabled:                   getenv("ORQFLOW_MOCK_ENABLED", "true") == "true",
@@ -81,14 +70,8 @@ func Load() (Config, error) {
 }
 
 func (c Config) Validate() error {
-	if c.StorageDriver != StorageDriverSQLite && c.StorageDriver != StorageDriverPostgres {
-		return fmt.Errorf("ORQFLOW_STORAGE_DRIVER must be sqlite or postgres")
-	}
-	if c.StorageDriver == StorageDriverSQLite && c.SQLitePath == "" {
-		return fmt.Errorf("ORQFLOW_SQLITE_PATH is required when ORQFLOW_STORAGE_DRIVER=sqlite")
-	}
-	if c.StorageDriver == StorageDriverPostgres && c.DatabaseURL == "" {
-		return fmt.Errorf("ORQFLOW_DATABASE_URL is required when ORQFLOW_STORAGE_DRIVER=postgres")
+	if c.DatabaseURL == "" {
+		return fmt.Errorf("ORQFLOW_DATABASE_URL is required")
 	}
 	if c.WorkflowFile == "" {
 		return fmt.Errorf("ORQFLOW_WORKFLOW_FILE is required")

@@ -37,7 +37,5 @@ coverage.out
 *.tsbuildinfo
 *.log
 
-# Example generated integration code is committed intentionally.
+# Generated code is committed intentionally.
 !examples/**/*.orq
-!examples/orders-mini/gen/
-!examples/orders-mini/gen/**

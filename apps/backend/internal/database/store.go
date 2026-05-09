@@ -2,75 +2,116 @@ package database
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/database/dbgen"
 	appruntime "github.com/QaraLabs/OrqFlow/apps/backend/internal/runtime"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
-	_ "modernc.org/sqlite"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Store struct {
-	db     *sql.DB
-	driver config.StorageDriver
+	pool    *pgxpool.Pool
+	queries *dbgen.Queries
 }
 
 func Open(ctx context.Context, cfg config.Config) (*Store, error) {
-	var (
-		db  *sql.DB
-		err error
-	)
-
-	switch cfg.StorageDriver {
-	case config.StorageDriverSQLite:
-		if err := os.MkdirAll(filepath.Dir(cfg.SQLitePath), 0o755); err != nil {
-			return nil, fmt.Errorf("create sqlite directory: %w", err)
-		}
-		dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)", cfg.SQLitePath)
-		db, err = sql.Open("sqlite", dsn)
-	case config.StorageDriverPostgres:
-		db, err = sql.Open("pgx", cfg.DatabaseURL)
-	default:
-		return nil, fmt.Errorf("unsupported storage driver %q", cfg.StorageDriver)
-	}
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
-	if err := db.PingContext(ctx); err != nil {
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
 		return nil, err
 	}
-	if cfg.StorageDriver == config.StorageDriverSQLite {
-		db.SetMaxOpenConns(1)
-	}
-	store := &Store{db: db, driver: cfg.StorageDriver}
-	if err := store.runMigrations(cfg.ProjectRoot); err != nil {
+	if err := runMigrations(ctx, pool, cfg.ProjectRoot); err != nil {
+		pool.Close()
 		return nil, err
 	}
-	return store, nil
+	return &Store{pool: pool, queries: dbgen.New(pool)}, nil
 }
 
 func (s *Store) Close() error {
-	return s.db.Close()
+	s.pool.Close()
+	return nil
 }
 
-func (s *Store) runMigrations(projectRoot string) error {
-	migrationsDir := filepath.Join(projectRoot, "apps", "backend", "db", "migrations", string(s.driver))
-	if s.driver == config.StorageDriverPostgres {
-		if err := goose.SetDialect("postgres"); err != nil {
+func runMigrations(ctx context.Context, pool *pgxpool.Pool, projectRoot string) error {
+	migrationsDir := filepath.Join(projectRoot, "apps", "backend", "db", "migrations")
+	files, err := os.ReadDir(migrationsDir)
+	if err != nil {
+		return err
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].Name() < files[j].Name()
+	})
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	queries := dbgen.New(tx)
+	if err := queries.EnsureSchemaMigrations(ctx); err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
+	applied, err := queries.ListAppliedMigrations(ctx)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
+	seen := make(map[int64]bool, len(applied))
+	for _, version := range applied {
+		seen[version] = true
+	}
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".sql") {
+			continue
+		}
+		version, err := migrationVersion(file.Name())
+		if err != nil {
+			_ = tx.Rollback(ctx)
 			return err
 		}
-	} else {
-		if err := goose.SetDialect("sqlite3"); err != nil {
+		if seen[version] {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(migrationsDir, file.Name()))
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		if _, err := tx.Exec(ctx, string(raw)); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("apply migration %s: %w", file.Name(), err)
+		}
+		if err := queries.RecordMigration(ctx, dbgen.RecordMigrationParams{Version: version, Name: file.Name()}); err != nil {
+			_ = tx.Rollback(ctx)
 			return err
 		}
 	}
-	return goose.Up(s.db, migrationsDir)
+	return tx.Commit(ctx)
+}
+
+func migrationVersion(name string) (int64, error) {
+	prefix, _, ok := strings.Cut(name, "_")
+	if !ok {
+		prefix = strings.TrimSuffix(name, ".sql")
+	}
+	version, err := strconv.ParseInt(prefix, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse migration version %q: %w", name, err)
+	}
+	return version, nil
 }
 
 func (s *Store) Bootstrap(ctx context.Context, version workflow.WorkflowVersion, watcher workflow.WatcherStatus) error {
@@ -81,129 +122,127 @@ func (s *Store) Bootstrap(ctx context.Context, version workflow.WorkflowVersion,
 }
 
 func (s *Store) ListRequests(ctx context.Context, includeCompleted bool) ([]workflow.Request, error) {
-	query := fmt.Sprintf(`SELECT request_id, workflow_name, workflow_version, status, %s, %s, %s, %s, %s, revision, created_at, updated_at FROM requests`, s.jsonColumn("context"), s.jsonColumn("blocks"), s.jsonColumn("executions"), s.jsonColumn("incident"), s.jsonColumn("metadata"))
-	if !includeCompleted {
-		query += ` WHERE status != 'completed'`
+	var (
+		rows []dbgen.Request
+		err  error
+	)
+	if includeCompleted {
+		rows, err = s.queries.ListRequests(ctx)
+	} else {
+		rows, err = s.queries.ListActiveRequests(ctx)
 	}
-	query += ` ORDER BY updated_at DESC`
-	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	requests := make([]workflow.Request, 0)
-	for rows.Next() {
-		request, err := scanRequest(rows)
+	requests := make([]workflow.Request, 0, len(rows))
+	for _, row := range rows {
+		request, err := decodeRequest(row)
 		if err != nil {
 			return nil, err
 		}
 		requests = append(requests, request)
 	}
-	return requests, rows.Err()
+	return requests, nil
 }
 
 func (s *Store) GetRequest(ctx context.Context, requestID string) (workflow.Request, error) {
-	row := s.db.QueryRowContext(ctx, s.bind(fmt.Sprintf(`SELECT request_id, workflow_name, workflow_version, status, %s, %s, %s, %s, %s, revision, created_at, updated_at FROM requests WHERE request_id = ?`, s.jsonColumn("context"), s.jsonColumn("blocks"), s.jsonColumn("executions"), s.jsonColumn("incident"), s.jsonColumn("metadata"))), requestID)
-	request, err := scanRequest(row)
-	if err == sql.ErrNoRows {
+	row, err := s.queries.GetRequest(ctx, requestID)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.Request{}, workflow.ErrNotFound
 	}
-	return request, err
+	if err != nil {
+		return workflow.Request{}, err
+	}
+	return decodeRequest(row)
 }
 
 func (s *Store) CreateRequest(ctx context.Context, request workflow.Request, events []workflow.RequestEvent) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		query := fmt.Sprintf(`INSERT INTO requests (request_id, workflow_name, workflow_version, status, context, blocks, executions, incident, metadata, revision, created_at, updated_at) VALUES (?, ?, ?, ?, %s, %s, %s, %s, %s, ?, ?, ?)`, s.jsonParam(), s.jsonParam(), s.jsonParam(), s.jsonParam(), s.jsonParam())
-		if _, err := tx.ExecContext(ctx, s.bind(query), request.RequestID, request.WorkflowName, request.WorkflowVersion, request.Status, encode(request.Context), encode(request.Blocks), encode(request.ActiveExecutions), encodeNullable(request.Incident), encode(request.Metadata), request.Revision, request.CreatedAt, request.UpdatedAt); err != nil {
+	return s.withTx(ctx, func(q *dbgen.Queries) error {
+		if err := q.CreateRequest(ctx, dbgen.CreateRequestParams{
+			RequestID:       request.RequestID,
+			WorkflowName:    request.WorkflowName,
+			WorkflowVersion: request.WorkflowVersion,
+			Status:          string(request.Status),
+			RequestContext:  encode(request.Context),
+			Blocks:          encode(request.Blocks),
+			Executions:      encode(request.ActiveExecutions),
+			Incident:        encodeNullable(request.Incident),
+			Metadata:        encode(request.Metadata),
+			Revision:        request.Revision,
+			CreatedAt:       pgtype.Timestamp{Time: request.CreatedAt, Valid: true},
+			UpdatedAt:       pgtype.Timestamp{Time: request.UpdatedAt, Valid: true},
+		}); err != nil {
 			return err
 		}
-		return s.appendEventsTx(ctx, tx, events)
+		return appendEvents(ctx, q, events)
 	})
 }
 
 func (s *Store) UpdateRequest(ctx context.Context, request workflow.Request, events []workflow.RequestEvent, expectedRevision int64) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		query := fmt.Sprintf(`UPDATE requests SET workflow_name = ?, workflow_version = ?, status = ?, context = %s, blocks = %s, executions = %s, incident = %s, metadata = %s, revision = ?, updated_at = ? WHERE request_id = ? AND revision = ?`, s.jsonParam(), s.jsonParam(), s.jsonParam(), s.jsonParam(), s.jsonParam())
-		result, err := tx.ExecContext(ctx, s.bind(query), request.WorkflowName, request.WorkflowVersion, request.Status, encode(request.Context), encode(request.Blocks), encode(request.ActiveExecutions), encodeNullable(request.Incident), encode(request.Metadata), request.Revision, request.UpdatedAt, request.RequestID, expectedRevision)
-		if err != nil {
-			return err
-		}
-		affected, err := result.RowsAffected()
+	return s.withTx(ctx, func(q *dbgen.Queries) error {
+		affected, err := q.UpdateRequest(ctx, dbgen.UpdateRequestParams{
+			RequestID:        request.RequestID,
+			WorkflowName:     request.WorkflowName,
+			WorkflowVersion:  request.WorkflowVersion,
+			Status:           string(request.Status),
+			RequestContext:   encode(request.Context),
+			Blocks:           encode(request.Blocks),
+			Executions:       encode(request.ActiveExecutions),
+			Incident:         encodeNullable(request.Incident),
+			Metadata:         encode(request.Metadata),
+			Revision:         request.Revision,
+			UpdatedAt:        pgtype.Timestamp{Time: request.UpdatedAt, Valid: true},
+			ExpectedRevision: expectedRevision,
+		})
 		if err != nil {
 			return err
 		}
 		if affected == 0 {
 			return workflow.ErrConflict
 		}
-		return s.appendEventsTx(ctx, tx, events)
+		return appendEvents(ctx, q, events)
 	})
-}
-
-func (s *Store) appendEventsTx(ctx context.Context, tx *sql.Tx, events []workflow.RequestEvent) error {
-	for _, event := range events {
-		query := fmt.Sprintf(`INSERT INTO request_events (event_id, request_id, execution_id, type, message, payload, correlation_id, occurred_at) VALUES (?, ?, ?, ?, ?, %s, ?, ?)`, s.jsonParam())
-		if _, err := tx.ExecContext(ctx, s.bind(query), event.EventID, event.RequestID, event.ExecutionID, event.Type, event.Message, encode(event.Payload), event.Correlation, event.OccurredAt); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s *Store) ListEvents(ctx context.Context, requestID string, limit int) ([]workflow.RequestEvent, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, s.bind(fmt.Sprintf(`SELECT event_id, request_id, execution_id, type, message, %s, correlation_id, occurred_at FROM request_events WHERE request_id = ? ORDER BY occurred_at DESC LIMIT ?`, s.jsonColumn("payload"))), requestID, limit)
+	rows, err := s.queries.ListEvents(ctx, dbgen.ListEventsParams{RequestID: requestID, LimitRows: int32(limit)})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	items := make([]workflow.RequestEvent, 0)
-	for rows.Next() {
-		var event workflow.RequestEvent
-		var payload string
-		if err := rows.Scan(&event.EventID, &event.RequestID, &event.ExecutionID, &event.Type, &event.Message, &payload, &event.Correlation, &event.OccurredAt); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(payload), &event.Payload)
-		items = append(items, event)
-	}
-	return items, rows.Err()
+	return decodeEvents(rows)
 }
 
 func (s *Store) ListRecentEvents(ctx context.Context, limit int) ([]workflow.RequestEvent, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, s.bind(fmt.Sprintf(`SELECT event_id, request_id, execution_id, type, message, %s, correlation_id, occurred_at FROM request_events ORDER BY occurred_at DESC LIMIT ?`, s.jsonColumn("payload"))), limit)
+	rows, err := s.queries.ListRecentEvents(ctx, int32(limit))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	items := make([]workflow.RequestEvent, 0)
-	for rows.Next() {
-		var event workflow.RequestEvent
-		var payload string
-		if err := rows.Scan(&event.EventID, &event.RequestID, &event.ExecutionID, &event.Type, &event.Message, &payload, &event.Correlation, &event.OccurredAt); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(payload), &event.Payload)
-		items = append(items, event)
-	}
-	return items, rows.Err()
+	return decodeEvents(rows)
 }
 
 func (s *Store) PublishVersion(ctx context.Context, version workflow.WorkflowVersion, watcher workflow.WatcherStatus) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		versionQuery := fmt.Sprintf(`INSERT INTO workflow_versions (version, source_version, revision, lifecycle, definition, source_contract, validation, published_at, contract_version, contract_updated_at) VALUES (?, ?, ?, ?, %s, ?, %s, ?, ?, ?)`, s.jsonParam(), s.jsonParam())
-		if _, err := tx.ExecContext(ctx, s.bind(versionQuery), version.Version, version.SourceVersion, version.Revision, version.Lifecycle, encode(version.Definition), version.SourceContract, encode(version.ValidationIssues), version.PublishedAt, version.ContractVersion, version.LastContractUpdatedAt); err != nil {
+	return s.withTx(ctx, func(q *dbgen.Queries) error {
+		if err := q.CreateWorkflowVersion(ctx, dbgen.CreateWorkflowVersionParams{
+			Version:           version.Version,
+			SourceVersion:     version.SourceVersion,
+			Revision:          int32(version.Revision),
+			Lifecycle:         string(version.Lifecycle),
+			Definition:        encode(version.Definition),
+			SourceContract:    version.SourceContract,
+			Validation:        encode(version.ValidationIssues),
+			PublishedAt:       pgtype.Timestamp{Time: version.PublishedAt, Valid: true},
+			ContractVersion:   version.ContractVersion,
+			ContractUpdatedAt: pgtype.Timestamp{Time: version.LastContractUpdatedAt, Valid: true},
+		}); err != nil {
 			return err
 		}
-		runtimeQuery := fmt.Sprintf(`INSERT INTO workflow_runtime (name, active_version, watcher) VALUES ('default', ?, %s) ON CONFLICT (name) DO UPDATE SET active_version = EXCLUDED.active_version, watcher = EXCLUDED.watcher`, s.jsonParam())
-		if _, err := tx.ExecContext(ctx, s.bind(runtimeQuery), version.Version, encode(watcher)); err != nil {
-			return err
-		}
-		return nil
+		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveVersion: version.Version, Watcher: encode(watcher)})
 	})
 }
 
@@ -212,105 +251,157 @@ func (s *Store) WorkflowVersion(ctx context.Context, versionID string) (workflow
 }
 
 func (s *Store) LatestRevision(ctx context.Context, sourceVersion string) (int, error) {
-	row := s.db.QueryRowContext(ctx, s.bind(`SELECT COALESCE(MAX(revision), 0) FROM workflow_versions WHERE source_version = ?`), sourceVersion)
-	var revision int
-	if err := row.Scan(&revision); err != nil {
-		return 0, err
-	}
-	return revision, nil
-}
-
-func (s *Store) getVersion(ctx context.Context, versionID string) (workflow.WorkflowVersion, error) {
-	row := s.db.QueryRowContext(ctx, s.bind(fmt.Sprintf(`SELECT version, source_version, revision, lifecycle, %s, source_contract, %s, published_at, contract_version, contract_updated_at FROM workflow_versions WHERE version = ?`, s.jsonColumn("definition"), s.jsonColumn("validation"))), versionID)
-	version, err := scanVersion(row)
-	if err == sql.ErrNoRows {
-		return workflow.WorkflowVersion{}, workflow.ErrNotFound
-	}
-	return version, err
+	revision, err := s.queries.LatestRevision(ctx, sourceVersion)
+	return int(revision), err
 }
 
 func (s *Store) ActiveVersion(ctx context.Context) (workflow.WorkflowVersion, error) {
-	var versionID string
-	row := s.db.QueryRowContext(ctx, `SELECT active_version FROM workflow_runtime WHERE name = 'default'`)
-	if err := row.Scan(&versionID); err != nil {
-		if err == sql.ErrNoRows {
-			return workflow.WorkflowVersion{}, workflow.ErrNotFound
-		}
+	versionID, err := s.queries.ActiveVersionID(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.WorkflowVersion{}, workflow.ErrNotFound
+	}
+	if err != nil {
 		return workflow.WorkflowVersion{}, err
 	}
 	return s.getVersion(ctx, versionID)
 }
 
 func (s *Store) UpdateWatcher(ctx context.Context, status workflow.WatcherStatus) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		var versionID string
-		row := tx.QueryRowContext(ctx, `SELECT active_version FROM workflow_runtime WHERE name = 'default'`)
-		if err := row.Scan(&versionID); err != nil {
-			if err == sql.ErrNoRows {
-				return workflow.ErrNotFound
-			}
+	return s.withTx(ctx, func(q *dbgen.Queries) error {
+		versionID, err := q.ActiveVersionID(ctx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return workflow.ErrNotFound
+		}
+		if err != nil {
 			return err
 		}
-		query := fmt.Sprintf(`INSERT INTO workflow_runtime (name, active_version, watcher) VALUES ('default', ?, %s) ON CONFLICT (name) DO UPDATE SET active_version = EXCLUDED.active_version, watcher = EXCLUDED.watcher`, s.jsonParam())
-		_, err := tx.ExecContext(ctx, s.bind(query), versionID, encode(status))
-		return err
+		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveVersion: versionID, Watcher: encode(status)})
 	})
 }
 
 func (s *Store) WatcherStatus(ctx context.Context) (workflow.WatcherStatus, error) {
-	row := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT %s FROM workflow_runtime WHERE name = 'default'`, s.jsonColumn("watcher")))
-	var raw string
-	if err := row.Scan(&raw); err != nil {
-		if err == sql.ErrNoRows {
-			return workflow.WatcherStatus{}, workflow.ErrNotFound
-		}
+	raw, err := s.queries.WatcherStatus(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.WatcherStatus{}, workflow.ErrNotFound
+	}
+	if err != nil {
 		return workflow.WatcherStatus{}, err
 	}
 	var status workflow.WatcherStatus
-	if err := json.Unmarshal([]byte(raw), &status); err != nil {
+	if err := json.Unmarshal(raw, &status); err != nil {
 		return workflow.WatcherStatus{}, err
 	}
 	return status, nil
 }
 
-type scanner interface {
-	Scan(dest ...any) error
+func (s *Store) getVersion(ctx context.Context, versionID string) (workflow.WorkflowVersion, error) {
+	row, err := s.queries.GetWorkflowVersion(ctx, versionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.WorkflowVersion{}, workflow.ErrNotFound
+	}
+	if err != nil {
+		return workflow.WorkflowVersion{}, err
+	}
+	return decodeVersion(row)
 }
 
-func scanRequest(row scanner) (workflow.Request, error) {
-	var request workflow.Request
-	var contextJSON, blocksJSON, executionsJSON, incidentJSON, metadataJSON string
-	if err := row.Scan(&request.RequestID, &request.WorkflowName, &request.WorkflowVersion, &request.Status, &contextJSON, &blocksJSON, &executionsJSON, &incidentJSON, &metadataJSON, &request.Revision, &request.CreatedAt, &request.UpdatedAt); err != nil {
-		return workflow.Request{}, err
+func (s *Store) withTx(ctx context.Context, fn func(*dbgen.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
 	}
-	if err := json.Unmarshal([]byte(contextJSON), &request.Context); err != nil {
+	if err := fn(s.queries.WithTx(tx)); err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func appendEvents(ctx context.Context, q *dbgen.Queries, events []workflow.RequestEvent) error {
+	for _, event := range events {
+		if err := q.CreateRequestEvent(ctx, dbgen.CreateRequestEventParams{
+			EventID:       event.EventID,
+			RequestID:     event.RequestID,
+			ExecutionID:   pgtype.Text{String: event.ExecutionID, Valid: event.ExecutionID != ""},
+			Type:          event.Type,
+			Message:       event.Message,
+			Payload:       encode(event.Payload),
+			CorrelationID: pgtype.Text{String: event.Correlation, Valid: event.Correlation != ""},
+			OccurredAt:    pgtype.Timestamp{Time: event.OccurredAt, Valid: true},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func decodeRequest(row dbgen.Request) (workflow.Request, error) {
+	request := workflow.Request{
+		RequestID:       row.RequestID,
+		WorkflowName:    row.WorkflowName,
+		WorkflowVersion: row.WorkflowVersion,
+		Status:          workflow.RequestStatus(row.Status),
+		Revision:        row.Revision,
+		CreatedAt:       row.CreatedAt.Time,
+		UpdatedAt:       row.UpdatedAt.Time,
+	}
+	if err := json.Unmarshal(row.Context, &request.Context); err != nil {
 		return workflow.Request{}, fmt.Errorf("decode request context: %w", err)
 	}
-	if err := json.Unmarshal([]byte(blocksJSON), &request.Blocks); err != nil {
+	if err := json.Unmarshal(row.Blocks, &request.Blocks); err != nil {
 		return workflow.Request{}, fmt.Errorf("decode request blocks: %w", err)
 	}
-	if err := json.Unmarshal([]byte(executionsJSON), &request.ActiveExecutions); err != nil {
+	if err := json.Unmarshal(row.Executions, &request.ActiveExecutions); err != nil {
 		return workflow.Request{}, fmt.Errorf("decode request executions: %w", err)
 	}
-	if err := json.Unmarshal([]byte(incidentJSON), &request.Incident); err != nil {
+	if err := json.Unmarshal(row.Incident, &request.Incident); err != nil {
 		return workflow.Request{}, fmt.Errorf("decode request incident: %w", err)
 	}
-	if err := json.Unmarshal([]byte(metadataJSON), &request.Metadata); err != nil {
+	if err := json.Unmarshal(row.Metadata, &request.Metadata); err != nil {
 		return workflow.Request{}, fmt.Errorf("decode request metadata: %w", err)
 	}
 	return request, nil
 }
 
-func scanVersion(row scanner) (workflow.WorkflowVersion, error) {
-	var version workflow.WorkflowVersion
-	var definitionJSON, validationJSON string
-	if err := row.Scan(&version.Version, &version.SourceVersion, &version.Revision, &version.Lifecycle, &definitionJSON, &version.SourceContract, &validationJSON, &version.PublishedAt, &version.ContractVersion, &version.LastContractUpdatedAt); err != nil {
-		return workflow.WorkflowVersion{}, err
+func decodeEvents(rows []dbgen.RequestEvent) ([]workflow.RequestEvent, error) {
+	events := make([]workflow.RequestEvent, 0, len(rows))
+	for _, row := range rows {
+		event := workflow.RequestEvent{
+			EventID:    row.EventID,
+			RequestID:  row.RequestID,
+			Type:       row.Type,
+			Message:    row.Message,
+			OccurredAt: row.OccurredAt.Time,
+		}
+		if row.ExecutionID.Valid {
+			event.ExecutionID = row.ExecutionID.String
+		}
+		if row.CorrelationID.Valid {
+			event.Correlation = row.CorrelationID.String
+		}
+		if err := json.Unmarshal(row.Payload, &event.Payload); err != nil {
+			return nil, fmt.Errorf("decode request event payload: %w", err)
+		}
+		events = append(events, event)
 	}
-	if err := json.Unmarshal([]byte(definitionJSON), &version.Definition); err != nil {
+	return events, nil
+}
+
+func decodeVersion(row dbgen.WorkflowVersion) (workflow.WorkflowVersion, error) {
+	version := workflow.WorkflowVersion{
+		Version:               row.Version,
+		SourceVersion:         row.SourceVersion,
+		Revision:              int(row.Revision),
+		Lifecycle:             workflow.WorkflowVersionLifecycle(row.Lifecycle),
+		SourceContract:        row.SourceContract,
+		PublishedAt:           row.PublishedAt.Time,
+		ContractVersion:       row.ContractVersion,
+		LastContractUpdatedAt: row.ContractUpdatedAt.Time,
+	}
+	if err := json.Unmarshal(row.Definition, &version.Definition); err != nil {
 		return workflow.WorkflowVersion{}, fmt.Errorf("decode workflow definition: %w", err)
 	}
-	if err := json.Unmarshal([]byte(validationJSON), &version.ValidationIssues); err != nil {
+	if err := json.Unmarshal(row.Validation, &version.ValidationIssues); err != nil {
 		return workflow.WorkflowVersion{}, fmt.Errorf("decode workflow validation issues: %w", err)
 	}
 	return version, nil

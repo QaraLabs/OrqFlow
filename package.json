@@ -6,6 +6,9 @@
   "scripts": {
     "build": "task build",
     "check": "task check",
+    "fmt": "task fmt",
+    "generate": "task generate",
+    "lint": "task lint",
     "test": "task test",
     "example": "run-p example:runtime example:worker example:web",
     "example:runtime": "./bin/orqflow serve",

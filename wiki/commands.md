@@ -5,9 +5,13 @@ The root `Taskfile.yml` is the source of truth. Run `task` or `task --list` to l
 ## Public Commands
 
 - `task setup`: install JS workspace dependencies.
-- `task build`: generate the example contract and build Go binaries plus web assets.
-- `task check`: validate contracts, run Go tests, run `go vet`, run `golangci-lint`, lint web code, and type-check web code.
-- `task test`: regenerate contracts, run Go tests, and run web tests.
+- `task generate`: generate sqlc, `go generate` outputs, and example contract code. Run this before development on a fresh checkout and after changing generator inputs.
+- `task build`: generate local outputs, then build Go binaries plus web assets.
+- `task check`: validate sqlc queries and contracts, run Go tests, run `go vet`, run `golangci-lint`, lint web code, and type-check web code.
+- `task test`: generate local outputs, run Go tests, and run web tests.
+- `task lint`: generate local outputs, validate sqlc queries and contracts, run Go vet/cached golangci-lint, cached web lint, and cached web type-check.
+- `task fmt`: format Go files with gofumpt/gci and web files with Prettier.
+- `task test-db`: run Postgres integration tests when `ORQFLOW_TEST_DATABASE_URL` is set.
 - `task bench`: run the workflow create-and-complete benchmark.
 - `task soak`: run the concurrent workflow reliability smoke test.
 - `task dev`: run the web dev server.
@@ -20,7 +24,7 @@ The root `Taskfile.yml` is the source of truth. Run `task` or `task --list` to l
 - `task serve`: run the OrqFlow runtime.
 - `task modeler`: run the local workflow layout modeler.
 - `task validate`: validate a local workflow file.
-- `task clean APPROVE=y`: remove local runtime/build artifacts.
+- `task clean APPROVE=y`: stop local processes, stop local Compose services, and remove local runtime/Postgres/build artifacts.
 
 Internal tasks start with `_` and are intentionally hidden from `task --list`.
 
@@ -38,7 +42,7 @@ Internal tasks start with `_` and are intentionally hidden from `task --list`.
 
 ## Example Session
 
-`task example` copies `.env.example` to `.env`, copies `examples/orders-mini/workflow.orq` to root `workflow.orq`, removes `.orqflow`, and starts the example through `npm-run-all2`. If local runtime files already exist, it asks for confirmation before overwriting them. Use `task example APPROVE=y` to skip the prompt.
+`task example` copies `.env.example` to `.env`, copies `examples/orders-mini/workflow.orq` to root `workflow.orq`, and starts the example through `npm-run-all2`. If local runtime files already exist, it asks for confirmation before overwriting them. Use `task example APPROVE=y` to skip the prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data under `.orqflow/postgres`.
 
 The parallel processes are:
 

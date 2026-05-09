@@ -2,24 +2,24 @@ package database
 
 import "encoding/json"
 
-func encode(value any) string {
+func encode(value any) []byte {
 	if value == nil {
-		return "{}"
+		return []byte("{}")
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {
-		return "{}"
+		return []byte("{}")
 	}
-	return string(payload)
+	return payload
 }
 
-func encodeNullable(value any) string {
+func encodeNullable(value any) []byte {
 	if value == nil {
-		return "null"
+		return []byte("null")
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {
-		return "null"
+		return []byte("null")
 	}
-	return string(payload)
+	return payload
 }

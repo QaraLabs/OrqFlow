@@ -2,7 +2,8 @@ package database
 
 import (
 	"context"
-	"errors"
+	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,51 +11,24 @@ import (
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-func TestDialectHelpers(t *testing.T) {
-	postgres := &Store{driver: config.StorageDriverPostgres}
-	if got := postgres.bind("SELECT ? + ?"); got != "SELECT $1 + $2" {
-		t.Fatalf("unexpected postgres bind: %q", got)
-	}
-	if got := postgres.jsonParam(); got != "?::jsonb" {
-		t.Fatalf("unexpected postgres json param: %q", got)
-	}
-	if got := postgres.jsonColumn("payload"); got != "payload::text" {
-		t.Fatalf("unexpected postgres json column: %q", got)
-	}
-
-	sqlite := &Store{driver: config.StorageDriverSQLite}
-	if got := sqlite.bind("SELECT ?"); got != "SELECT ?" {
-		t.Fatalf("unexpected sqlite bind: %q", got)
-	}
-	if got := sqlite.jsonParam(); got != "?" {
-		t.Fatalf("unexpected sqlite json param: %q", got)
-	}
-	if got := sqlite.jsonColumn("payload"); got != "payload" {
-		t.Fatalf("unexpected sqlite json column: %q", got)
-	}
-}
-
 func TestEncodeHelpers(t *testing.T) {
-	if got := encode(map[string]any{"ok": true}); got != `{"ok":true}` {
+	if got := string(encode(map[string]any{"ok": true})); got != `{"ok":true}` {
 		t.Fatalf("unexpected encoded value: %q", got)
 	}
-	if got := encode(nil); got != "{}" {
+	if got := string(encode(nil)); got != "{}" {
 		t.Fatalf("nil encode should be object fallback, got %q", got)
 	}
-	if got := encodeNullable(nil); got != "null" {
+	if got := string(encodeNullable(nil)); got != "null" {
 		t.Fatalf("nil nullable encode should be null, got %q", got)
 	}
 }
 
-func TestSQLiteStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
+func TestPostgresStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 	ctx := context.Background()
-	store, err := Open(ctx, config.Config{
-		StorageDriver: config.StorageDriverSQLite,
-		SQLitePath:    filepath.Join(t.TempDir(), ".orqflow", "test.sqlite"),
-		ProjectRoot:   repoRoot(t),
-	})
+	store, err := Open(ctx, postgresTestConfig(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +103,7 @@ func TestSQLiteStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 	if err := store.UpdateRequest(ctx, request, []workflow.RequestEvent{workflow.NewEvent("req-1", "exec-1", "request_completed", "done", nil, "corr-2")}, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpdateRequest(ctx, request, nil, 1); !errors.Is(err, workflow.ErrConflict) {
+	if err := store.UpdateRequest(ctx, request, nil, 1); err != workflow.ErrConflict {
 		t.Fatalf("expected revision conflict, got %v", err)
 	}
 	activeRequests, err := store.ListRequests(ctx, false)
@@ -157,7 +131,7 @@ func TestSQLiteStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 	if err != nil || active.Version != "v1.0.0-2" {
 		t.Fatalf("unexpected active version after publish: version=%+v err=%v", active, err)
 	}
-	if _, err := store.WorkflowVersion(ctx, "missing"); !errors.Is(err, workflow.ErrNotFound) {
+	if _, err := store.WorkflowVersion(ctx, "missing"); err != workflow.ErrNotFound {
 		t.Fatalf("expected missing version to map to ErrNotFound, got %v", err)
 	}
 	watcher.Healthy = false
@@ -169,6 +143,38 @@ func TestSQLiteStorePersistsWorkflowRequestsEventsAndWatcher(t *testing.T) {
 	if err != nil || loadedWatcher.LastError != "reload failed" {
 		t.Fatalf("unexpected watcher status: watcher=%+v err=%v", loadedWatcher, err)
 	}
+}
+
+func postgresTestConfig(t *testing.T) config.Config {
+	t.Helper()
+	raw := os.Getenv("ORQFLOW_TEST_DATABASE_URL")
+	if raw == "" {
+		t.Skip("ORQFLOW_TEST_DATABASE_URL is not set")
+	}
+	db, err := sql.Open("pgx", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	reset, err := os.ReadFile(filepath.Join(repoRoot(t), "apps", "backend", "db", "testschemas", "database_reset.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(reset)); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	query.Set("search_path", "orqflow_database_test")
+	parsed.RawQuery = query.Encode()
+	return config.Config{DatabaseURL: parsed.String(), ProjectRoot: repoRoot(t)}
 }
 
 func storeTestVersion(version string, revision int) workflow.WorkflowVersion {

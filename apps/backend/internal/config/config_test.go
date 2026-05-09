@@ -8,23 +8,22 @@ import (
 	"time"
 )
 
-func TestValidateRejectsUnsupportedStorageDriver(t *testing.T) {
-	cfg := Config{StorageDriver: "mysql", SQLitePath: ".orqflow/orqflow.sqlite", WorkflowFile: "workflow.orq", HTTPAddr: ":17400"}
+func TestValidateRejectsMissingDatabaseURL(t *testing.T) {
+	cfg := Config{WorkflowFile: "workflow.orq", HTTPAddr: ":17400"}
 	err := cfg.Validate()
 	if err == nil {
 		t.Fatal("expected validation error")
 	}
-	if !strings.Contains(err.Error(), "ORQFLOW_STORAGE_DRIVER") {
-		t.Fatalf("expected storage driver error, got %v", err)
+	if !strings.Contains(err.Error(), "ORQFLOW_DATABASE_URL") {
+		t.Fatalf("expected database URL error, got %v", err)
 	}
 }
 
 func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	dir := t.TempDir()
 	chdir(t, dir)
-	t.Setenv("ORQFLOW_STORAGE_DRIVER", "sqlite")
 	t.Setenv("ORQFLOW_HTTP_ADDR", ":19000")
-	t.Setenv("ORQFLOW_SQLITE_PATH", "state/test.sqlite")
+	t.Setenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow_test?sslmode=disable")
 	t.Setenv("ORQFLOW_WORKFLOW_FILE", "flows/orders.orq")
 	t.Setenv("ORQFLOW_LOG_LEVEL", "debug")
 	t.Setenv("ORQFLOW_MOCK_ENABLED", "false")
@@ -40,7 +39,7 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	if cfg.ProjectRoot != dir || cfg.WorkflowSource != filepath.Join(dir, "flows", "orders.orq") {
 		t.Fatalf("unexpected paths: %+v", cfg)
 	}
-	if cfg.HTTPAddr != ":19000" || cfg.MockEnabled || cfg.WatchInterval != 150*time.Millisecond || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
+	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.MockEnabled || cfg.WatchInterval != 150*time.Millisecond || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
 		t.Fatalf("unexpected loaded config: %+v", cfg)
 	}
 }
@@ -67,11 +66,10 @@ func TestLoadRejectsInvalidRuntimeInterval(t *testing.T) {
 
 func TestValidateRejectsRequiredFields(t *testing.T) {
 	for name, cfg := range map[string]Config{
-		"workflow":       {StorageDriver: StorageDriverSQLite, SQLitePath: ".orqflow/orqflow.sqlite", HTTPAddr: ":17400"},
-		"http":           {StorageDriver: StorageDriverSQLite, SQLitePath: ".orqflow/orqflow.sqlite", WorkflowFile: "workflow.orq"},
-		"sqlite_path":    {StorageDriver: StorageDriverSQLite, WorkflowFile: "workflow.orq", HTTPAddr: ":17400"},
-		"postgres_url":   {StorageDriver: StorageDriverPostgres, WorkflowFile: "workflow.orq", HTTPAddr: ":17400"},
-		"mock_http_addr": {StorageDriver: StorageDriverSQLite, SQLitePath: ".orqflow/orqflow.sqlite", WorkflowFile: "workflow.orq", HTTPAddr: ":17400", MockEnabled: true},
+		"database_url":   {WorkflowFile: "workflow.orq", HTTPAddr: ":17400"},
+		"workflow":       {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400"},
+		"http":           {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", WorkflowFile: "workflow.orq"},
+		"mock_http_addr": {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", WorkflowFile: "workflow.orq", HTTPAddr: ":17400", MockEnabled: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := cfg.Validate(); err == nil {

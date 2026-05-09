@@ -13,7 +13,7 @@ Self-contained OrqFlow example with a workflow contract, generated Go package, a
 ## Regenerate
 
 ```bash
-task build
+task generate
 ```
 
 The internal contract generation task writes code into `examples/orders-mini/gen`.
@@ -24,7 +24,7 @@ The internal contract generation task writes code into `examples/orders-mini/gen
 task example
 ```
 
-The example prepares local runtime files and starts the OrqFlow runtime, the receiver backend, and the web UI with `npm-run-all2`. If local runtime files already exist, `task example` asks before overwriting them; use `task example APPROVE=y` to reset without a prompt. The receiver exposes active and deprecated topics side-by-side:
+The example prepares local runtime files and starts the OrqFlow runtime, the receiver backend, and the web UI with `npm-run-all2`. If local runtime files already exist, `task example` asks before overwriting them; use `task example APPROVE=y` to skip the prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data and recreate the example from scratch. The receiver exposes active and deprecated topics side-by-side:
 
 ```txt
 POST /receivers/create-order-receiver

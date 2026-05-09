@@ -6,9 +6,9 @@
     "build": "tsc --noEmit --pretty false && vite build",
     "dev": "vite",
     "format": "prettier --write .",
-    "lint": "eslint .",
+    "lint": "eslint . --cache --cache-location ../../.orqflow/cache/eslint/web.eslintcache",
     "test": "vitest run --passWithNoTests",
-    "type-check": "tsc --noEmit --pretty false"
+    "type-check": "tsc --noEmit --pretty false --incremental --tsBuildInfoFile ../../.orqflow/cache/tsc/web.tsbuildinfo"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.3",

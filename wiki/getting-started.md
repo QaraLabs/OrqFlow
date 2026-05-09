@@ -6,24 +6,25 @@
 - Node.js with Corepack or a local pnpm install
 - pnpm 10.17.0
 - go-task 3.x, exposed as `task`
+- sqlc for generated Postgres query code
+- Docker with Compose support for local Postgres
 - golangci-lint for `task check`
 - gofumpt and gci for `task fmt`
-
-Optional tools:
-
-- Docker with Compose support for the optional local Postgres service
 
 ## First Run
 
 ```bash
 task setup
+task generate
 task build
 task example
 ```
 
 `task setup` installs only the JS workspace dependencies for `apps/web`. Backend commands use Go directly through the root `Taskfile.yml`.
+`task generate` refreshes sqlc and example contract outputs needed by local builds and tests.
 
 `task example` asks before overwriting local `.env`, `workflow.orq`, `workflow.yaml`, or `workflow.yml`. Use `task example APPROVE=y` when you intentionally want to reset local runtime files without a prompt.
+Use `task clean APPROVE=y` first when you want to remove local Postgres data and recreate the example from scratch.
 
 ## Local Runtime
 

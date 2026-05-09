@@ -8,6 +8,7 @@ package ordersv1rpc
 
 import (
 	context "context"
+
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
@@ -97,9 +98,11 @@ type UnimplementedOrdersReceiverServiceServer struct{}
 func (UnimplementedOrdersReceiverServiceServer) CreateOrder(context.Context, *CreateOrder) (*OrderCreated, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateOrder not implemented")
 }
+
 func (UnimplementedOrdersReceiverServiceServer) ApproveOrder(context.Context, *ApproveOrder) (*OrderCreated, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApproveOrder not implemented")
 }
+
 func (UnimplementedOrdersReceiverServiceServer) ApproveOrderReceiverV2(context.Context, *ApproveOrderV2) (*emptypb.Empty, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApproveOrderReceiverV2 not implemented")
 }
