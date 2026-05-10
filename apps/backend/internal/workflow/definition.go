@@ -27,6 +27,7 @@ const (
 	BlockKindService          BlockKind = "service"
 	BlockKindReceive          BlockKind = "receive"
 	BlockKindExclusiveGateway BlockKind = "exclusive_gateway"
+	BlockKindLoopGateway      BlockKind = "loop_gateway"
 	BlockKindParallelGateway  BlockKind = "parallel_gateway"
 	BlockKindInclusiveGateway BlockKind = "inclusive_gateway"
 	BlockKindTimer            BlockKind = "timer"
@@ -49,6 +50,7 @@ const (
 type GatewayMode string
 
 const GatewayModeExclusive GatewayMode = "exclusive"
+const GatewayModeLoop GatewayMode = "loop"
 
 type EntrySpec struct {
 	Description string         `json:"description,omitempty"`
@@ -100,6 +102,7 @@ type FlowEdgeSpec struct {
 	Condition  string      `json:"condition,omitempty"`
 	IsDefault  bool        `json:"default,omitempty"`
 	Annotation string      `json:"annotation,omitempty"`
+	LoopRole   string      `json:"loopRole,omitempty"`
 	Layout     *EdgeLayout `json:"layout,omitempty"`
 }
 
@@ -217,6 +220,23 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 					Condition:  route.Condition,
 					IsDefault:  route.IsDefault,
 					Annotation: route.Annotation,
+				})
+			}
+			blocks = append(blocks, gateway)
+			previous = ""
+			continue
+		case "loop_gateway":
+			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindLoopGateway, Description: "Loop gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeLoop}}
+			for routeIndex, route := range step.Routes {
+				target := kebab(route.Target)
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
+					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
+					From:       id,
+					To:         target,
+					Condition:  route.Condition,
+					IsDefault:  route.IsDefault,
+					Annotation: route.Annotation,
+					LoopRole:   route.Role,
 				})
 			}
 			blocks = append(blocks, gateway)
@@ -497,9 +517,9 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 			if block.Topic == "" {
 				issues = append(issues, issue("missing_topic", path+".topic", block.ID, fmt.Sprintf("block %q requires topic for kind %q", block.ID, block.Kind), "set topic on the block"))
 			}
-		case BlockKindTask, BlockKindExclusiveGateway, BlockKindParallelGateway, BlockKindInclusiveGateway, BlockKindTimer, BlockKindSubprocess, BlockKindDefault:
+		case BlockKindTask, BlockKindExclusiveGateway, BlockKindLoopGateway, BlockKindParallelGateway, BlockKindInclusiveGateway, BlockKindTimer, BlockKindSubprocess, BlockKindDefault:
 		default:
-			issues = append(issues, issue("invalid_kind", path+".kind", string(block.Kind), fmt.Sprintf("block %q uses unsupported kind %q", block.ID, block.Kind), "use one of start, service, receive, task, gateways, timer, subprocess, kill, finish"))
+			issues = append(issues, issue("invalid_kind", path+".kind", string(block.Kind), fmt.Sprintf("block %q uses unsupported kind %q", block.ID, block.Kind), "use one of start, service, receive, task, gateways, loop, timer, subprocess, kill, finish"))
 		}
 
 		if !allowedColors[block.Color] {
@@ -537,6 +557,35 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 			}
 			if defaults != 1 {
 				issues = append(issues, issue("invalid_default_route_count", path+".outgoing", block.ID, fmt.Sprintf("exclusive gateway %q must define exactly one default route", block.ID), "mark exactly one outgoing edge as default"))
+			}
+		}
+		if block.Kind == BlockKindLoopGateway {
+			defaults := 0
+			repeats := 0
+			exits := 0
+			for _, outgoing := range block.Outgoing {
+				switch outgoing.LoopRole {
+				case "repeat":
+					repeats++
+				case "exit":
+					exits++
+				default:
+					issues = append(issues, issue("invalid_loop_route_role", path+".outgoing", outgoing.ID, fmt.Sprintf("loop gateway %q route %q must be repeat or exit", block.ID, outgoing.ID), "set loopRole to repeat or exit"))
+				}
+				if outgoing.IsDefault {
+					defaults++
+				} else if strings.TrimSpace(outgoing.Condition) == "" {
+					issues = append(issues, issue("missing_loop_route_condition", path+".outgoing", outgoing.ID, fmt.Sprintf("loop gateway %q has a non-default route without condition", block.ID), "set a condition or mark the route as default"))
+				}
+			}
+			if repeats == 0 {
+				issues = append(issues, issue("missing_loop_repeat", path+".outgoing", block.ID, fmt.Sprintf("loop gateway %q must define at least one repeat route", block.ID), "add a repeat route back into the loop"))
+			}
+			if exits == 0 {
+				issues = append(issues, issue("missing_loop_exit", path+".outgoing", block.ID, fmt.Sprintf("loop gateway %q must define at least one exit route", block.ID), "add an exit route out of the loop"))
+			}
+			if defaults != 1 {
+				issues = append(issues, issue("invalid_loop_default_route_count", path+".outgoing", block.ID, fmt.Sprintf("loop gateway %q must define exactly one default route", block.ID), "mark exactly one loop route as default"))
 			}
 		}
 	}
@@ -594,41 +643,8 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 		}
 	}
 
-	visited := map[string]bool{}
-	stack := map[string]bool{}
-	var walk func(string, []string)
-	walk = func(blockID string, trail []string) {
-		if stack[blockID] {
-			cycle := append(trail, blockID)
-			issues = append(issues, issue("cycle_detected", "blocks", blockID, fmt.Sprintf("cycle detected: %v", cycle), "remove the backward reference and keep the graph acyclic"))
-			return
-		}
-		if visited[blockID] {
-			return
-		}
-		visited[blockID] = true
-		stack[blockID] = true
-		block := blocks[blockID]
-		for _, outgoing := range block.Outgoing {
-			if _, ok := blocks[outgoing.To]; ok {
-				walk(outgoing.To, append(trail, blockID))
-			}
-		}
-		if block.FailTarget != "" {
-			if _, ok := blocks[block.FailTarget]; ok {
-				walk(block.FailTarget, append(trail, blockID))
-			}
-		}
-		for _, route := range block.ErrorRoutes {
-			if _, ok := blocks[route.Target]; ok {
-				walk(route.Target, append(trail, blockID))
-			}
-		}
-		stack[blockID] = false
-	}
-
 	startID := startIDs[0]
-	walk(startID, nil)
+	visited := reachableBlocks(startID, blocks)
 
 	for blockID := range blocks {
 		if !visited[blockID] {
@@ -640,7 +656,136 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 			issues = append(issues, issue("finish_unreachable", "blocks."+finishID, finishID, fmt.Sprintf("finish block %q is not reachable from start", finishID), "ensure the graph reaches the finish block"))
 		}
 	}
+	issues = append(issues, validateCycles(blocks)...)
 
+	return issues
+}
+
+func reachableBlocks(startID string, blocks map[string]BlockSpec) map[string]bool {
+	visited := map[string]bool{}
+	var walk func(string)
+	walk = func(blockID string) {
+		if visited[blockID] {
+			return
+		}
+		visited[blockID] = true
+		for _, target := range graphTargets(blocks[blockID]) {
+			if _, ok := blocks[target]; ok {
+				walk(target)
+			}
+		}
+	}
+	walk(startID)
+	return visited
+}
+
+func graphTargets(block BlockSpec) []string {
+	targets := make([]string, 0, len(block.Outgoing)+len(block.ErrorRoutes)+1)
+	for _, outgoing := range block.Outgoing {
+		targets = append(targets, outgoing.To)
+	}
+	if block.FailTarget != "" {
+		targets = append(targets, block.FailTarget)
+	}
+	for _, route := range block.ErrorRoutes {
+		targets = append(targets, route.Target)
+	}
+	return targets
+}
+
+func validateCycles(blocks map[string]BlockSpec) []ValidationIssue {
+	issues := make([]ValidationIssue, 0)
+	index := 0
+	indexes := map[string]int{}
+	lowLinks := map[string]int{}
+	onStack := map[string]bool{}
+	stack := []string{}
+	var strongConnect func(string)
+	strongConnect = func(blockID string) {
+		indexes[blockID] = index
+		lowLinks[blockID] = index
+		index++
+		stack = append(stack, blockID)
+		onStack[blockID] = true
+
+		for _, target := range graphTargets(blocks[blockID]) {
+			if _, ok := blocks[target]; !ok {
+				continue
+			}
+			if _, seen := indexes[target]; !seen {
+				strongConnect(target)
+				lowLinks[blockID] = min(lowLinks[blockID], lowLinks[target])
+			} else if onStack[target] {
+				lowLinks[blockID] = min(lowLinks[blockID], indexes[target])
+			}
+		}
+
+		if lowLinks[blockID] != indexes[blockID] {
+			return
+		}
+		component := []string{}
+		for {
+			last := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			onStack[last] = false
+			component = append(component, last)
+			if last == blockID {
+				break
+			}
+		}
+		issues = append(issues, validateCycleComponent(blocks, component)...)
+	}
+
+	for blockID := range blocks {
+		if _, seen := indexes[blockID]; !seen {
+			strongConnect(blockID)
+		}
+	}
+	return issues
+}
+
+func validateCycleComponent(blocks map[string]BlockSpec, component []string) []ValidationIssue {
+	inComponent := map[string]bool{}
+	for _, blockID := range component {
+		inComponent[blockID] = true
+	}
+	cyclic := len(component) > 1
+	if !cyclic {
+		for _, target := range graphTargets(blocks[component[0]]) {
+			if target == component[0] {
+				cyclic = true
+				break
+			}
+		}
+	}
+	if !cyclic {
+		return nil
+	}
+
+	loopIDs := []string{}
+	for _, blockID := range component {
+		if blocks[blockID].Kind == BlockKindLoopGateway {
+			loopIDs = append(loopIDs, blockID)
+		}
+	}
+	if len(loopIDs) == 0 {
+		sort.Strings(component)
+		return []ValidationIssue{issue("cycle_detected", "blocks", strings.Join(component, ","), fmt.Sprintf("cycle detected: %v", component), "route cycles through an explicit loop gateway with a repeat and exit path")}
+	}
+
+	issues := make([]ValidationIssue, 0)
+	for _, loopID := range loopIDs {
+		hasExternalExit := false
+		for _, outgoing := range blocks[loopID].Outgoing {
+			if outgoing.LoopRole == "exit" && !inComponent[outgoing.To] {
+				hasExternalExit = true
+				break
+			}
+		}
+		if !hasExternalExit {
+			issues = append(issues, issue("loop_exit_stays_in_cycle", "blocks."+loopID+".outgoing", loopID, fmt.Sprintf("loop gateway %q must have an exit route leaving its cycle", loopID), "point at least one exit route to a block outside the loop cycle"))
+		}
+	}
 	return issues
 }
 

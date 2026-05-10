@@ -150,15 +150,20 @@ cube PriceOrder {
 }
 
 // Showcase flow for every workflow feature currently implemented by OrqFlow:
-// service cubes, retry policies, timer waits, receive waits, explicit graph
-// edges, task no-op blocks, exclusive gateways, if/else gateways, edge
-// annotations, block colors, kill, finish, deprecated declarations, and modeler
+// service cubes, retry policies, loop gateways, timer waits, receive waits,
+// explicit graph edges, task no-op blocks, exclusive gateways, edge annotations,
+// block colors, kill, finish, deprecated declarations, and modeler
 // layout.
 flow CreateOrderFlow {
   receive CreateOrderReceiver;
 
   step validate_v2 = ValidateOrderV2 color blue -> price note "Validate request before pricing";
-  step price = PriceOrder color blue -> route_order note "Pricing result drives routing";
+  step price = PriceOrder color blue -> reprice_loop note "Pricing result may request a reprice";
+
+  loop reprice_loop color purple {
+    repeat when status == "retry" -> price note "Re-run pricing while order status requests it";
+    exit default -> route_order note "Accepted price continues through routing";
+  }
 
   exclusive route_order color purple {
     when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> approval_timer note "Known customer requires approval after a timer";
@@ -189,13 +194,14 @@ layout CreateOrderFlow {
   block start at 0,0;
   block validate-v2 at 520,0;
   block price at 1040,0;
-  block route-order at 1560,0;
-  block approval-timer at 2080,-260;
-  block approval-v2 at 2600,-260;
-  block auto-approve at 2080,0;
-  block skip-notify at 2080,180;
-  block review-note at 3120,-90;
-  block finish-route at 3640,-90;
-  block impossible at 4160,80;
-  block done at 4160,-180;
+  block reprice-loop at 1560,0;
+  block route-order at 2080,0;
+  block approval-timer at 2600,-260;
+  block approval-v2 at 3120,-260;
+  block auto-approve at 2600,0;
+  block skip-notify at 2600,180;
+  block review-note at 3640,-90;
+  block finish-route at 4160,-90;
+  block impossible at 4680,80;
+  block done at 4680,-180;
 }

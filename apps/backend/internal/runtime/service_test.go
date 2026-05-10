@@ -422,6 +422,9 @@ func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
 	if cancelled.Status != workflow.RequestStatusCancelled {
 		t.Fatalf("expected cancelled request, got %s", cancelled.Status)
 	}
+	if cancelled.ActiveExecutions[0].Status != workflow.ExecutionStatusCancelled || cancelled.Blocks["start"].Status != workflow.BlockRuntimeStatusCancelled {
+		t.Fatalf("expected cancelled execution and block state, got request=%+v block=%+v", cancelled.ActiveExecutions[0], cancelled.Blocks["start"])
+	}
 
 	repo := newBenchmarkRepo(t, benchmarkDefinition())
 	service = NewService(repo, failingExecutor{})

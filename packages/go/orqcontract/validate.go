@@ -237,7 +237,7 @@ func validateFlows(doc *Document, types map[string]string, imports map[string]st
 				if ok {
 					current = receiver.Accepts
 				}
-			case "task", "timer", "kill", "finish", "exclusive_gateway":
+			case "task", "timer", "kill", "finish", "exclusive_gateway", "loop_gateway":
 			default:
 				return fmt.Errorf("flow %s step %s has unsupported kind %s", flow.Name, step.Name, step.Kind)
 			}

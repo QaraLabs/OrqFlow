@@ -37,12 +37,15 @@ export type FlowToken = {
   status: string;
   tone: "active" | "incident";
   updatedAt: string;
+  wakeUpAt?: string;
+  attempts?: number;
 };
 
 export function FlowCanvas(props: {
   blocks: WorkflowBlock[];
   tokens?: FlowToken[];
   mode?: "readonly" | "modeler";
+  now?: string;
   onSelectBlock?: (blockId: string) => void;
   onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
 }) {
@@ -259,7 +262,8 @@ export function FlowCanvas(props: {
         {edges
           .filter(
             (edge) =>
-              selectedEdge === edge.id && (edge.condition || edge.default),
+              selectedEdge === edge.id &&
+              (edge.condition || edge.default || edge.loopRole),
           )
           .map((edge) => (
             <div
@@ -271,7 +275,11 @@ export function FlowCanvas(props: {
               }}
             >
               <span className="text-muted-foreground">
-                {edge.default ? "Default route" : "Condition"}
+                {edge.loopRole
+                  ? `${edge.loopRole === "repeat" ? "Repeat" : "Exit"} route`
+                  : edge.default
+                    ? "Default route"
+                    : "Condition"}
               </span>
               <div translate="no">
                 {edge.default ? "default" : edge.condition}
@@ -366,7 +374,11 @@ export function FlowCanvas(props: {
                 }
               }}
             >
-              <BlockContent block={block} tokens={blockTokens} />
+              <BlockContent
+                block={block}
+                tokens={blockTokens}
+                now={props.now}
+              />
             </div>
           );
         })}
@@ -375,8 +387,13 @@ export function FlowCanvas(props: {
   );
 }
 
-function BlockContent(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
+function BlockContent(props: {
+  block: WorkflowBlock;
+  tokens: FlowToken[];
+  now?: string;
+}) {
   if (isCompactShape(props.block.kind)) {
+    const waitingToken = props.tokens.find((token) => token.wakeUpAt);
     return (
       <div
         className={cn(
@@ -390,6 +407,13 @@ function BlockContent(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
         <div className="max-w-24 truncate text-[11px] font-semibold text-card-foreground">
           {props.block.title}
         </div>
+        {props.block.kind === "timer" && props.block.duration ? (
+          <div className="max-w-24 truncate text-[10px] font-medium tabular-nums text-muted-foreground">
+            {waitingToken?.wakeUpAt
+              ? formatCountdown(waitingToken.wakeUpAt, props.now)
+              : props.block.duration}
+          </div>
+        ) : null}
         <div className="absolute right-1 top-1">
           <BlockTokenBadge tokens={props.tokens} />
         </div>
@@ -418,6 +442,22 @@ function BlockContent(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
         <div className="mt-3 rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
           {topicLabel(props.block)}:{" "}
           <span translate="no">{props.block.topic}</span>
+        </div>
+      ) : null}
+      {props.block.duration ? (
+        <div className="mt-3 rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+          timer: <span translate="no">{props.block.duration}</span>
+        </div>
+      ) : null}
+      {props.block.retry ? (
+        <div className="mt-3 rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+          retry:{" "}
+          <span translate="no">
+            {props.block.retry.maxAttempts} attempts
+            {props.block.retry.backoff
+              ? `, ${props.block.retry.backoff} backoff`
+              : ""}
+          </span>
         </div>
       ) : null}
     </div>
@@ -491,6 +531,8 @@ function blockMarker(kind: string) {
   switch (kind) {
     case "exclusive_gateway":
       return "X";
+    case "loop_gateway":
+      return "LOOP";
     case "parallel_gateway":
       return "+";
     case "inclusive_gateway":
@@ -519,9 +561,29 @@ function isCompactShape(kind: string) {
 function isGateway(kind: string) {
   return (
     kind === "exclusive_gateway" ||
+    kind === "loop_gateway" ||
     kind === "parallel_gateway" ||
     kind === "inclusive_gateway"
   );
+}
+
+function formatCountdown(wakeUpAt: string, now?: string) {
+  const wake = new Date(wakeUpAt).getTime();
+  const base = now ? new Date(now).getTime() : Date.now();
+  if (Number.isNaN(wake) || Number.isNaN(base)) {
+    return wakeUpAt;
+  }
+  const remaining = Math.max(0, wake - base);
+  if (remaining === 0) {
+    return "due";
+  }
+  const seconds = Math.ceil(remaining / 1000);
+  if (seconds < 60) {
+    return `${seconds}s left`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return `${minutes}m ${rest}s left`;
 }
 
 function BlockTokenBadge(props: { tokens: FlowToken[] }) {

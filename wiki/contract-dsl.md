@@ -120,6 +120,7 @@ The default color is `white`.
 - `kill <name>;`: terminates only the current token.
 - `finish <name>;`: completes the whole request and cancels other tokens.
 - `exclusive <name> { ... }`: exclusive gateway with ordered conditional routes and exactly one default route.
+- `loop <name> { ... }`: explicit loop gateway with at least one `repeat` route and at least one `exit` route.
 - `if <condition> { -> target; } else { -> target; }`: shorthand exclusive gateway with a generated `if-N` block ID.
 
 Service retry and timer waits are persisted in request execution state. The background runner advances them when their retry backoff or timer duration has elapsed.
@@ -137,6 +138,19 @@ exclusive route_order color purple {
 ```
 
 Validation rejects an exclusive gateway without exactly one default route or with a non-default route missing a condition.
+
+## Loop Routes
+
+Loops are the only supported way to create a cycle in a workflow graph. Ordinary backward edges are still rejected as accidental cycles.
+
+```orq
+loop reprice_loop color purple {
+  repeat when status == "retry" -> price note "Re-run pricing";
+  exit default -> route_order note "Continue with accepted price";
+}
+```
+
+Validation rejects a loop without at least one `repeat` route, without at least one `exit` route, without exactly one default route, or when every exit route stays inside the same cycle. OrqFlow checks that an exit path exists; it does not try to prove that runtime data will eventually satisfy a specific exit condition.
 
 ## Conditions
 

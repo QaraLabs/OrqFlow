@@ -193,6 +193,49 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestParseLoopRoutes(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  status: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  loop reprice color purple {
+    repeat when status == "retry" -> price note "Try again";
+    exit default -> done note "Accepted";
+  }
+  task price -> reprice;
+  finish done;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	step := doc.Flows[0].Steps[0]
+	if step.Name != "reprice" || step.Kind != "loop_gateway" || step.Color != "purple" {
+		t.Fatalf("unexpected loop step: %+v", step)
+	}
+	if len(step.Routes) != 2 {
+		t.Fatalf("expected 2 loop routes, got %+v", step.Routes)
+	}
+	if got := step.Routes[0]; got.Role != "repeat" || got.Condition != `status == "retry"` || got.Target != "price" || got.Annotation != "Try again" {
+		t.Fatalf("unexpected repeat route: %+v", got)
+	}
+	if got := step.Routes[1]; got.Role != "exit" || !got.IsDefault || got.Target != "done" || got.Annotation != "Accepted" {
+		t.Fatalf("unexpected exit route: %+v", got)
+	}
+}
+
 func TestParseRejectsEmptyArrowAndDefaultRouteTargets(t *testing.T) {
 	tests := []struct {
 		name  string

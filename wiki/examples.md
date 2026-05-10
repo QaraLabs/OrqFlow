@@ -32,9 +32,10 @@ go run ./examples/orders-mini
 - block colors.
 - design-only no-op `task` blocks.
 - exclusive gateway routes with ordered `when` conditions and one `default` route.
+- explicit loop gateway routes with repeat and exit paths.
 - `if/else` shorthand gateway.
 - `kill` token terminal.
 - `finish` request terminal.
 - persisted modeler coordinates in `layout CreateOrderFlow`.
 
-The example does not claim support for planned-but-unimplemented blocks such as timers, retries, boundary events, parallel joins, inclusive joins, or subprocesses.
+The example does not claim support for planned-but-unimplemented blocks such as boundary events, parallel joins, inclusive joins, or subprocesses.

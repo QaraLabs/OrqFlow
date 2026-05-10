@@ -198,6 +198,7 @@ var (
 		regexp.MustCompile(`^\s*kill\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 		regexp.MustCompile(`^\s*finish\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 		regexp.MustCompile(`^\s*exclusive\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		regexp.MustCompile(`^\s*loop\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 	}
 	cubeHeaderPattern     = regexp.MustCompile(`^\s*cube\s+[A-Za-z_][A-Za-z0-9_]*\s*\{`)
 	cubeErrorPattern      = regexp.MustCompile(`^\s*error\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$`)
@@ -426,7 +427,7 @@ func diagnosticFromError(text string, err error) Diagnostic {
 }
 
 func typoDiagnostics(text string) []Diagnostic {
-	known := []string{"syntax", "package", "option", "import", "type", "entity", "event", "command", "enum", "receiver", "cube", "flow", "layout", "relation", "accepts", "returns", "emits", "idempotency_key", "timeout", "input", "output", "error", "retry", "max_attempts", "backoff", "on_fail", "on_error", "receive", "step", "task", "timer", "kill", "finish", "exclusive", "when", "default", "block"}
+	known := []string{"syntax", "package", "option", "import", "type", "entity", "event", "command", "enum", "receiver", "cube", "flow", "layout", "relation", "accepts", "returns", "emits", "idempotency_key", "timeout", "input", "output", "error", "retry", "max_attempts", "backoff", "on_fail", "on_error", "receive", "step", "task", "timer", "kill", "finish", "exclusive", "loop", "repeat", "exit", "when", "default", "block"}
 	knownSet := map[string]struct{}{}
 	for _, word := range known {
 		knownSet[word] = struct{}{}

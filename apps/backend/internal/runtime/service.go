@@ -265,10 +265,13 @@ func (s *Service) ApplyOperatorAction(ctx context.Context, requestID string, act
 	events := make([]RequestEvent, 0, 1)
 	switch action.Action {
 	case string(OperatorActionCancel):
+		now := time.Now().UTC()
 		request.Status = RequestStatusCancelled
 		for idx := range request.ActiveExecutions {
 			request.ActiveExecutions[idx].Status = ExecutionStatusCancelled
+			request.ActiveExecutions[idx].UpdatedAt = now
 		}
+		cancelLiveBlockStates(request.Blocks, now)
 		events = append(events, NewEvent(requestID, action.ExecutionID, "operator_cancelled", "operator cancelled request", nil, action.CorrelationID))
 	case string(OperatorActionRestart):
 		if request.Status != RequestStatusIncidentRestartable || request.Incident == nil {
@@ -513,7 +516,7 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 		}
 		changed = true
 		switch block.Kind {
-		case BlockKindStart, BlockKindDefault, BlockKindTask:
+		case BlockKindStart, BlockKindTask:
 			current := request.Blocks[block.ID]
 			current.Status = BlockRuntimeStatusCompleted
 			current.CompletedAt = ptr(now)
@@ -630,21 +633,27 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 			activateExecution(&request, idx, next.To, execution.ExecutionID, now)
 			events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "service_topic_result", "service topic completed", map[string]any{"blockId": block.ID, "topic": block.Topic}, ""))
 			events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "step_activated", fmt.Sprintf("block %s activated", next.To), map[string]any{"blockId": next.To, "edgeId": next.ID}, ""))
-		case BlockKindExclusiveGateway:
+		case BlockKindExclusiveGateway, BlockKindLoopGateway:
 			current := request.Blocks[block.ID]
 			current.Status = BlockRuntimeStatusCompleted
 			current.CompletedAt = ptr(now)
 			request.Blocks[block.ID] = current
-			next, err := selectExclusiveOutgoing(block, request.Context)
+			next, err := selectConditionalOutgoing(block, request.Context)
 			if err != nil {
 				request.ActiveExecutions[idx].Status = ExecutionStatusIncident
 				request.Status = RequestStatusIncidentRestartable
 				request.Incident = &Incident{ExecutionID: execution.ExecutionID, BlockID: block.ID, Reason: err.Error(), CreatedAt: now}
-				events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "incident_created", "exclusive gateway condition failed", map[string]any{"blockId": block.ID, "error": err.Error()}, ""))
+				events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "incident_created", "gateway condition failed", map[string]any{"blockId": block.ID, "error": err.Error()}, ""))
 				continue
 			}
 			activateExecution(&request, idx, next.To, execution.ExecutionID, now)
-			events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "gateway_routed", fmt.Sprintf("exclusive gateway %s selected %s", block.ID, next.To), map[string]any{"blockId": block.ID, "edgeId": next.ID, "to": next.To}, ""))
+			eventType := "gateway_routed"
+			payload := map[string]any{"blockId": block.ID, "edgeId": next.ID, "to": next.To}
+			if block.Kind == BlockKindLoopGateway {
+				eventType = "loop_routed"
+				payload["loopRole"] = next.LoopRole
+			}
+			events = append(events, NewEvent(request.RequestID, execution.ExecutionID, eventType, fmt.Sprintf("%s %s selected %s", block.Kind, block.ID, next.To), payload, ""))
 			events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "step_activated", fmt.Sprintf("block %s activated", next.To), map[string]any{"blockId": next.To, "edgeId": next.ID}, ""))
 		case BlockKindReceive:
 			current := request.Blocks[block.ID]
@@ -716,6 +725,15 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 			request.ActiveExecutions[idx].Status = ExecutionStatusKilled
 			request.ActiveExecutions[idx].UpdatedAt = now
 			events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "token_killed", "execution token reached kill block", map[string]any{"blockId": block.ID}, ""))
+		default:
+			current := request.Blocks[block.ID]
+			current.LastError = fmt.Sprintf("block kind %s has no runtime implementation", block.Kind)
+			request.Blocks[block.ID] = current
+			request.ActiveExecutions[idx].Status = ExecutionStatusIncident
+			request.ActiveExecutions[idx].UpdatedAt = now
+			request.Status = RequestStatusIncidentRestartable
+			request.Incident = &Incident{ExecutionID: execution.ExecutionID, BlockID: block.ID, Reason: current.LastError, CreatedAt: now}
+			events = append(events, NewEvent(request.RequestID, execution.ExecutionID, "incident_created", "block kind is not executable", map[string]any{"blockId": block.ID, "kind": block.Kind}, ""))
 		}
 		if request.Status != RequestStatusActive {
 			break
@@ -818,6 +836,19 @@ func activateExecution(request *Request, index int, blockID, executionID string,
 	request.Blocks[blockID] = BlockState{BlockID: blockID, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: ptr(now)}
 }
 
+func cancelLiveBlockStates(blocks map[string]BlockState, now time.Time) {
+	for blockID, block := range blocks {
+		if block.Status != BlockRuntimeStatusActive && block.Status != BlockRuntimeStatusWaiting {
+			continue
+		}
+		block.Status = BlockRuntimeStatusCancelled
+		block.CompletedAt = ptr(now)
+		block.WakeUpAt = nil
+		block.WaitingTopic = ""
+		blocks[blockID] = block
+	}
+}
+
 func firstOutgoing(block BlockSpec) (FlowEdgeSpec, bool) {
 	if len(block.Outgoing) == 0 {
 		return FlowEdgeSpec{}, false
@@ -825,7 +856,7 @@ func firstOutgoing(block BlockSpec) (FlowEdgeSpec, bool) {
 	return block.Outgoing[0], true
 }
 
-func selectExclusiveOutgoing(block BlockSpec, context map[string]any) (FlowEdgeSpec, error) {
+func selectConditionalOutgoing(block BlockSpec, context map[string]any) (FlowEdgeSpec, error) {
 	defaultRoute, hasDefault := FlowEdgeSpec{}, false
 	for _, outgoing := range block.Outgoing {
 		if outgoing.IsDefault {
@@ -835,7 +866,7 @@ func selectExclusiveOutgoing(block BlockSpec, context map[string]any) (FlowEdgeS
 		}
 		matched, err := EvaluateCondition(outgoing.Condition, context)
 		if err != nil {
-			return FlowEdgeSpec{}, fmt.Errorf("exclusive gateway %s route %s: %w", block.ID, outgoing.ID, err)
+			return FlowEdgeSpec{}, fmt.Errorf("%s %s route %s: %w", block.Kind, block.ID, outgoing.ID, err)
 		}
 		if matched {
 			return outgoing, nil
@@ -844,7 +875,7 @@ func selectExclusiveOutgoing(block BlockSpec, context map[string]any) (FlowEdgeS
 	if hasDefault {
 		return defaultRoute, nil
 	}
-	return FlowEdgeSpec{}, fmt.Errorf("exclusive gateway %s has no default route", block.ID)
+	return FlowEdgeSpec{}, fmt.Errorf("%s %s has no default route", block.Kind, block.ID)
 }
 
 func (s *Service) workflowForRequest(ctx context.Context, request Request) (WorkflowSnapshot, error) {

@@ -52,6 +52,59 @@ describe("operator console helpers", () => {
     ]);
   });
 
+  it("ignores stale active block state on terminal requests", () => {
+    expect(
+      buildFlowTokens([
+        {
+          ...baseRequest,
+          status: "cancelled",
+          blocks: {
+            start: {
+              blockId: "start",
+              status: "active",
+            },
+          },
+          activeExecutions: [
+            {
+              executionId: "exec_cancelled",
+              blockId: "start",
+              status: "cancelled",
+              startedAt: "2026-05-08T00:00:00Z",
+              updatedAt: "2026-05-08T00:02:00Z",
+            },
+          ],
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("keeps timer wake-up metadata on live tokens", () => {
+    expect(
+      buildFlowTokens([
+        {
+          ...baseRequest,
+          activeExecutions: [
+            {
+              executionId: "exec_timer",
+              blockId: "approval-timer",
+              status: "waiting",
+              wakeUpAt: "2026-05-08T00:03:00Z",
+              attempts: 1,
+              startedAt: "2026-05-08T00:00:00Z",
+              updatedAt: "2026-05-08T00:02:00Z",
+            },
+          ],
+        },
+      ]),
+    ).toEqual([
+      expect.objectContaining({
+        blockId: "approval-timer",
+        wakeUpAt: "2026-05-08T00:03:00Z",
+        attempts: 1,
+      }),
+    ]);
+  });
+
   it("sorts workflow commits with the latest first", () => {
     const runtime = {
       workflowStatus: {

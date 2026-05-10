@@ -131,6 +131,7 @@ type FlowRoute struct {
 	Condition  string
 	IsDefault  bool
 	Annotation string
+	Role       string
 }
 
 type Layout struct {

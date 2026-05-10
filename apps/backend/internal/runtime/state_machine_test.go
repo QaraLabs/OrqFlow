@@ -174,6 +174,56 @@ func TestExclusiveGatewayDefaultNoMatchAndConditionError(t *testing.T) {
 	})
 }
 
+func TestLoopGatewayRoutesRepeatAndExit(t *testing.T) {
+	ctx := context.Background()
+	definition := WorkflowDefinition{
+		Name:  "LoopFlow",
+		Entry: EntrySpec{Schema: map[string]any{"type": "object"}},
+		Blocks: []BlockSpec{
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "route")}},
+			{ID: "route", Kind: BlockKindLoopGateway, Gateway: &GatewaySpec{Mode: workflow.GatewayModeLoop}, Outgoing: []FlowEdgeSpec{
+				{ID: "route->repeat", From: "route", To: "work", Condition: `status == "retry"`, LoopRole: "repeat"},
+				{ID: "route->exit", From: "route", To: "done", IsDefault: true, LoopRole: "exit"},
+			}},
+			{ID: "work", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("work", "route")}},
+			{ID: "done", Kind: BlockKindFinish},
+		},
+	}
+
+	repeat := runUntilGatewayRoutes(t, ctx, definition, map[string]any{"status": "retry"})
+	if got := repeat.ActiveExecutions[0].BlockID; got != "work" {
+		t.Fatalf("expected repeat route to work, got %s", got)
+	}
+	if !hasEvent(repeat.Events, "loop_routed") {
+		t.Fatalf("expected loop_routed event, got %+v", repeat.Events)
+	}
+
+	exit := runUntilGatewayRoutes(t, ctx, definition, map[string]any{"status": "done"})
+	if got := exit.ActiveExecutions[0].BlockID; got != "done" {
+		t.Fatalf("expected exit route to done, got %s", got)
+	}
+}
+
+func TestUnsupportedDocumentedKindCreatesIncident(t *testing.T) {
+	ctx := context.Background()
+	definition := linearDefinition("SubprocessFlow", BlockSpec{ID: "subprocess", Kind: workflow.BlockKindSubprocess, Outgoing: []FlowEdgeSpec{edge("subprocess", "done")}})
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 2)
+
+	incident, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if incident.Status != RequestStatusIncidentRestartable || incident.Incident == nil || incident.Incident.BlockID != "subprocess" {
+		t.Fatalf("expected unsupported kind incident, got %+v", incident)
+	}
+}
+
 func TestInvalidTimerDurationCreatesIncident(t *testing.T) {
 	ctx := context.Background()
 	definition := linearDefinition("TimerIncidentFlow", BlockSpec{ID: "timer", Kind: BlockKindTimer, Duration: "not-a-duration", Outgoing: []FlowEdgeSpec{edge("timer", "done")}})

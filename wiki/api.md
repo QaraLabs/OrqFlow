@@ -66,9 +66,11 @@ The payload has no environment field. Each OrqFlow URL/token pair is its own run
 }
 ```
 
-Timer blocks also expose `duration`, for example `{ "kind": "timer", "duration": "1s" }`.
+Timer blocks also expose `duration`, for example `{ "kind": "timer", "duration": "1s" }`. Waiting executions and block states expose `wakeUpAt` when a retry or timer is scheduled.
 
-Known block kinds are `start`, `service`, `receive`, `task`, `exclusive_gateway`, `parallel_gateway`, `inclusive_gateway`, `timer`, `subprocess`, `kill`, `finish`, and `default`. `start`, `service`, `receive`, `timer`, `task`, `exclusive_gateway`, `kill`, and `finish` have runtime behavior in the current implementation.
+Loop routes expose `loopRole` as `repeat` or `exit`.
+
+Known block kinds are `start`, `service`, `receive`, `task`, `exclusive_gateway`, `loop_gateway`, `parallel_gateway`, `inclusive_gateway`, `timer`, `subprocess`, `kill`, `finish`, and `default`. `start`, `service`, `receive`, `timer`, `task`, `exclusive_gateway`, `loop_gateway`, `kill`, and `finish` have runtime behavior in the current implementation. `parallel_gateway`, `inclusive_gateway`, `subprocess`, and `default` are rendered intentionally by clients, but reaching them creates a restartable incident until runtime semantics are implemented.
 
 Runtime terminal behavior:
 

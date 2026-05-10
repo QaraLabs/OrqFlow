@@ -520,6 +520,13 @@ func parseFlow(name string, body []string) (Flow, error) {
 			}
 			flow.Steps = append(flow.Steps, step)
 			index = nextIndex
+		case strings.HasPrefix(line, "loop "):
+			step, nextIndex, err := parseLoopFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
 		case strings.HasPrefix(line, "returns "):
 			flow.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
 		default:
@@ -551,6 +558,28 @@ func parseExclusiveFlowStep(body []string, index int) (FlowStep, int, error) {
 	return FlowStep{}, index, fmt.Errorf("exclusive gateway %s is unterminated", name)
 }
 
+func parseLoopFlowStep(body []string, index int) (FlowStep, int, error) {
+	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], "loop "), "{"))
+	header, color := parseFlowColor(header)
+	name := strings.TrimSpace(header)
+	if name == "" {
+		return FlowStep{}, index, fmt.Errorf("loop gateway requires a name")
+	}
+	step := FlowStep{Name: name, Kind: "loop_gateway", Color: color}
+	for index++; index < len(body); index++ {
+		line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
+		if line == "}" {
+			return step, index, nil
+		}
+		route, err := parseLoopRouteLine(line)
+		if err != nil {
+			return FlowStep{}, index, err
+		}
+		step.Routes = append(step.Routes, route)
+	}
+	return FlowStep{}, index, fmt.Errorf("loop gateway %s is unterminated", name)
+}
+
 func parseRouteLine(line string) (FlowRoute, error) {
 	if strings.HasPrefix(line, "when ") {
 		raw := strings.TrimSpace(strings.TrimPrefix(line, "when "))
@@ -577,6 +606,35 @@ func parseRouteLine(line string) (FlowRoute, error) {
 		return parseArrowRoute(line)
 	}
 	return FlowRoute{}, fmt.Errorf("invalid route statement %q", line)
+}
+
+func parseLoopRouteLine(line string) (FlowRoute, error) {
+	for _, role := range []string{"repeat", "exit"} {
+		if strings.HasPrefix(line, role+" when ") {
+			raw := strings.TrimSpace(strings.TrimPrefix(line, role+" when "))
+			parts := strings.SplitN(raw, " -> ", 2)
+			if len(parts) != 2 {
+				return FlowRoute{}, fmt.Errorf("loop route %q must use '%s when <condition> -> <target>'", line, role)
+			}
+			route, err := parseTargetAndNote(parts[1])
+			if err != nil {
+				return FlowRoute{}, err
+			}
+			route.Role = role
+			route.Condition = strings.TrimSpace(parts[0])
+			return route, nil
+		}
+		if strings.HasPrefix(line, role+" default -> ") {
+			route, err := parseTargetAndNote(strings.TrimSpace(strings.TrimPrefix(line, role+" default -> ")))
+			if err != nil {
+				return FlowRoute{}, err
+			}
+			route.Role = role
+			route.IsDefault = true
+			return route, nil
+		}
+	}
+	return FlowRoute{}, fmt.Errorf("invalid loop route statement %q", line)
 }
 
 func parseArrowRoute(line string) (FlowRoute, error) {

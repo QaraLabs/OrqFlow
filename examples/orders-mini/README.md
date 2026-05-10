@@ -36,7 +36,7 @@ The same generated package can register a gRPC receiver service with reflection 
 
 `workflow.orq` demonstrates the compatibility policy: `ValidateOrder` and `ApproveOrderReceiver` are deprecated but still generated, while the active flow uses `ValidateOrderV2` and `ApproveOrderReceiverV2`.
 
-It also acts as the OrqFlow feature showcase: typed entities/events/commands, aliases, enum stability, receiver timeouts/idempotency, service cubes, typed cube errors with `on_error` routes, cube retry policy, timer wait, receive wait, task blocks, exclusive gateways with default routes, edge annotations, colors, kill/finish terminals, deprecated declarations, commit-pinned topics, and modeler layout.
+It also acts as the OrqFlow feature showcase: typed entities/events/commands, aliases, enum stability, receiver timeouts/idempotency, service cubes, typed cube errors with `on_error` routes, cube retry policy, loop gateway routes, timer wait, receive wait, task blocks, exclusive gateways with default routes, edge annotations, colors, kill/finish terminals, deprecated declarations, commit-pinned topics, and modeler layout.
 
 ## Drive the Example
 

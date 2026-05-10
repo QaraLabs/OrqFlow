@@ -17,6 +17,7 @@ export type RoutedEdge = {
   condition?: string;
   default?: boolean;
   annotation?: string;
+  loopRole?: "repeat" | "exit";
   labelX: number;
   labelY: number;
   annotationX: number;
@@ -181,6 +182,7 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
           condition: outgoing.condition,
           default: outgoing.default,
           annotation: outgoing.annotation,
+          loopRole: outgoing.loopRole,
           labelX: midX,
           labelY,
           annotationX,
@@ -408,6 +410,7 @@ function defaultMarker(point: Port) {
 function isGateway(kind: string) {
   return (
     kind === "exclusive_gateway" ||
+    kind === "loop_gateway" ||
     kind === "parallel_gateway" ||
     kind === "inclusive_gateway"
   );

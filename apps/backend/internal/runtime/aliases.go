@@ -35,12 +35,14 @@ const (
 	BlockKindExclusiveGateway         = workflow.BlockKindExclusiveGateway
 	BlockKindFinish                   = workflow.BlockKindFinish
 	BlockKindKill                     = workflow.BlockKindKill
+	BlockKindLoopGateway              = workflow.BlockKindLoopGateway
 	BlockKindReceive                  = workflow.BlockKindReceive
 	BlockKindService                  = workflow.BlockKindService
 	BlockKindStart                    = workflow.BlockKindStart
 	BlockKindTask                     = workflow.BlockKindTask
 	BlockKindTimer                    = workflow.BlockKindTimer
 	BlockRuntimeStatusActive          = workflow.BlockRuntimeStatusActive
+	BlockRuntimeStatusCancelled       = workflow.BlockRuntimeStatusCancelled
 	BlockRuntimeStatusCompleted       = workflow.BlockRuntimeStatusCompleted
 	BlockRuntimeStatusWaiting         = workflow.BlockRuntimeStatusWaiting
 	ExecutionStatusActive             = workflow.ExecutionStatusActive

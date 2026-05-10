@@ -18,6 +18,7 @@ const (
 	BlockRuntimeStatusActive    BlockRuntimeStatus = "active"
 	BlockRuntimeStatusWaiting   BlockRuntimeStatus = "waiting"
 	BlockRuntimeStatusCompleted BlockRuntimeStatus = "completed"
+	BlockRuntimeStatusCancelled BlockRuntimeStatus = "cancelled"
 )
 
 type WorkflowSnapshotLifecycle string

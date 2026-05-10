@@ -22,6 +22,8 @@ export type Execution = {
   blockId: string;
   status: string;
   waitingTopic?: string;
+  wakeUpAt?: string;
+  attempts?: number;
   updatedAt: string;
   startedAt: string;
 };
@@ -32,6 +34,7 @@ export type BlockState = {
   executionId?: string;
   activatedAt?: string;
   completedAt?: string;
+  wakeUpAt?: string;
   lastError?: string;
   waitingTopic?: string;
 };
@@ -69,6 +72,9 @@ export type WorkflowBlock = {
     backoff?: string;
   };
   color?: "white" | "black" | "blue" | "green" | "amber" | "purple";
+  gateway?: {
+    mode?: string;
+  };
   layout?: {
     x: number;
     y: number;
@@ -83,6 +89,7 @@ export type WorkflowEdge = {
   condition?: string;
   default?: boolean;
   annotation?: string;
+  loopRole?: "repeat" | "exit";
   layout?: {
     annotationX?: number;
     annotationY?: number;
@@ -101,6 +108,9 @@ export type WorkflowDoc = {
 };
 
 export type RuntimeSummary = {
+  system: {
+    now: string;
+  };
   activeRequests: number;
   completedRequests: number;
   incidentRequests: number;

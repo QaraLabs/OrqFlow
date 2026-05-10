@@ -236,6 +236,7 @@ export function ConsolePage() {
         <FlowCanvas
           blocks={workflow?.blocks ?? []}
           tokens={tokens}
+          now={runtime.data?.system.now}
           onSelectBlock={(blockId) => {
             setSelectedBlockId(blockId);
             setModal("block");
@@ -1052,6 +1053,7 @@ function BlockDetails(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
   const activeCount = props.tokens.length - incidentCount;
   const outgoing = props.block.outgoing ?? [];
   const channelLabel = props.block.kind === "receive" ? "Message" : "Topic";
+  const nextWakeUpAt = props.tokens.find((token) => token.wakeUpAt)?.wakeUpAt;
   return (
     <Stack>
       <div className="rounded-lg border border-border bg-muted/20 p-4">
@@ -1095,6 +1097,12 @@ function BlockDetails(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
           ) : null}
           {props.block.duration ? (
             <SummaryMetric label="Timer" value={props.block.duration} />
+          ) : null}
+          {nextWakeUpAt ? (
+            <SummaryMetric
+              label="Wake Up"
+              value={formatDateTime(nextWakeUpAt)}
+            />
           ) : null}
           {props.block.retry ? (
             <SummaryMetric
@@ -1161,6 +1169,11 @@ function RouteList(props: { routes: NonNullable<WorkflowBlock["outgoing"]> }) {
               {route.to}
             </span>
             {route.default ? <Badge variant="secondary">Default</Badge> : null}
+            {route.loopRole ? (
+              <Badge variant="secondary">
+                {route.loopRole === "repeat" ? "Repeat" : "Exit"}
+              </Badge>
+            ) : null}
           </div>
           {route.condition ? (
             <div className="rounded-lg bg-muted/70 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
@@ -1196,10 +1209,16 @@ function blockKindLabel(kind: string) {
       return "Kill";
     case "exclusive_gateway":
       return "Exclusive Gateway";
+    case "loop_gateway":
+      return "Loop Gateway";
     case "parallel_gateway":
       return "Parallel Gateway";
     case "inclusive_gateway":
       return "Inclusive Gateway";
+    case "subprocess":
+      return "Subprocess";
+    case "default":
+      return "Default";
     default:
       return kind;
   }
@@ -1329,6 +1348,16 @@ function TokenList(props: { tokens: FlowToken[] }) {
             <div className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
               {formatDateTime(token.updatedAt)}
             </div>
+            {token.wakeUpAt ? (
+              <div className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+                wake {formatDateTime(token.wakeUpAt)}
+              </div>
+            ) : null}
+            {typeof token.attempts === "number" && token.attempts > 0 ? (
+              <div className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+                attempt {token.attempts}
+              </div>
+            ) : null}
           </div>
           <Badge
             variant={token.tone === "incident" ? "destructive" : "default"}
@@ -1372,6 +1401,9 @@ function formatJSON(value: unknown) {
 
 export function buildFlowTokens(requests: Request[]) {
   return requests.flatMap((request): FlowToken[] => {
+    if (isTerminalRequest(request)) {
+      return [];
+    }
     const tokens: FlowToken[] = [];
     if (request.incident) {
       tokens.push({
@@ -1392,6 +1424,8 @@ export function buildFlowTokens(requests: Request[]) {
         status: activeExecution.status,
         tone: "active",
         updatedAt: activeExecution.updatedAt,
+        wakeUpAt: activeExecution.wakeUpAt,
+        attempts: activeExecution.attempts,
       });
     }
 
@@ -1524,6 +1558,9 @@ function currentStep(request: Request) {
   if (request.incident) {
     return request.incident.blockId;
   }
+  if (isTerminalRequest(request)) {
+    return "finished";
+  }
   if (request.activeExecutions.length > 0) {
     return request.activeExecutions
       .map((execution) => execution.blockId)
@@ -1535,7 +1572,7 @@ function currentStep(request: Request) {
   if (activeBlock) {
     return activeBlock.blockId;
   }
-  return isTerminalRequest(request) ? "finished" : "pending";
+  return "pending";
 }
 
 function businessKey(request: Request) {

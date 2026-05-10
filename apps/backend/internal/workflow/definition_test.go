@@ -221,6 +221,110 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestLoadDefinitionFromContractBuildsLoopGateway(t *testing.T) {
+	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+option go_package = "github.com/acme/demo/ordersv1;ordersv1";
+
+command CreateOrder {
+  status: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  task price -> reprice;
+  loop reprice color purple {
+    repeat when status == "retry" -> price note "Try again";
+    exit default -> done note "Accepted";
+  }
+  finish done;
+}
+`), "workflow.orq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loop BlockSpec
+	for _, block := range definition.Blocks {
+		if block.ID == "reprice" {
+			loop = block
+		}
+	}
+	if loop.Kind != BlockKindLoopGateway || loop.Color != "purple" || loop.Gateway == nil || loop.Gateway.Mode != GatewayModeLoop {
+		t.Fatalf("unexpected loop block %+v", loop)
+	}
+	if len(loop.Outgoing) != 2 || loop.Outgoing[0].LoopRole != "repeat" || loop.Outgoing[0].To != "price" || loop.Outgoing[1].LoopRole != "exit" || !loop.Outgoing[1].IsDefault {
+		t.Fatalf("unexpected loop routes %+v", loop.Outgoing)
+	}
+}
+
+func TestValidateDefinitionAcceptsExplicitLoopAndRejectsUnsafeCycles(t *testing.T) {
+	accepted := ValidateDefinition(WorkflowDefinition{
+		Name: "demo",
+		Blocks: []BlockSpec{
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "price")}},
+			{ID: "price", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("price", "reprice")}},
+			{ID: "reprice", Kind: BlockKindLoopGateway, Outgoing: []FlowEdgeSpec{
+				{ID: "reprice->price", From: "reprice", To: "price", Condition: `status == "retry"`, LoopRole: "repeat"},
+				{ID: "reprice->done", From: "reprice", To: "done", IsDefault: true, LoopRole: "exit"},
+			}},
+			{ID: "done", Kind: BlockKindFinish},
+		},
+	})
+	if len(accepted) != 0 {
+		t.Fatalf("expected explicit loop to validate, got %+v", accepted)
+	}
+
+	missingExit := ValidateDefinition(WorkflowDefinition{
+		Name: "demo",
+		Blocks: []BlockSpec{
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "price")}},
+			{ID: "price", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("price", "reprice")}},
+			{ID: "reprice", Kind: BlockKindLoopGateway, Outgoing: []FlowEdgeSpec{
+				{ID: "reprice->price", From: "reprice", To: "price", Condition: `status == "retry"`, LoopRole: "repeat"},
+				{ID: "reprice->price-default", From: "reprice", To: "price", IsDefault: true, LoopRole: "exit"},
+			}},
+			{ID: "done", Kind: BlockKindFinish},
+		},
+	})
+	if !slices.ContainsFunc(missingExit, func(issue ValidationIssue) bool { return issue.Type == "loop_exit_stays_in_cycle" }) {
+		t.Fatalf("expected loop_exit_stays_in_cycle issue, got %+v", missingExit)
+	}
+
+	noLoop := ValidateDefinition(WorkflowDefinition{
+		Name: "demo",
+		Blocks: []BlockSpec{
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "price")}},
+			{ID: "price", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("price", "review")}},
+			{ID: "review", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("review", "price")}},
+			{ID: "done", Kind: BlockKindFinish},
+		},
+	})
+	if !slices.ContainsFunc(noLoop, func(issue ValidationIssue) bool { return issue.Type == "cycle_detected" }) {
+		t.Fatalf("expected cycle_detected issue, got %+v", noLoop)
+	}
+}
+
+func TestValidateDefinitionReportsLoopShapeIssues(t *testing.T) {
+	issues := ValidateDefinition(WorkflowDefinition{Name: "demo", Blocks: []BlockSpec{
+		{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "loop")}},
+		{ID: "loop", Kind: BlockKindLoopGateway, Outgoing: []FlowEdgeSpec{
+			{ID: "loop->start", From: "loop", To: "start", LoopRole: "repeat"},
+			{ID: "loop->done", From: "loop", To: "done", LoopRole: "unknown", IsDefault: true},
+			{ID: "loop->done-2", From: "loop", To: "done", LoopRole: "exit", IsDefault: true},
+		}},
+		{ID: "done", Kind: BlockKindFinish},
+	}})
+	for _, issueType := range []string{"missing_loop_route_condition", "invalid_loop_route_role", "invalid_loop_default_route_count"} {
+		if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool { return issue.Type == issueType }) {
+			t.Fatalf("expected issue %q in %+v", issueType, issues)
+		}
+	}
+}
+
 func TestEvaluateCondition(t *testing.T) {
 	matched, err := EvaluateCondition(`(total >= 1000 && customer.vip == true) || status == "manual"`, map[string]any{
 		"total":    1000.0,
