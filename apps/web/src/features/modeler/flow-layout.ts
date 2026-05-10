@@ -48,6 +48,11 @@ const LABEL_Y_OFFSET = 10;
 const ANNOTATION_FROM_SOURCE_X = 24;
 const ANNOTATION_FROM_MID_X = 18;
 const ANNOTATION_TARGET_PADDING = 210;
+const LOOP_BACK_LANE_GAP = 72;
+const LOOP_BACK_LABEL_OFFSET = 10;
+const LOOP_BACK_ANNOTATION_WIDTH = 192;
+const LOOP_BACK_ANNOTATION_X_PADDING = 24;
+const LOOP_BACK_ANNOTATION_Y_OFFSET = 12;
 const ANNOTATION_Y_OFFSET = 24;
 const ANNOTATION_STACK_GAP = 8;
 const OUTGOING_PORT_GAP = 20;
@@ -155,12 +160,14 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
         source.block.outgoing?.length ?? COUNT_INCREMENT,
       );
       const targetPoint = targetPort(target, source, index, total);
+      const loopBackRoute = loopBackEdgeRoute(source, target, outgoing);
       const gap = targetPoint.x - sourcePoint.x;
       const midX = Math.round((sourcePoint.x + targetPoint.x) / HALF);
       const labelY =
         Math.round((sourcePoint.y + targetPoint.y) / HALF) - LABEL_Y_OFFSET;
       const annotationX =
         outgoing.layout?.annotationX ??
+        loopBackRoute?.annotationX ??
         (gap >= MIN_TEXT_EDGE_GAP
           ? sourcePoint.x + ANNOTATION_FROM_SOURCE_X
           : Math.min(
@@ -177,20 +184,53 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
           default: outgoing.default,
           annotation: outgoing.annotation,
           loopRole: outgoing.loopRole,
-          labelX: midX,
-          labelY,
+          labelX: loopBackRoute?.labelX ?? midX,
+          labelY: loopBackRoute?.labelY ?? labelY,
           annotationX,
           annotationY:
             outgoing.layout?.annotationY ??
+            loopBackRoute?.annotationY ??
             labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP,
           defaultMarker: outgoing.default
             ? defaultMarker(sourcePoint)
             : undefined,
-          path: orthogonalPath(sourcePoint, targetPoint),
+          path: loopBackRoute?.path ?? orthogonalPath(sourcePoint, targetPoint),
         },
       ];
     });
   });
+}
+
+function loopBackEdgeRoute(
+  source: CanvasNode,
+  target: CanvasNode,
+  edge: NonNullable<WorkflowBlock["outgoing"]>[number],
+) {
+  if (edge.loopRole !== "repeat" || centerOf(target).x > centerOf(source).x) {
+    return null;
+  }
+  const sourcePoint = portOnSide(source, "top", 0);
+  const targetPoint = portOnSide(target, "top", 0);
+  const laneY = Math.min(source.y, target.y) - LOOP_BACK_LANE_GAP;
+  const labelX = Math.round((sourcePoint.x + targetPoint.x) / HALF);
+  const minAnnotationX =
+    Math.min(source.x, target.x) + target.width + LOOP_BACK_ANNOTATION_X_PADDING;
+  const maxAnnotationX =
+    Math.max(source.x, target.x) -
+    LOOP_BACK_ANNOTATION_WIDTH -
+    LOOP_BACK_ANNOTATION_X_PADDING;
+  const annotationX =
+    maxAnnotationX >= minAnnotationX
+      ? minAnnotationX
+      : labelX - LOOP_BACK_ANNOTATION_WIDTH / HALF;
+
+  return {
+    labelX,
+    labelY: laneY - LOOP_BACK_LABEL_OFFSET,
+    annotationX: Math.round(annotationX),
+    annotationY: laneY + LOOP_BACK_ANNOTATION_Y_OFFSET,
+    path: `M ${sourcePoint.x} ${sourcePoint.y} L ${sourcePoint.x} ${laneY} L ${targetPoint.x} ${laneY} L ${targetPoint.x} ${targetPoint.y}`,
+  };
 }
 
 function avoidNodeOverlaps(nodes: CanvasNode[]) {

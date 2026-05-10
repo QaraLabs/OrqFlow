@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { autoLayout } from "./flow-layout";
+import { autoLayout, layoutBlocks, routeEdges } from "./flow-layout";
 import type { WorkflowBlock } from "./types";
 
 describe("flow layout", () => {
@@ -36,5 +36,69 @@ describe("flow layout", () => {
       "worker",
       "finish",
     ]);
+  });
+
+  it("routes backward loop repeat edges above the main lane", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "price",
+        title: "PriceOrder",
+        kind: "cube",
+        layout: { x: 1040, y: 0 },
+        outgoing: [
+          {
+            id: "price-to-loop",
+            from: "price",
+            to: "reprice-loop",
+            annotation: "Pricing result may request a reprice",
+          },
+        ],
+      },
+      {
+        id: "reprice-loop",
+        title: "Reprice Loop",
+        kind: "loop_gateway",
+        layout: { x: 1560, y: 0 },
+        outgoing: [
+          {
+            id: "loop-repeat",
+            from: "reprice-loop",
+            to: "price",
+            annotation: "Re-run pricing while order status requests it",
+            loopRole: "repeat",
+          },
+          {
+            id: "loop-exit",
+            from: "reprice-loop",
+            to: "done",
+            annotation: "Accepted price continues through routing",
+            loopRole: "exit",
+          },
+        ],
+      },
+      {
+        id: "done",
+        title: "Done",
+        kind: "finish",
+        layout: { x: 2080, y: 0 },
+      },
+    ];
+
+    const nodes = layoutBlocks(blocks);
+    const edges = routeEdges(nodes);
+    const price = nodes.find((node) => node.block.id === "price");
+    const loop = nodes.find((node) => node.block.id === "reprice-loop");
+    const repeat = edges.find((edge) => edge.id === "loop-repeat");
+
+    expect(price).toBeDefined();
+    expect(loop).toBeDefined();
+    expect(repeat).toBeDefined();
+    expect(repeat?.labelY).toBeLessThan(price?.y ?? 0);
+    expect(repeat?.annotationY).toBeLessThan(price?.y ?? 0);
+    expect(repeat?.annotationX).toBeGreaterThan(
+      (price?.x ?? 0) + (price?.width ?? 0),
+    );
+    expect(repeat?.annotationX).toBeLessThan(loop?.x ?? 0);
+    expect(repeat?.path).toContain(" -72");
   });
 });
