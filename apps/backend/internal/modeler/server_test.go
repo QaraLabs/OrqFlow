@@ -37,23 +37,23 @@ layout CreateOrderFlow {
 	if !strings.Contains(updated, "flow CreateOrderFlow") {
 		t.Fatalf("expected non-layout content to be preserved:\n%s", updated)
 	}
-	if !strings.Contains(updated, "block start at 22,44;") || !strings.Contains(updated, "block finish at 374,44;") {
+	if !strings.Contains(updated, "block start at 22,44") || !strings.Contains(updated, "block finish at 374,44") {
 		t.Fatalf("expected updated coordinates:\n%s", updated)
 	}
 	if !strings.Contains(updated, "// keep local note") {
 		t.Fatalf("expected layout comments to be preserved:\n%s", updated)
 	}
-	if strings.Contains(updated, "block start at 0,0;") {
+	if strings.Contains(updated, "block start at 0,0") {
 		t.Fatalf("expected old coordinates to be replaced:\n%s", updated)
 	}
 }
 
 func TestUpdateLayoutBlockAppendsLayout(t *testing.T) {
-	updated, err := updateLayoutBlock("syntax = \"orq/v1\";\n", "CreateOrderFlow", []LayoutBlock{{BlockID: "start", X: 0, Y: 0}})
+	updated, err := updateLayoutBlock("syntax = \"orq/v1\"\n", "CreateOrderFlow", []LayoutBlock{{BlockID: "start", X: 0, Y: 0}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(updated, "\n\nlayout CreateOrderFlow {\n  block start at 0,0;\n}\n") {
+	if !strings.HasSuffix(updated, "\n\nlayout CreateOrderFlow {\n  block start at 0,0\n}\n") {
 		t.Fatalf("expected appended layout block, got:\n%s", updated)
 	}
 }
@@ -122,7 +122,7 @@ layout CreateOrderFlow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(updated), "block finish at 310,20;") {
+	if !strings.Contains(string(updated), "block finish at 310,20") {
 		t.Fatalf("layout was not written:\n%s", updated)
 	}
 

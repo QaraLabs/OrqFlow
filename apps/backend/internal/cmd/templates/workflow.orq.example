@@ -3,51 +3,51 @@
 //
 // Start here, then add tasks, gateways, timers, and retries as your process grows.
 
-syntax = "orq/v1";
+syntax = "orq/v1"
 
-package local.workflow.v1;
+package local.workflow.v1
 
-option go_package = "github.com/QaraLabs/OrqFlow/gen/localv1;localv1";
+option go_package = "github.com/QaraLabs/OrqFlow/gen/localv1;localv1"
 
-type UUID = uuid;
+type UUID = uuid
 
 command StartWorkflow {
-  request_id: UUID = 1;
+  request_id: UUID = 1
 }
 
 event WorkflowStarted {
-  request_id: UUID = 1;
+  request_id: UUID = 1
 }
 
 event WorkflowValidated {
-  request_id: UUID = 1;
+  request_id: UUID = 1
 }
 
 receiver StartWorkflowReceiver {
-  accepts StartWorkflow;
-  returns WorkflowStarted;
-  idempotency_key = request_id;
-  emits WorkflowStarted;
+  accepts StartWorkflow
+  returns WorkflowStarted
+  idempotency_key = request_id
+  emits WorkflowStarted
 }
 
 cube ValidateWorkflow {
-  input WorkflowStarted;
-  output WorkflowValidated;
+  input WorkflowStarted
+  output WorkflowValidated
 }
 
 flow StartWorkflowFlow {
-  receive StartWorkflowReceiver;
+  receive StartWorkflowReceiver
   // Presentation colors are optional: white, black, blue, green, amber, purple.
-  step validate = ValidateWorkflow color blue;
-  task ready_to_finish color green;
-  finish done color green;
-  returns WorkflowValidated;
+  step validate = ValidateWorkflow color blue
+  task ready_to_finish color green
+  finish done color green
+  returns WorkflowValidated
 }
 
 // Local UI layout. The modeler rewrites only coordinates in this block.
 layout StartWorkflowFlow {
-  block start at 0,0;
-  block validate at 350,0;
-  block ready-to-finish at 700,0;
-  block done at 1050,0;
+  block start at 0,0
+  block validate at 350,0
+  block ready-to-finish at 700,0
+  block done at 1050,0
 }

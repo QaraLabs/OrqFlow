@@ -12,9 +12,9 @@ func TestValidateDefinitionRejectsCycles(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{
 		Name: "demo",
 		Blocks: []BlockSpec{
-			{ID: "start", Kind: "start", Outgoing: []FlowEdgeSpec{edge("start", "service")}},
-			{ID: "service", Kind: "service", Topic: "t", Outgoing: []FlowEdgeSpec{edge("service", "start")}},
-			{ID: "finish", Kind: "finish"},
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "service")}},
+			{ID: "service", Kind: BlockKindService, Topic: "t", Outgoing: []FlowEdgeSpec{edge("service", "start")}},
+			{ID: "finish", Kind: BlockKindFinish},
 		},
 	})
 	if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool {
@@ -28,9 +28,9 @@ func TestValidateDefinitionAcceptsLinearWorkflow(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{
 		Name: "demo",
 		Blocks: []BlockSpec{
-			{ID: "start", Kind: "start", Outgoing: []FlowEdgeSpec{edge("start", "service")}},
-			{ID: "service", Kind: "service", Topic: "t", Outgoing: []FlowEdgeSpec{edge("service", "finish")}},
-			{ID: "finish", Kind: "finish"},
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "service")}},
+			{ID: "service", Kind: BlockKindService, Topic: "t", Outgoing: []FlowEdgeSpec{edge("service", "finish")}},
+			{ID: "finish", Kind: BlockKindFinish},
 		},
 	})
 	if len(issues) != 0 {
@@ -42,8 +42,8 @@ func TestValidateDefinitionAcceptsKillTerminal(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{
 		Name: "demo",
 		Blocks: []BlockSpec{
-			{ID: "start", Kind: "start", Outgoing: []FlowEdgeSpec{edge("start", "skip")}},
-			{ID: "skip", Kind: "kill"},
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "skip")}},
+			{ID: "skip", Kind: BlockKindKill},
 		},
 	})
 	if len(issues) != 0 {
@@ -55,8 +55,8 @@ func TestValidateDefinitionRejectsInvalidColor(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{
 		Name: "demo",
 		Blocks: []BlockSpec{
-			{ID: "start", Kind: "start", Color: "red", Outgoing: []FlowEdgeSpec{edge("start", "finish")}},
-			{ID: "finish", Kind: "finish"},
+			{ID: "start", Kind: BlockKindStart, Color: "red", Outgoing: []FlowEdgeSpec{edge("start", "finish")}},
+			{ID: "finish", Kind: BlockKindFinish},
 		},
 	})
 	if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool {
@@ -124,7 +124,7 @@ flow CreateOrderFlow {
 	if got := definition.Blocks[1].ErrorRoutes; len(got) != 1 || got[0].Error != "CustomerNotFound" || got[0].Target != "approval" {
 		t.Fatalf("unexpected service error routes %+v", got)
 	}
-	if definition.Blocks[2].ID != "approval" || definition.Blocks[2].Kind != "receive" || definition.Blocks[2].Topic != "approve-order-receiver" {
+	if definition.Blocks[2].ID != "approval" || definition.Blocks[2].Kind != BlockKindReceive || definition.Blocks[2].Topic != "approve-order-receiver" {
 		t.Fatalf("unexpected receive block %+v", definition.Blocks[2])
 	}
 	if got := definition.Blocks[1].Outgoing[0]; got.To != "approval" || got.Annotation != "Needs approval" {
@@ -168,10 +168,10 @@ flow CreateOrderFlow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := definition.Blocks[1]; got.ID != "review-needed" || got.Kind != "task" || got.Color != "amber" {
+	if got := definition.Blocks[1]; got.ID != "review-needed" || got.Kind != BlockKindTask || got.Color != "amber" {
 		t.Fatalf("unexpected task block %+v", got)
 	}
-	if got := definition.Blocks[2]; got.ID != "skip-notify" || got.Kind != "kill" || got.Color != "black" || len(got.Outgoing) != 0 {
+	if got := definition.Blocks[2]; got.ID != "skip-notify" || got.Kind != BlockKindKill || got.Color != "black" || len(got.Outgoing) != 0 {
 		t.Fatalf("unexpected kill block %+v", got)
 	}
 }
@@ -213,11 +213,78 @@ flow CreateOrderFlow {
 			gateway = block
 		}
 	}
-	if gateway.Kind != "exclusive_gateway" || gateway.Color != "purple" || len(gateway.Outgoing) != 2 {
+	if gateway.Kind != BlockKindExclusiveGateway || gateway.Color != "purple" || len(gateway.Outgoing) != 2 {
 		t.Fatalf("unexpected gateway %+v", gateway)
 	}
 	if gateway.Outgoing[0].Condition != "total > 1000" || gateway.Outgoing[0].Annotation != "High value order" || gateway.Outgoing[1].IsDefault != true {
 		t.Fatalf("unexpected gateway routes %+v", gateway.Outgoing)
+	}
+}
+
+func TestLoadDefinitionFromContractBuildsIfDefaultGateway(t *testing.T) {
+	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1"
+package demo.orders.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  if finish_route when customer_id != "" color purple {
+    -> done note "Valid customer reaches global finish"
+    default -> impossible note "Defensive token-only terminal"
+  }
+  finish done
+  kill impossible
+}
+`), "workflow.orq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gateway BlockSpec
+	for _, block := range definition.Blocks {
+		if block.ID == "finish-route" {
+			gateway = block
+		}
+	}
+	if gateway.Kind != BlockKindExclusiveGateway || gateway.Gateway == nil || gateway.Gateway.Mode != GatewayModeExclusive {
+		t.Fatalf("unexpected if/default gateway %+v", gateway)
+	}
+	if len(gateway.Outgoing) != 2 || gateway.Outgoing[0].Condition != `customer_id != ""` || gateway.Outgoing[0].To != "done" || !gateway.Outgoing[1].IsDefault || gateway.Outgoing[1].To != "impossible" {
+		t.Fatalf("unexpected if/default routes %+v", gateway.Outgoing)
+	}
+}
+
+func TestLoadDefinitionFromContractRejectsIfWithoutDefault(t *testing.T) {
+	_, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1"
+package demo.orders.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  if finish_route when customer_id != "" color purple {
+    -> done note "Valid customer reaches global finish"
+  }
+  finish done
+}
+`), "workflow.orq")
+	if err == nil {
+		t.Fatal("expected missing default route validation error")
+	}
+	if !strings.Contains(err.Error(), "gateway finish_route must define exactly one default route") {
+		t.Fatalf("unexpected validation error: %v", err)
 	}
 }
 
@@ -256,7 +323,7 @@ flow CreateOrderFlow {
 	if loop.Kind != BlockKindLoopGateway || loop.Color != "purple" || loop.Gateway == nil || loop.Gateway.Mode != GatewayModeLoop {
 		t.Fatalf("unexpected loop block %+v", loop)
 	}
-	if len(loop.Outgoing) != 2 || loop.Outgoing[0].LoopRole != "repeat" || loop.Outgoing[0].To != "price" || loop.Outgoing[1].LoopRole != "exit" || !loop.Outgoing[1].IsDefault {
+	if len(loop.Outgoing) != 2 || loop.Outgoing[0].LoopRole != LoopRoleRepeat || loop.Outgoing[0].To != "price" || loop.Outgoing[1].LoopRole != LoopRoleExit || !loop.Outgoing[1].IsDefault {
 		t.Fatalf("unexpected loop routes %+v", loop.Outgoing)
 	}
 }
@@ -268,8 +335,8 @@ func TestValidateDefinitionAcceptsExplicitLoopAndRejectsUnsafeCycles(t *testing.
 			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "price")}},
 			{ID: "price", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("price", "reprice")}},
 			{ID: "reprice", Kind: BlockKindLoopGateway, Outgoing: []FlowEdgeSpec{
-				{ID: "reprice->price", From: "reprice", To: "price", Condition: `status == "retry"`, LoopRole: "repeat"},
-				{ID: "reprice->done", From: "reprice", To: "done", IsDefault: true, LoopRole: "exit"},
+				{ID: "reprice->price", From: "reprice", To: "price", Condition: `status == "retry"`, LoopRole: LoopRoleRepeat},
+				{ID: "reprice->done", From: "reprice", To: "done", IsDefault: true, LoopRole: LoopRoleExit},
 			}},
 			{ID: "done", Kind: BlockKindFinish},
 		},
@@ -284,8 +351,8 @@ func TestValidateDefinitionAcceptsExplicitLoopAndRejectsUnsafeCycles(t *testing.
 			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "price")}},
 			{ID: "price", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("price", "reprice")}},
 			{ID: "reprice", Kind: BlockKindLoopGateway, Outgoing: []FlowEdgeSpec{
-				{ID: "reprice->price", From: "reprice", To: "price", Condition: `status == "retry"`, LoopRole: "repeat"},
-				{ID: "reprice->price-default", From: "reprice", To: "price", IsDefault: true, LoopRole: "exit"},
+				{ID: "reprice->price", From: "reprice", To: "price", Condition: `status == "retry"`, LoopRole: LoopRoleRepeat},
+				{ID: "reprice->price-default", From: "reprice", To: "price", IsDefault: true, LoopRole: LoopRoleExit},
 			}},
 			{ID: "done", Kind: BlockKindFinish},
 		},
@@ -312,9 +379,9 @@ func TestValidateDefinitionReportsLoopShapeIssues(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{Name: "demo", Blocks: []BlockSpec{
 		{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "loop")}},
 		{ID: "loop", Kind: BlockKindLoopGateway, Outgoing: []FlowEdgeSpec{
-			{ID: "loop->start", From: "loop", To: "start", LoopRole: "repeat"},
+			{ID: "loop->start", From: "loop", To: "start", LoopRole: LoopRoleRepeat},
 			{ID: "loop->done", From: "loop", To: "done", LoopRole: "unknown", IsDefault: true},
-			{ID: "loop->done-2", From: "loop", To: "done", LoopRole: "exit", IsDefault: true},
+			{ID: "loop->done-2", From: "loop", To: "done", LoopRole: LoopRoleExit, IsDefault: true},
 		}},
 		{ID: "done", Kind: BlockKindFinish},
 	}})
@@ -523,7 +590,7 @@ layout CreateOrderFlow {
 		Package:   "demo.orders.v1",
 		Structs:   []orqcontract.Struct{{Kind: orqcontract.StructCommand, Name: "CreateOrder", Fields: []orqcontract.Field{{Name: "id", Type: orqcontract.TypeRef{Name: "string"}, Tag: 1}}}},
 		Receivers: []orqcontract.Receiver{{Name: "CreateOrderReceiver", Accepts: "CreateOrder"}},
-		Flows:     []orqcontract.Flow{{Name: "CreateOrderFlow", Receiver: "CreateOrderReceiver", Steps: []orqcontract.FlowStep{{Kind: "task"}}}},
+		Flows:     []orqcontract.Flow{{Name: "CreateOrderFlow", Receiver: "CreateOrderReceiver", Steps: []orqcontract.FlowStep{{Kind: orqcontract.FlowStepKindTask}}}},
 	})
 	if err == nil || !strings.Contains(err.Error(), "flow CreateOrderFlow contains empty step name") {
 		t.Fatalf("expected empty step name error, got %v", err)

@@ -187,3 +187,100 @@ func TestValidateRejectsImportAndFlowShapeErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRejectsBranchRouteShapeErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  string
+		wantErr string
+	}{
+		{
+			name: "if without default",
+			source: `syntax = "orq/v1"
+package demo.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  if finish_route when customer_id != "" {
+    -> done
+  }
+  finish done
+}
+`,
+			wantErr: "gateway finish_route must define exactly one default route",
+		},
+		{
+			name: "exclusive route without condition",
+			source: `syntax = "orq/v1"
+package demo.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  exclusive route_order {
+    -> done
+    default -> reject
+  }
+  finish done
+  kill reject
+}
+`,
+			wantErr: "gateway route_order has a non-default route to done without condition",
+		},
+		{
+			name: "loop without exit",
+			source: `syntax = "orq/v1"
+package demo.v1
+
+command CreateOrder {
+  status: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  loop reprice {
+    repeat when status == "retry" -> price
+    repeat default -> done
+  }
+  task price -> reprice
+  finish done
+}
+`,
+			wantErr: "loop reprice must define at least one exit route",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, err := ParseBytes([]byte(tt.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = Validate(doc)
+			if err == nil {
+				t.Fatal("expected validation error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() error = %q, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}

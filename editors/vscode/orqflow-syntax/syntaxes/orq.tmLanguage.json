@@ -64,11 +64,11 @@
       "patterns": [
         {
           "name": "keyword.control.orq",
-          "match": "\\b(?:if|else|when|default|repeat|exit)\\b"
+          "match": "\\b(?:if|when|default|repeat|exit)\\b"
         },
         {
           "name": "keyword.other.declaration.orq",
-          "match": "\\b(?:syntax|package|option|type|entity|event|command|enum|receiver|cube|flow|layout|relation|accepts|returns|emits|idempotency_key|timeout|input|output|error|on_error|retry|max_attempts|backoff|receive|step|task|timer|kill|finish|exclusive|loop|block|at|by|color|note)\\b"
+          "match": "\\b(?:syntax|package|option|type|entity|event|command|enum|receiver|cube|flow|layout|relation|accepts|returns|emits|idempotency_key|timeout|input|output|error|on_error|on_fail|retry|max_attempts|backoff|receive|step|task|timer|kill|finish|exclusive|loop|block|at|by|color|note)\\b"
         }
       ]
     },

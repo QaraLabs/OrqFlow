@@ -52,6 +52,13 @@ type GatewayMode string
 const GatewayModeExclusive GatewayMode = "exclusive"
 const GatewayModeLoop GatewayMode = "loop"
 
+type LoopRole string
+
+const (
+	LoopRoleRepeat LoopRole = "repeat"
+	LoopRoleExit   LoopRole = "exit"
+)
+
 type EntrySpec struct {
 	Description string         `json:"description,omitempty"`
 	Example     map[string]any `json:"example,omitempty"`
@@ -102,7 +109,7 @@ type FlowEdgeSpec struct {
 	Condition  string      `json:"condition,omitempty"`
 	IsDefault  bool        `json:"default,omitempty"`
 	Annotation string      `json:"annotation,omitempty"`
-	LoopRole   string      `json:"loopRole,omitempty"`
+	LoopRole   LoopRole    `json:"loopRole,omitempty"`
 	Layout     *EdgeLayout `json:"layout,omitempty"`
 }
 
@@ -194,22 +201,22 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 			color = BlockColorWhite
 		}
 		switch step.Kind {
-		case "receive":
+		case orqcontract.FlowStepKindReceive:
 			receiver := receiverByName(doc, step.Receiver)
 			blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Receive message %s", step.Receiver), Topic: kebab(step.Receiver), Color: color, Deprecated: receiver.Deprecated})
-		case "task":
+		case orqcontract.FlowStepKindTask:
 			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTask, Description: "Design task", Color: color})
-		case "timer":
+		case orqcontract.FlowStepKindTimer:
 			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTimer, Description: fmt.Sprintf("Timer %s", step.Duration), Duration: step.Duration, Color: color})
-		case "kill":
+		case orqcontract.FlowStepKindKill:
 			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindKill, Description: "Kill current token", Color: color})
 			previous = ""
 			continue
-		case "finish":
+		case orqcontract.FlowStepKindFinish:
 			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindFinish, Description: "Contract flow completed", Color: color})
 			previous = ""
 			continue
-		case "exclusive_gateway":
+		case orqcontract.FlowStepKindExclusiveGateway:
 			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindExclusiveGateway, Description: "Exclusive gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeExclusive}}
 			for routeIndex, route := range step.Routes {
 				target := kebab(route.Target)
@@ -225,7 +232,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 			blocks = append(blocks, gateway)
 			previous = ""
 			continue
-		case "loop_gateway":
+		case orqcontract.FlowStepKindLoopGateway:
 			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindLoopGateway, Description: "Loop gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeLoop}}
 			for routeIndex, route := range step.Routes {
 				target := kebab(route.Target)
@@ -236,15 +243,17 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 					Condition:  route.Condition,
 					IsDefault:  route.IsDefault,
 					Annotation: route.Annotation,
-					LoopRole:   route.Role,
+					LoopRole:   loopRoleFromContract(route.Role),
 				})
 			}
 			blocks = append(blocks, gateway)
 			previous = ""
 			continue
-		default:
+		case orqcontract.FlowStepKindService:
 			cube := cubeByName(doc, step.Cube)
 			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: kebab(step.Cube), Retry: retryFromContract(cube.Retry), Errors: errorsFromContract(cube.Errors), ErrorRoutes: errorRoutesFromContract(cube.OnErrors), FailTarget: kebab(cube.OnFail), Color: color, Deprecated: cube.Deprecated})
+		default:
+			return WorkflowDefinition{}, fmt.Errorf("flow %s step %s has unsupported kind %s", flow.Name, step.Name, step.Kind)
 		}
 		if step.Next != "" {
 			blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, annotatedEdge(id, kebab(step.Next), step.Note))
@@ -269,6 +278,17 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 }
 
 const routeIDIndexBase = 1
+
+func loopRoleFromContract(role orqcontract.FlowRouteRole) LoopRole {
+	switch role {
+	case orqcontract.FlowRouteRoleRepeat:
+		return LoopRoleRepeat
+	case orqcontract.FlowRouteRoleExit:
+		return LoopRoleExit
+	default:
+		return LoopRole(role)
+	}
+}
 
 func titleFromID(id string) string {
 	parts := strings.FieldsFunc(id, func(r rune) bool { return r == '-' || r == '_' })
@@ -565,9 +585,9 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 			exits := 0
 			for _, outgoing := range block.Outgoing {
 				switch outgoing.LoopRole {
-				case "repeat":
+				case LoopRoleRepeat:
 					repeats++
-				case "exit":
+				case LoopRoleExit:
 					exits++
 				default:
 					issues = append(issues, issue("invalid_loop_route_role", path+".outgoing", outgoing.ID, fmt.Sprintf("loop gateway %q route %q must be repeat or exit", block.ID, outgoing.ID), "set loopRole to repeat or exit"))
@@ -777,7 +797,7 @@ func validateCycleComponent(blocks map[string]BlockSpec, component []string) []V
 	for _, loopID := range loopIDs {
 		hasExternalExit := false
 		for _, outgoing := range blocks[loopID].Outgoing {
-			if outgoing.LoopRole == "exit" && !inComponent[outgoing.To] {
+			if outgoing.LoopRole == LoopRoleExit && !inComponent[outgoing.To] {
 				hasExternalExit = true
 				break
 			}

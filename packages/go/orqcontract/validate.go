@@ -218,7 +218,7 @@ func validateFlows(doc *Document, types map[string]string, imports map[string]st
 		current := entry.Accepts
 		for _, step := range flow.Steps {
 			switch step.Kind {
-			case "service":
+			case FlowStepKindService:
 				cube, ok := cubes[step.Cube]
 				if !ok && !isQualifiedWithKnownImport(step.Cube, imports) {
 					return fmt.Errorf("flow %s step %s references unknown cube %s", flow.Name, step.Name, step.Cube)
@@ -229,7 +229,7 @@ func validateFlows(doc *Document, types map[string]string, imports map[string]st
 					}
 					current = cube.Output
 				}
-			case "receive":
+			case FlowStepKindReceive:
 				receiver, ok := receivers[step.Receiver]
 				if !ok && !isQualifiedWithKnownImport(step.Receiver, imports) {
 					return fmt.Errorf("flow %s receive %s references unknown receiver %s", flow.Name, step.Name, step.Receiver)
@@ -237,13 +237,71 @@ func validateFlows(doc *Document, types map[string]string, imports map[string]st
 				if ok {
 					current = receiver.Accepts
 				}
-			case "task", "timer", "kill", "finish", "exclusive_gateway", "loop_gateway":
+			case FlowStepKindExclusiveGateway:
+				if err := validateExclusiveRoutes(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindLoopGateway:
+				if err := validateLoopRoutes(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindTask, FlowStepKindTimer, FlowStepKindKill, FlowStepKindFinish:
 			default:
 				return fmt.Errorf("flow %s step %s has unsupported kind %s", flow.Name, step.Name, step.Kind)
 			}
 		}
 	}
 	_ = types
+	return nil
+}
+
+func validateExclusiveRoutes(flowName string, step FlowStep) error {
+	defaults := 0
+	for _, route := range step.Routes {
+		if route.IsDefault {
+			defaults++
+			continue
+		}
+		if strings.TrimSpace(route.Condition) == "" {
+			return fmt.Errorf("flow %s gateway %s has a non-default route to %s without condition", flowName, step.Name, route.Target)
+		}
+	}
+	if defaults != 1 {
+		return fmt.Errorf("flow %s gateway %s must define exactly one default route", flowName, step.Name)
+	}
+	return nil
+}
+
+func validateLoopRoutes(flowName string, step FlowStep) error {
+	defaults := 0
+	repeats := 0
+	exits := 0
+	for _, route := range step.Routes {
+		switch route.Role {
+		case FlowRouteRoleRepeat:
+			repeats++
+		case FlowRouteRoleExit:
+			exits++
+		default:
+			return fmt.Errorf("flow %s loop %s route to %s must be repeat or exit", flowName, step.Name, route.Target)
+		}
+		if route.IsDefault {
+			defaults++
+			continue
+		}
+		if strings.TrimSpace(route.Condition) == "" {
+			return fmt.Errorf("flow %s loop %s has a non-default route to %s without condition", flowName, step.Name, route.Target)
+		}
+	}
+	if repeats == 0 {
+		return fmt.Errorf("flow %s loop %s must define at least one repeat route", flowName, step.Name)
+	}
+	if exits == 0 {
+		return fmt.Errorf("flow %s loop %s must define at least one exit route", flowName, step.Name)
+	}
+	if defaults != 1 {
+		return fmt.Errorf("flow %s loop %s must define exactly one default route", flowName, step.Name)
+	}
 	return nil
 }
 

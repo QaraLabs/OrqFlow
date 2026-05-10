@@ -215,9 +215,25 @@ func (c *Client) GetOrder(ctx context.Context, id string) (Order, error) {
 	return out, nil
 }
 
+func (c *Client) OrderCustomer(ctx context.Context, value Order) (Customer, error) {
+	var out Customer
+	if err := c.do(ctx, http.MethodGet, "/order/"+fmt.Sprint(value.Id)+"/relations/customer", nil, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
 func (c *Client) GetOrderItem(ctx context.Context, id string) (OrderItem, error) {
 	var out OrderItem
 	if err := c.do(ctx, http.MethodGet, "/order-item/"+id, nil, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func (c *Client) OrderItemProduct(ctx context.Context, value OrderItem) (Product, error) {
+	var out Product
+	if err := c.do(ctx, http.MethodGet, "/order-item/"+fmt.Sprint(value.Id)+"/relations/product", nil, &out); err != nil {
 		return out, err
 	}
 	return out, nil

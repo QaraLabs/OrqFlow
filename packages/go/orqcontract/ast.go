@@ -115,7 +115,7 @@ type Flow struct {
 
 type FlowStep struct {
 	Name       string
-	Kind       string
+	Kind       FlowStepKind
 	Cube       string
 	Receiver   string
 	Duration   string
@@ -131,7 +131,7 @@ type FlowRoute struct {
 	Condition  string
 	IsDefault  bool
 	Annotation string
-	Role       string
+	Role       FlowRouteRole
 }
 
 type Layout struct {

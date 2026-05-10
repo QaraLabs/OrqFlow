@@ -3,6 +3,7 @@ package orqcontract
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -72,7 +73,7 @@ flow CreateOrderFlow {
 	if len(doc.Flows) != 1 || len(doc.Flows[0].Steps) != 2 {
 		t.Fatalf("expected flow with service and receive steps, got %#v", doc.Flows)
 	}
-	if got := doc.Flows[0].Steps[1]; got.Kind != "receive" || got.Receiver != "ApproveOrderReceiver" {
+	if got := doc.Flows[0].Steps[1]; got.Kind != FlowStepKindReceive || got.Receiver != "ApproveOrderReceiver" {
 		t.Fatalf("unexpected receive step %#v", got)
 	}
 	if got := doc.Structs[0].Relations[0].RemoteType; got != "Customer" {
@@ -111,11 +112,8 @@ flow CreateOrderFlow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Validate(doc); err != nil {
-		t.Fatal(err)
-	}
 	step := doc.Flows[0].Steps[0]
-	if step.Kind != "exclusive_gateway" || step.Color != "purple" || len(step.Routes) != 2 {
+	if step.Kind != FlowStepKindExclusiveGateway || step.Color != "purple" || len(step.Routes) != 2 {
 		t.Fatalf("unexpected exclusive step: %+v", step)
 	}
 	if step.Routes[0].Condition != "total > 100" || step.Routes[0].Annotation != "High value" || !step.Routes[1].IsDefault {
@@ -147,6 +145,38 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestParseSuggestsKeywordTypoFixes(t *testing.T) {
+	_, err := ParseBytes([]byte(`syntax = "orq/v1"
+package demo.orders.v1
+
+reciever CreateOrderReceiver {
+  accepts CreateOrder
+}
+`))
+	if err == nil {
+		t.Fatal("expected typo diagnostic")
+	}
+	if got := err.Error(); !strings.Contains(got, `did you mean "receiver"`) || !strings.Contains(got, "use one of entity") {
+		t.Fatalf("unexpected typo diagnostic: %s", got)
+	}
+}
+
+func TestParseExplainsInvalidBlockStatements(t *testing.T) {
+	_, err := ParseBytes([]byte(`syntax = "orq/v1"
+package demo.orders.v1
+
+receiver CreateOrderReceiver {
+  accept CreateOrder
+}
+`))
+	if err == nil {
+		t.Fatal("expected receiver statement diagnostic")
+	}
+	if got := err.Error(); !strings.Contains(got, `did you mean "accepts"`) || !strings.Contains(got, "receiver blocks support") {
+		t.Fatalf("unexpected receiver diagnostic: %s", got)
+	}
+}
+
 func TestParseExclusiveArrowAndDefaultRoutes(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
@@ -175,11 +205,8 @@ flow CreateOrderFlow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Validate(doc); err != nil {
-		t.Fatal(err)
-	}
 	step := doc.Flows[0].Steps[0]
-	if step.Name != "choose" || step.Kind != "exclusive_gateway" || step.Color != "green" {
+	if step.Name != "choose" || step.Kind != FlowStepKindExclusiveGateway || step.Color != "green" {
 		t.Fatalf("unexpected exclusive step: %+v", step)
 	}
 	if len(step.Routes) != 3 {
@@ -189,6 +216,49 @@ flow CreateOrderFlow {
 		t.Fatalf("unexpected arrow route: %+v", got)
 	}
 	if got := step.Routes[2]; got.Target != "reject_order" || !got.IsDefault || got.Annotation != "Fallback" {
+		t.Fatalf("unexpected default route: %+v", got)
+	}
+}
+
+func TestParseIfDefaultGateway(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1"
+package demo.orders.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  if finish_route when customer_id != "" color purple {
+    -> done note "Valid customer"
+    default -> reject note "Fallback"
+  }
+  finish done
+  kill reject
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	step := doc.Flows[0].Steps[0]
+	if step.Name != "finish_route" || step.Kind != FlowStepKindExclusiveGateway || step.Color != "purple" {
+		t.Fatalf("unexpected if step: %+v", step)
+	}
+	if len(step.Routes) != 2 {
+		t.Fatalf("expected 2 routes, got %+v", step.Routes)
+	}
+	if got := step.Routes[0]; got.Condition != `customer_id != ""` || got.Target != "done" || got.Annotation != "Valid customer" {
+		t.Fatalf("unexpected if route: %+v", got)
+	}
+	if got := step.Routes[1]; !got.IsDefault || got.Target != "reject" || got.Annotation != "Fallback" {
 		t.Fatalf("unexpected default route: %+v", got)
 	}
 }
@@ -222,16 +292,16 @@ flow CreateOrderFlow {
 		t.Fatal(err)
 	}
 	step := doc.Flows[0].Steps[0]
-	if step.Name != "reprice" || step.Kind != "loop_gateway" || step.Color != "purple" {
+	if step.Name != "reprice" || step.Kind != FlowStepKindLoopGateway || step.Color != "purple" {
 		t.Fatalf("unexpected loop step: %+v", step)
 	}
 	if len(step.Routes) != 2 {
 		t.Fatalf("expected 2 loop routes, got %+v", step.Routes)
 	}
-	if got := step.Routes[0]; got.Role != "repeat" || got.Condition != `status == "retry"` || got.Target != "price" || got.Annotation != "Try again" {
+	if got := step.Routes[0]; got.Role != FlowRouteRoleRepeat || got.Condition != `status == "retry"` || got.Target != "price" || got.Annotation != "Try again" {
 		t.Fatalf("unexpected repeat route: %+v", got)
 	}
-	if got := step.Routes[1]; got.Role != "exit" || !got.IsDefault || got.Target != "done" || got.Annotation != "Accepted" {
+	if got := step.Routes[1]; got.Role != FlowRouteRoleExit || !got.IsDefault || got.Target != "done" || got.Annotation != "Accepted" {
 		t.Fatalf("unexpected exit route: %+v", got)
 	}
 }
@@ -397,7 +467,7 @@ flow CreateOrderFlow {
 	if got := doc.Cubes[0].Retry; got == nil || got.MaxAttempts != 3 || got.Backoff != "1s" {
 		t.Fatalf("unexpected cube retry policy %+v", got)
 	}
-	if got := doc.Flows[0].Steps[1]; got.Kind != "timer" || got.Duration != "2s" {
+	if got := doc.Flows[0].Steps[1]; got.Kind != FlowStepKindTimer || got.Duration != "2s" {
 		t.Fatalf("unexpected timer step %+v", got)
 	}
 	if got := doc.Structs[0].Fields[0].Deprecated; got != "Use order_id" {

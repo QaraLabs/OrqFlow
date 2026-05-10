@@ -198,6 +198,7 @@ var (
 		regexp.MustCompile(`^\s*kill\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 		regexp.MustCompile(`^\s*finish\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 		regexp.MustCompile(`^\s*exclusive\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
+		regexp.MustCompile(`^\s*if\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 		regexp.MustCompile(`^\s*loop\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 	}
 	cubeHeaderPattern     = regexp.MustCompile(`^\s*cube\s+[A-Za-z_][A-Za-z0-9_]*\s*\{`)
@@ -427,7 +428,7 @@ func diagnosticFromError(text string, err error) Diagnostic {
 }
 
 func typoDiagnostics(text string) []Diagnostic {
-	known := []string{"syntax", "package", "option", "import", "type", "entity", "event", "command", "enum", "receiver", "cube", "flow", "layout", "relation", "accepts", "returns", "emits", "idempotency_key", "timeout", "input", "output", "error", "retry", "max_attempts", "backoff", "on_fail", "on_error", "receive", "step", "task", "timer", "kill", "finish", "exclusive", "loop", "repeat", "exit", "when", "default", "block"}
+	known := orqcontract.DSLKeywords()
 	knownSet := map[string]struct{}{}
 	for _, word := range known {
 		knownSet[word] = struct{}{}
@@ -442,7 +443,7 @@ func typoDiagnostics(text string) []Diagnostic {
 		if _, ok := knownSet[word]; ok || word == "" || len(word) < 3 || isLikelyIdentifier(word) || isFieldLine(line, word) {
 			continue
 		}
-		if suggestion := closestKeyword(word, known); suggestion != "" {
+		if suggestion := orqcontract.ClosestDSLKeyword(word); suggestion != "" {
 			start := strings.Index(raw, word)
 			diagnostics = append(diagnostics, Diagnostic{
 				Range:    Range{Start: Position{Line: index, Character: max(start, 0)}, End: Position{Line: index, Character: max(start, 0) + len(word)}},
@@ -488,39 +489,6 @@ func isLikelyIdentifier(word string) bool {
 		return false
 	}
 	return word[0] >= 'A' && word[0] <= 'Z'
-}
-
-func closestKeyword(word string, known []string) string {
-	best := ""
-	bestDistance := 3
-	for _, keyword := range known {
-		distance := levenshtein(word, keyword)
-		if distance < bestDistance {
-			best = keyword
-			bestDistance = distance
-		}
-	}
-	return best
-}
-
-func levenshtein(a, b string) int {
-	previous := make([]int, len(b)+1)
-	current := make([]int, len(b)+1)
-	for j := range previous {
-		previous[j] = j
-	}
-	for i := 1; i <= len(a); i++ {
-		current[0] = i
-		for j := 1; j <= len(b); j++ {
-			cost := 0
-			if a[i-1] != b[j-1] {
-				cost = 1
-			}
-			current[j] = min(current[j-1]+1, previous[j]+1, previous[j-1]+cost)
-		}
-		previous, current = current, previous
-	}
-	return previous[len(b)]
 }
 
 func fullLineRange(text string, line int) Range {

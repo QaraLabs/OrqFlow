@@ -238,7 +238,7 @@ func layoutLineBlockID(line string) (string, bool) {
 }
 
 func renderLayoutLine(indent string, block LayoutBlock) string {
-	return fmt.Sprintf("%sblock %s at %d,%d;", indent, block.BlockID, block.X, block.Y)
+	return fmt.Sprintf("%sblock %s at %d,%d", indent, block.BlockID, block.X, block.Y)
 }
 
 func renderLayout(flow string, blocks []LayoutBlock) string {

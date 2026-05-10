@@ -30,17 +30,17 @@ Direct compiler usage after `task build`:
 Contracts that generate Go code declare:
 
 ```orq
-option sdk = "go";
-option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1";
+option sdk = "go"
+option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1"
 ```
 
 The generator writes native Go types, receiver interfaces, the existing JSON HTTP client/server helpers, and a protobuf transport subpackage under the selected `--out` directory. The protobuf subpackage contains `contract.proto`, generated gRPC code, a grpc-gateway reverse proxy, and `contract.swagger.json`.
 
 Generated receiver servers expose:
 
-- legacy JSON routes such as `POST /receivers/create-order-receiver`;
-- unary gRPC methods on a generated receiver service, with reflection enabled by `NewGRPCServer`;
-- HTTP/JSON gateway routes using the same receiver paths;
+- legacy JSON routes such as `POST /receivers/create-order-receiver`
+- unary gRPC methods on a generated receiver service, with reflection enabled by `NewGRPCServer`
+- HTTP/JSON gateway routes using the same receiver paths
 - Swagger JSON served by the generated gateway helper at `/swagger.json`.
 
 The first transport implementation uses standard `google.golang.org/grpc` plus `grpc-gateway`. ConnectRPC can be added later from the same generated `.proto` if browser/gRPC-Web clients become a primary target.
@@ -55,12 +55,12 @@ Cube retry policy is runtime metadata, not generated Go API surface. The runtime
 
 ```orq
 cube PriceOrder {
-  input CreateOrder;
-  output Order;
+  input CreateOrder
+  output Order
 
   retry {
-    max_attempts = 3;
-    backoff = 1s;
+    max_attempts = 3
+    backoff = 1s
   }
 }
 ```
@@ -69,13 +69,13 @@ Cubes can also declare typed business errors. The generator emits Go sentinel er
 
 ```orq
 cube ValidateOrder {
-  input CreateOrder;
-  output CreateOrder;
+  input CreateOrder
+  output CreateOrder
 
-  error CustomerNotFound;
-  error ProductNotFound;
-  on_error CustomerNotFound -> reject_order;
-  on_error ProductNotFound -> reject_order;
+  error CustomerNotFound
+  error ProductNotFound
+  on_error CustomerNotFound -> reject_order
+  on_error ProductNotFound -> reject_order
 }
 ```
 
@@ -87,19 +87,19 @@ Flows are graph-shaped. Each non-terminal block emits one or more outgoing edges
 
 ```orq
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder;
-  step price = PriceOrder;
-  finish done;
+  receive CreateOrderReceiver
+  step validate = ValidateOrder
+  step price = PriceOrder
+  finish done
 }
 ```
 
 Use `->` to target a block explicitly and `note` to attach edge text shown by the modeler:
 
 ```orq
-step validate = ValidateOrder color blue -> price note "Validate request before pricing";
-receive approval = ApproveOrderReceiver color amber -> review_note note "Operator approved";
-task review_note color amber -> done note "Ready to finish";
+step validate = ValidateOrder color blue -> price note "Validate request before pricing"
+receive approval = ApproveOrderReceiver color amber -> review_note note "Operator approved"
+task review_note color amber -> done note "Ready to finish"
 ```
 
 Supported block colors are presentation metadata only:
@@ -112,16 +112,16 @@ The default color is `white`.
 
 ## Block Kinds
 
-- `receive <Receiver>;`: declares the entry receiver when unnamed.
-- `receive <name> = <Receiver>;`: waits for a message on the receiver topic.
-- `step <name> = <Cube>;`: executes a service cube topic.
-- `timer <name> = <duration>;`: waits for a duration such as `1s`, `5m`, or `24h` before following its outgoing edge.
-- `task <name>;`: design-only no-op task.
-- `kill <name>;`: terminates only the current token.
-- `finish <name>;`: completes the whole request and cancels other tokens.
+- `receive <Receiver>`: declares the entry receiver when unnamed.
+- `receive <name> = <Receiver>`: waits for a message on the receiver topic.
+- `step <name> = <Cube>`: executes a service cube topic.
+- `timer <name> = <duration>`: waits for a duration such as `1s`, `5m`, or `24h` before following its outgoing edge.
+- `task <name>`: design-only no-op task.
+- `kill <name>`: terminates only the current token.
+- `finish <name>`: completes the whole request and cancels other tokens.
 - `exclusive <name> { ... }`: exclusive gateway with ordered conditional routes and exactly one default route.
+- `if <name> when <condition> { ... }`: shorthand exclusive gateway with the condition on its non-default route and an explicit `default` route.
 - `loop <name> { ... }`: explicit loop gateway with at least one `repeat` route and at least one `exit` route.
-- `if <condition> { -> target; } else { -> target; }`: shorthand exclusive gateway with a generated `if-N` block ID.
 
 Service retry and timer waits are persisted in request execution state. The background runner advances them when their retry backoff or timer duration has elapsed.
 
@@ -131,13 +131,22 @@ Exclusive gateways evaluate non-default routes in declaration order. The first t
 
 ```orq
 exclusive route_order color purple {
-  when customer_id != "" -> approval note "Known customer requires approval";
-  when items != null -> auto_approve note "Fallback automated path";
-  default -> skip_notify note "No usable order data";
+  when customer_id != "" -> approval note "Known customer requires approval"
+  when items != null -> auto_approve note "Fallback automated path"
+  default -> skip_notify note "No usable order data"
 }
 ```
 
 Validation rejects an exclusive gateway without exactly one default route or with a non-default route missing a condition.
+
+`if` is shorthand for the same visible exclusive gateway shape:
+
+```orq
+if finish_route when customer_id != "" color purple {
+  -> done note "Valid customer reaches global finish"
+  default -> impossible note "Defensive token-only terminal"
+}
+```
 
 ## Loop Routes
 
@@ -145,8 +154,8 @@ Loops are the only supported way to create a cycle in a workflow graph. Ordinary
 
 ```orq
 loop reprice_loop color purple {
-  repeat when status == "retry" -> price note "Re-run pricing";
-  exit default -> route_order note "Continue with accepted price";
+  repeat when status == "retry" -> price note "Re-run pricing"
+  exit default -> route_order note "Continue with accepted price"
 }
 ```
 
@@ -169,10 +178,10 @@ The local modeler stores UI coordinates in top-level layout blocks:
 
 ```orq
 layout CreateOrderFlow {
-  block start at 0,0;
-  block validate at 520,0;
-  block price at 1040,0;
-  block done at 1560,0;
+  block start at 0,0
+  block validate at 520,0
+  block price at 1040,0
+  block done at 1560,0
 }
 ```
 
@@ -218,29 +227,29 @@ Use `@deprecated(reason="Use ...V2")` on old declarations and create a new decla
 ```orq
 receiver ApproveOrderReceiver {
   @deprecated(reason="Use ApproveOrderReceiverV2")
-  accepts ApproveOrder;
-  returns OrderCreated;
+  accepts ApproveOrder
+  returns OrderCreated
 }
 
 receiver ApproveOrderReceiverV2 {
-  accepts ApproveOrderV2;
+  accepts ApproveOrderV2
 }
 
 cube ValidateOrder {
   @deprecated(reason="Use ValidateOrderV2")
-  input CreateOrder;
-  output CreateOrder;
+  input CreateOrder
+  output CreateOrder
 
-  error CustomerNotFound;
-  on_error CustomerNotFound -> reject_order;
+  error CustomerNotFound
+  on_error CustomerNotFound -> reject_order
 }
 
 cube ValidateOrderV2 {
-  input CreateOrder;
-  output CreateOrder;
+  input CreateOrder
+  output CreateOrder
 
-  error CustomerNotFound;
-  on_error CustomerNotFound -> reject_order;
+  error CustomerNotFound
+  on_error CustomerNotFound -> reject_order
 }
 ```
 

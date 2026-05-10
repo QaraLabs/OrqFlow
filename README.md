@@ -77,7 +77,7 @@ The committed example lives in `examples/orders-mini`:
 - API demo driver: `examples/orders-mini/cmd/run-demo`
 
 Regenerate it with `task generate`, `task build`, or `task example APPROVE=y`.
-`task example` starts the runtime without an active workflow, then deploys the current local example contract through `orqflow deploy --local examples/orders-mini/workflow.orq`. After the example is running, `task demo` covers the runtime/operator flow.
+`task example` stops stale local example processes, starts the runtime without an active workflow, then deploys the current local example contract through `orqflow deploy --local examples/orders-mini/workflow.orq`. After the example is running, `task demo` covers the runtime/operator flow.
 
 ## Deployment
 

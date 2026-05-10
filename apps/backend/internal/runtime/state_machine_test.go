@@ -182,8 +182,8 @@ func TestLoopGatewayRoutesRepeatAndExit(t *testing.T) {
 		Blocks: []BlockSpec{
 			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "route")}},
 			{ID: "route", Kind: BlockKindLoopGateway, Gateway: &GatewaySpec{Mode: workflow.GatewayModeLoop}, Outgoing: []FlowEdgeSpec{
-				{ID: "route->repeat", From: "route", To: "work", Condition: `status == "retry"`, LoopRole: "repeat"},
-				{ID: "route->exit", From: "route", To: "done", IsDefault: true, LoopRole: "exit"},
+				{ID: "route->repeat", From: "route", To: "work", Condition: `status == "retry"`, LoopRole: workflow.LoopRoleRepeat},
+				{ID: "route->exit", From: "route", To: "done", IsDefault: true, LoopRole: workflow.LoopRoleExit},
 			}},
 			{ID: "work", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("work", "route")}},
 			{ID: "done", Kind: BlockKindFinish},

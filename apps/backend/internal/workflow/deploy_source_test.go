@@ -88,7 +88,7 @@ func TestLoadDefinitionLocalSourceRejectsInvalidInputs(t *testing.T) {
 		{name: "missing path", source: DeploymentSource{Type: "local", Content: string(deployWorkflowContent())}, wantErr: "deployment source path is required"},
 		{name: "non orq path", source: DeploymentSource{Type: "local", Path: "workflow.yaml", Content: string(deployWorkflowContent())}, wantErr: "deployment source path must point to a .orq file"},
 		{name: "missing content", source: DeploymentSource{Type: "local", Path: "workflow.orq"}, wantErr: "deployment source content is required"},
-		{name: "invalid content", source: DeploymentSource{Type: "local", Path: "workflow.orq", Content: "not orq"}, wantErr: "unexpected statement"},
+		{name: "invalid content", source: DeploymentSource{Type: "local", Path: "workflow.orq", Content: "not orq"}, wantErr: "invalid top-level statement"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

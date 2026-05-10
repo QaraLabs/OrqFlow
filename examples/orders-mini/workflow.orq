@@ -4,204 +4,207 @@
 // compact tutorial for the contract model used by OrqFlow.
 //
 // Compatibility model:
-// - topics generated from receiver/cube names are stable backend API;
-// - existing field tags, names, types, and repeated markers are stable API;
-// - breaking handler changes use a new V2 receiver/cube/topic;
+// - topics generated from receiver/cube names are stable backend API
+// - existing field tags, names, types, and repeated markers are stable API
+// - breaking handler changes use a new V2 receiver/cube/topic
 // - old declarations stay generated and are marked deprecated until old pinned
 //   requests are drained.
 
 // Contract language syntax parsed by `orqc`.
-syntax = "orq/v1";
+syntax = "orq/v1"
 
 // Globally unique domain namespace for the contract.
-package commerce.orders.v1;
+package commerce.orders.v1
 
 // `go_package` is the Go import path and package name for generated code.
 // It follows the same `module/path;package` convention as proto generators.
-option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1";
+option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1"
 
 // Aliases keep domain names stable even when the wire type is scalar.
-type UUID = uuid;
-type Money = decimal;
+type UUID = uuid
+type Money = decimal
 
 // Entities describe durable domain objects.
 // Field numbers are part of the compatibility contract.
 entity Customer {
-  id: UUID = 1;
-  email: string = 2;
-  name: string = 3;
+  id: UUID = 1
+  email: string = 2
+  name: string = 3
 }
 
 entity Product {
-  id: UUID = 1;
-  sku: string = 2;
-  title: string = 3;
+  id: UUID = 1
+  sku: string = 2
+  title: string = 3
 }
 
 entity Order {
-  id: UUID = 1;
-  customer_id: UUID = 2;
-  status: OrderStatus = 3;
-  total: Money = 4;
+  id: UUID = 1
+  customer_id: UUID = 2
+  status: OrderStatus = 3
+  total: Money = 4
+  relation customer: Customer by customer_id -> Customer.id
 }
 
 entity OrderItem {
-  id: UUID = 1;
-  order_id: UUID = 2;
-  product_id: UUID = 3;
-  quantity: int32 = 4;
-  price: Money = 5;
+  id: UUID = 1
+  order_id: UUID = 2
+  product_id: UUID = 3
+  quantity: int32 = 4
+  price: Money = 5
+  relation product: Product by product_id -> Product.id
 }
 
 // Enum numeric values are stable. Add new values instead of renumbering old
 // ones.
 enum OrderStatus {
-  pending = 0;
-  paid = 1;
-  cancelled = 2;
+  pending = 0
+  paid = 1
+  cancelled = 2
 }
 
 // Events are facts emitted by receivers/cubes and recorded by the runtime.
 event OrderCreated {
-  order_id: UUID = 1;
-  customer_id: UUID = 2;
-  total: Money = 3;
+  order_id: UUID = 1
+  customer_id: UUID = 2
+  total: Money = 3
 }
 
 // Commands are inbound API messages. They are the typed input to receivers.
 command CreateOrder {
-  customer_id: UUID = 1;
-  items: CreateOrderItem[] = 2;
+  customer_id: UUID = 1
+  items: CreateOrderItem[] = 2
 }
 
 command ApproveOrder {
-  approved_by: UUID = 1;
-  comment: string = 2;
+  approved_by: UUID = 1
+  comment: string = 2
 }
 
 command ApproveOrderV2 {
-  approved_by: UUID = 1;
-  approved: bool = 2;
-  comment: string = 3;
+  approved_by: UUID = 1
+  approved: bool = 2
+  comment: string = 3
 }
 
 type CreateOrderItem {
-  product_id: UUID = 1;
-  quantity: int32 = 2;
+  product_id: UUID = 1
+  quantity: int32 = 2
 }
 
 // Receivers are integration entrypoints. Generated Go code creates a typed
 // interface, a Func adapter, an HTTP server route, and a client method.
 receiver CreateOrderReceiver {
-  accepts CreateOrder;
-  returns OrderCreated;
+  accepts CreateOrder
+  returns OrderCreated
 
-  idempotency_key = customer_id;
-  timeout = 5s;
+  idempotency_key = customer_id
+  timeout = 5s
 
-  emits OrderCreated;
+  emits OrderCreated
 }
 
 receiver ApproveOrderReceiver {
   @deprecated(reason="Use ApproveOrderReceiverV2")
-  accepts ApproveOrder;
-  returns OrderCreated;
+  accepts ApproveOrder
+  returns OrderCreated
 
-  timeout = 24h;
+  timeout = 24h
 }
 
 receiver ApproveOrderReceiverV2 {
-  accepts ApproveOrderV2;
+  accepts ApproveOrderV2
 
-  timeout = 24h;
+  timeout = 24h
 }
 
 // Cubes are isolated deterministic workflow steps. They declare typed input and
 // output so the compiler can validate flow wiring and generated adapters.
 cube ValidateOrder {
   @deprecated(reason="Use ValidateOrderV2")
-  input CreateOrder;
-  output CreateOrder;
+  input CreateOrder
+  output CreateOrder
 
-  error CustomerNotFound;
-  error ProductNotFound;
-  on_error CustomerNotFound -> skip_notify;
-  on_error ProductNotFound -> skip_notify;
+  error CustomerNotFound
+  error ProductNotFound
+  on_error CustomerNotFound -> skip_notify
+  on_error ProductNotFound -> skip_notify
 }
 
 cube ValidateOrderV2 {
-  input CreateOrder;
-  output CreateOrder;
+  input CreateOrder
+  output CreateOrder
 
-  error CustomerNotFound;
-  error ProductNotFound;
-  on_error CustomerNotFound -> skip_notify;
-  on_error ProductNotFound -> skip_notify;
+  error CustomerNotFound
+  error ProductNotFound
+  on_error CustomerNotFound -> skip_notify
+  on_error ProductNotFound -> skip_notify
 }
 
 cube PriceOrder {
-  input CreateOrder;
-  output Order;
+  input CreateOrder
+  output Order
+  on_fail -> skip_notify
 
   retry {
-    max_attempts = 3;
-    backoff = 1s;
+    max_attempts = 3
+    backoff = 1s
   }
 }
 
 // Showcase flow for every workflow feature currently implemented by OrqFlow:
 // service cubes, retry policies, loop gateways, timer waits, receive waits,
-// explicit graph edges, task no-op blocks, exclusive gateways, edge annotations,
-// block colors, kill, finish, deprecated declarations, and modeler
+// explicit graph edges, task no-op blocks, exclusive and if/default gateways,
+// edge annotations, block colors, kill, finish, deprecated declarations, and modeler
 // layout.
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
+  receive CreateOrderReceiver
 
-  step validate_v2 = ValidateOrderV2 color blue -> price note "Validate request before pricing";
-  step price = PriceOrder color blue -> reprice_loop note "Pricing result may request a reprice";
+  step validate_v2 = ValidateOrderV2 color blue -> price note "Validate request before pricing"
+  step price = PriceOrder color blue -> reprice_loop note "Pricing result may request a reprice"
 
   loop reprice_loop color purple {
-    repeat when status == "retry" -> price note "Re-run pricing while order status requests it";
-    exit default -> route_order note "Accepted price continues through routing";
+    repeat when status == "retry" -> price note "Re-run pricing while order status requests it"
+    exit default -> route_order note "Accepted price continues through routing"
   }
 
   exclusive route_order color purple {
-    when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> approval_timer note "Known customer requires approval after a timer";
-    when items != null -> auto_approve note "Fallback automated path";
-    default -> skip_notify note "No usable order data";
+    when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> approval_timer note "Known customer requires approval after a timer"
+    when items != null -> auto_approve note "Fallback automated path"
+    default -> skip_notify note "No usable order data"
   }
 
-  timer approval_timer = 1s color amber -> approval_v2 note "Short SLA timer before human approval";
-  receive approval_v2 = ApproveOrderReceiverV2 color amber -> review_note note "Operator approved the order";
-  task auto_approve color green -> review_note note "No-op design task for straight-through flow";
-  kill skip_notify color black;
+  timer approval_timer = 1s color amber -> approval_v2 note "Short SLA timer before human approval"
+  receive approval_v2 = ApproveOrderReceiverV2 color amber -> review_note note "Operator approved the order"
+  task auto_approve color green -> review_note note "No-op design task for straight-through flow"
+  kill skip_notify color black
 
-  task review_note color amber;
+  task review_note color amber
 
-  exclusive finish_route color purple {
-    when customer_id != "" -> done note "Valid customer reaches global finish";
-    default -> impossible note "Defensive token-only terminal";
+  if finish_route when customer_id != "" color purple {
+    -> done note "Valid customer reaches global finish"
+    default -> impossible note "Defensive token-only terminal"
   }
 
-  returns price.output;
+  returns price.output
 
-  kill impossible color black;
-  finish done color green;
+  kill impossible color black
+  finish done color green
 }
 
 // Local UI layout. The modeler rewrites only coordinates in this block.
 layout CreateOrderFlow {
-  block start at 0,0;
-  block validate-v2 at 520,0;
-  block price at 1040,0;
-  block reprice-loop at 1560,0;
-  block route-order at 2080,0;
-  block approval-timer at 2600,-260;
-  block approval-v2 at 3120,-260;
-  block auto-approve at 2600,0;
-  block skip-notify at 2600,180;
-  block review-note at 3640,-90;
-  block finish-route at 4160,-90;
-  block impossible at 4680,80;
-  block done at 4680,-180;
+  block start at 0,0
+  block validate-v2 at 520,0
+  block price at 1040,0
+  block reprice-loop at 1560,0
+  block route-order at 2080,0
+  block approval-timer at 2600,-260
+  block approval-v2 at 3120,-260
+  block auto-approve at 2600,0
+  block skip-notify at 2600,180
+  block review-note at 3640,-90
+  block finish-route at 4160,-90
+  block impossible at 4680,80
+  block done at 4680,-180
 }

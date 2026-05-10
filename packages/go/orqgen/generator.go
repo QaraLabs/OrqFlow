@@ -239,11 +239,11 @@ func renderFlows(b *bytes.Buffer, doc *orqcontract.Document) {
 			fmt.Fprintf(b, "\tReceiver %s\n", orqcontract.ExportName(flow.Receiver))
 		}
 		for _, step := range flow.Steps {
-			if step.Kind == "receive" {
+			if step.Kind == orqcontract.FlowStepKindReceive {
 				fmt.Fprintf(b, "\t%s %s\n", orqcontract.ExportName(step.Name), orqcontract.ExportName(step.Receiver))
 				continue
 			}
-			if step.Kind != "service" {
+			if step.Kind != orqcontract.FlowStepKindService {
 				continue
 			}
 			fmt.Fprintf(b, "\t%s %sCube\n", orqcontract.ExportName(step.Name), orqcontract.ExportName(step.Cube))

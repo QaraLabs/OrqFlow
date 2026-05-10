@@ -33,7 +33,7 @@ go run ./examples/orders-mini
 - design-only no-op `task` blocks.
 - exclusive gateway routes with ordered `when` conditions and one `default` route.
 - explicit loop gateway routes with repeat and exit paths.
-- `if/else` shorthand gateway.
+- `if` shorthand gateway with an explicit `default` route.
 - `kill` token terminal.
 - `finish` request terminal.
 - persisted modeler coordinates in `layout CreateOrderFlow`.

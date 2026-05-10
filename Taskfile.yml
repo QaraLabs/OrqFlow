@@ -218,6 +218,7 @@ tasks:
             case "$answer" in y|Y|yes|YES) ;; *) echo 'Cancelled.'; exit 1;; esac;
           fi;
         fi
+      - task: stop
       - cp .env.example .env
       - mkdir -p .orqflow
       - rm -rf .orqflow/build .orqflow/cache

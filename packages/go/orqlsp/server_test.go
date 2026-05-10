@@ -156,6 +156,38 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestDefinitionResolvesIfGatewayBlock(t *testing.T) {
+	text := `syntax = "orq/v1"
+package demo.orders.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  if finish_route when customer_id != "" {
+    -> done
+    default -> reject
+  }
+  task review -> finish_route
+  finish done
+  kill reject
+}
+`
+	location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, "-> finish_route", "finish_route"))
+	if location == nil {
+		t.Fatal("expected definition location")
+	}
+	if location.Range.Start.Line != 13 {
+		t.Fatalf("expected if gateway definition, got %+v", location.Range)
+	}
+}
+
 func TestServerPublishesDiagnostics(t *testing.T) {
 	input := lspMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`) +
 		lspMessage(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/workflow.orq","text":"syntax = \"orq/v1\";\npackage demo.orders.v1;\nreciever Bad {\n}\n"}}}`) +

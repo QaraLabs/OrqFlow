@@ -53,9 +53,9 @@ func ParseBytes(raw []byte) (*Document, error) {
 			doc.Imports = append(doc.Imports, item)
 			continue
 		}
-		kind, name, ok := parseBlockHeader(line)
-		if !ok {
-			return nil, fmt.Errorf("line %d: unexpected statement %q", lineNo, line)
+		kind, name, err := parseBlockHeader(line)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", lineNo, err)
 		}
 		if kind == "alias" {
 			if err := applyBlock(doc, kind, name, nil); err != nil {
@@ -95,7 +95,7 @@ func parseAssignment(line string, keyword string) (string, error) {
 	line = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(line, keyword)), ";")
 	parts := strings.SplitN(line, "=", 2)
 	if len(parts) != 2 {
-		return "", fmt.Errorf("expected %s assignment", keyword)
+		return "", fmt.Errorf("%s must use '%s = <value>'", keyword, keyword)
 	}
 	return strings.Trim(strings.TrimSpace(parts[1]), "\""), nil
 }
@@ -104,7 +104,7 @@ func parseOption(line string) (string, string, error) {
 	line = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(line, "option")), ";")
 	parts := strings.SplitN(line, "=", 2)
 	if len(parts) != 2 {
-		return "", "", fmt.Errorf("expected option assignment")
+		return "", "", fmt.Errorf("option must use 'option <name> = <value>'")
 	}
 	return strings.TrimSpace(parts[0]), strings.Trim(strings.TrimSpace(parts[1]), "\""), nil
 }
@@ -129,24 +129,24 @@ func parseImport(line string) (Import, error) {
 	return Import{Path: path, Alias: alias}, nil
 }
 
-func parseBlockHeader(line string) (string, string, bool) {
+func parseBlockHeader(line string) (string, string, error) {
 	line = strings.TrimSpace(line)
 	if strings.HasPrefix(line, "type") && strings.Contains(line, "=") {
-		return "alias", strings.TrimSpace(strings.TrimPrefix(line, "type")), true
+		return "alias", strings.TrimSpace(strings.TrimPrefix(line, "type")), nil
 	}
 	if !strings.HasSuffix(line, "{") {
-		return "", "", false
+		return "", "", statementError("top-level", line, topLevelKeywords(), "use '<kind> <Name> {' for declarations such as receiver, cube, flow, or layout")
 	}
 	line = strings.TrimSpace(strings.TrimSuffix(line, "{"))
 	parts := strings.Fields(line)
 	if len(parts) != 2 {
-		return "", "", false
+		return "", "", fmt.Errorf("invalid block header %q; use '<kind> <Name> {'", line)
 	}
 	switch parts[0] {
 	case "entity", "type", "event", "command", "enum", "receiver", "cube", "flow", "layout":
-		return parts[0], parts[1], true
+		return parts[0], parts[1], nil
 	default:
-		return "", "", false
+		return "", "", statementError("top-level", parts[0], topLevelKeywords(), "use one of entity, type, event, command, enum, receiver, cube, flow, or layout")
 	}
 }
 
@@ -356,7 +356,7 @@ func parseReceiver(name string, body []string) (Receiver, error) {
 			}
 			receiver.Timeout = value
 		default:
-			return Receiver{}, fmt.Errorf("invalid receiver statement %q", line)
+			return Receiver{}, statementError("receiver", line, receiverKeywords(), "receiver blocks support accepts, returns, emits, idempotency_key, timeout, and @deprecated")
 		}
 	}
 	return receiver, nil
@@ -401,7 +401,7 @@ func parseCube(name string, body []string) (Cube, error) {
 			cube.Retry = retry
 			index = nextIndex
 		default:
-			return Cube{}, fmt.Errorf("invalid cube statement %q", line)
+			return Cube{}, statementError("cube", line, cubeKeywords(), "cube blocks support input, output, error, on_error, on_fail, retry, and @deprecated")
 		}
 	}
 	return cube, nil
@@ -445,7 +445,7 @@ func parseRetryPolicy(body []string, index int) (*RetryPolicy, int, error) {
 			}
 			policy.Backoff = value
 		default:
-			return nil, index, fmt.Errorf("invalid retry statement %q", line)
+			return nil, index, statementError("retry", line, retryKeywords(), "retry blocks support max_attempts and backoff")
 		}
 	}
 	return nil, index, fmt.Errorf("retry policy is unterminated")
@@ -475,7 +475,7 @@ func parseFlow(name string, body []string) (Flow, error) {
 				flow.Receiver = receiveLine
 				continue
 			}
-			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: "receive", Receiver: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: FlowStepKindReceive, Receiver: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
 		case strings.HasPrefix(line, "step "):
 			stepLine := strings.TrimSpace(strings.TrimPrefix(line, "step "))
 			stepLine, color := parseFlowColor(stepLine)
@@ -487,14 +487,14 @@ func parseFlow(name string, body []string) (Flow, error) {
 			if len(parts) != 2 {
 				return Flow{}, fmt.Errorf("invalid flow step %q", line)
 			}
-			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: "service", Cube: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: FlowStepKindService, Cube: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
 		case strings.HasPrefix(line, "task "):
 			taskLine, color := parseFlowColor(strings.TrimSpace(strings.TrimPrefix(line, "task ")))
 			taskLine, next, note, err := parseFlowTarget(taskLine)
 			if err != nil {
 				return Flow{}, err
 			}
-			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(taskLine), Kind: "task", Color: color, Next: next, Note: note})
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(taskLine), Kind: FlowStepKindTask, Color: color, Next: next, Note: note})
 		case strings.HasPrefix(line, "timer "):
 			timerLine := strings.TrimSpace(strings.TrimPrefix(line, "timer "))
 			timerLine, color := parseFlowColor(timerLine)
@@ -506,15 +506,22 @@ func parseFlow(name string, body []string) (Flow, error) {
 			if len(parts) != 2 {
 				return Flow{}, fmt.Errorf("invalid timer step %q", line)
 			}
-			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: "timer", Duration: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(parts[0]), Kind: FlowStepKindTimer, Duration: strings.TrimSpace(parts[1]), Color: color, Next: next, Note: note})
 		case strings.HasPrefix(line, "kill "):
 			killLine, color := parseFlowColor(strings.TrimSpace(strings.TrimPrefix(line, "kill ")))
-			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(killLine), Kind: "kill", Color: color})
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(killLine), Kind: FlowStepKindKill, Color: color})
 		case strings.HasPrefix(line, "finish "):
 			finishLine, color := parseFlowColor(strings.TrimSpace(strings.TrimPrefix(line, "finish ")))
-			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(finishLine), Kind: "finish", Color: color})
+			flow.Steps = append(flow.Steps, FlowStep{Name: strings.TrimSpace(finishLine), Kind: FlowStepKindFinish, Color: color})
 		case strings.HasPrefix(line, "exclusive "):
 			step, nextIndex, err := parseExclusiveFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "if "):
+			step, nextIndex, err := parseIfFlowStep(body, index)
 			if err != nil {
 				return Flow{}, err
 			}
@@ -530,7 +537,7 @@ func parseFlow(name string, body []string) (Flow, error) {
 		case strings.HasPrefix(line, "returns "):
 			flow.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
 		default:
-			return Flow{}, fmt.Errorf("invalid flow statement %q", line)
+			return Flow{}, statementError("flow", line, flowKeywords(), "flow blocks support receive, step, task, timer, kill, finish, exclusive, if, loop, returns, and @deprecated")
 		}
 	}
 	return flow, nil
@@ -543,7 +550,7 @@ func parseExclusiveFlowStep(body []string, index int) (FlowStep, int, error) {
 	if name == "" {
 		return FlowStep{}, index, fmt.Errorf("exclusive gateway requires a name")
 	}
-	step := FlowStep{Name: name, Kind: "exclusive_gateway", Color: color}
+	step := FlowStep{Name: name, Kind: FlowStepKindExclusiveGateway, Color: color}
 	for index++; index < len(body); index++ {
 		line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
 		if line == "}" {
@@ -558,6 +565,43 @@ func parseExclusiveFlowStep(body []string, index int) (FlowStep, int, error) {
 	return FlowStep{}, index, fmt.Errorf("exclusive gateway %s is unterminated", name)
 }
 
+func parseIfFlowStep(body []string, index int) (FlowStep, int, error) {
+	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], "if "), "{"))
+	header, color := parseFlowColor(header)
+	parts := strings.SplitN(header, " when ", 2)
+	if len(parts) != 2 {
+		return FlowStep{}, index, fmt.Errorf("if gateway must use 'if <name> when <condition> {'")
+	}
+	name := strings.TrimSpace(parts[0])
+	condition := strings.TrimSpace(parts[1])
+	if name == "" || condition == "" {
+		return FlowStep{}, index, fmt.Errorf("if gateway requires a name and condition")
+	}
+	step := FlowStep{Name: name, Kind: FlowStepKindExclusiveGateway, Color: color}
+	conditionalRoutes := 0
+	for index++; index < len(body); index++ {
+		line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
+		if line == "}" {
+			if conditionalRoutes == 0 {
+				return FlowStep{}, index, fmt.Errorf("if gateway %s must define a non-default route", name)
+			}
+			return step, index, nil
+		}
+		route, err := parseRouteLine(line)
+		if err != nil {
+			return FlowStep{}, index, err
+		}
+		if !route.IsDefault {
+			if strings.TrimSpace(route.Condition) == "" {
+				route.Condition = condition
+			}
+			conditionalRoutes++
+		}
+		step.Routes = append(step.Routes, route)
+	}
+	return FlowStep{}, index, fmt.Errorf("if gateway %s is unterminated", name)
+}
+
 func parseLoopFlowStep(body []string, index int) (FlowStep, int, error) {
 	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], "loop "), "{"))
 	header, color := parseFlowColor(header)
@@ -565,7 +609,7 @@ func parseLoopFlowStep(body []string, index int) (FlowStep, int, error) {
 	if name == "" {
 		return FlowStep{}, index, fmt.Errorf("loop gateway requires a name")
 	}
-	step := FlowStep{Name: name, Kind: "loop_gateway", Color: color}
+	step := FlowStep{Name: name, Kind: FlowStepKindLoopGateway, Color: color}
 	for index++; index < len(body); index++ {
 		line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
 		if line == "}" {
@@ -605,13 +649,14 @@ func parseRouteLine(line string) (FlowRoute, error) {
 	if strings.HasPrefix(line, "-> ") {
 		return parseArrowRoute(line)
 	}
-	return FlowRoute{}, fmt.Errorf("invalid route statement %q", line)
+	return FlowRoute{}, statementError("exclusive route", line, routeKeywords(), "exclusive routes use 'when <condition> -> <target>', 'default -> <target>', or '-> <target>'")
 }
 
 func parseLoopRouteLine(line string) (FlowRoute, error) {
-	for _, role := range []string{"repeat", "exit"} {
-		if strings.HasPrefix(line, role+" when ") {
-			raw := strings.TrimSpace(strings.TrimPrefix(line, role+" when "))
+	for _, role := range LoopRouteRoles() {
+		roleKeyword := string(role)
+		if strings.HasPrefix(line, roleKeyword+" when ") {
+			raw := strings.TrimSpace(strings.TrimPrefix(line, roleKeyword+" when "))
 			parts := strings.SplitN(raw, " -> ", 2)
 			if len(parts) != 2 {
 				return FlowRoute{}, fmt.Errorf("loop route %q must use '%s when <condition> -> <target>'", line, role)
@@ -624,8 +669,8 @@ func parseLoopRouteLine(line string) (FlowRoute, error) {
 			route.Condition = strings.TrimSpace(parts[0])
 			return route, nil
 		}
-		if strings.HasPrefix(line, role+" default -> ") {
-			route, err := parseTargetAndNote(strings.TrimSpace(strings.TrimPrefix(line, role+" default -> ")))
+		if strings.HasPrefix(line, roleKeyword+" default -> ") {
+			route, err := parseTargetAndNote(strings.TrimSpace(strings.TrimPrefix(line, roleKeyword+" default -> ")))
 			if err != nil {
 				return FlowRoute{}, err
 			}
@@ -634,7 +679,7 @@ func parseLoopRouteLine(line string) (FlowRoute, error) {
 			return route, nil
 		}
 	}
-	return FlowRoute{}, fmt.Errorf("invalid loop route statement %q", line)
+	return FlowRoute{}, statementError("loop route", line, loopRouteKeywords(), "loop routes use 'repeat when <condition> -> <target>' or 'exit default -> <target>'")
 }
 
 func parseArrowRoute(line string) (FlowRoute, error) {
@@ -686,7 +731,7 @@ func parseLayout(name string, body []string) (Layout, error) {
 	for _, line := range body {
 		line = strings.TrimSuffix(line, ";")
 		if !strings.HasPrefix(line, "block ") {
-			return Layout{}, fmt.Errorf("invalid layout statement %q", line)
+			return Layout{}, statementError("layout", line, []string{KeywordBlock}, "layout entries use 'block <id> at <x>,<y>'")
 		}
 		parts := strings.SplitN(strings.TrimSpace(strings.TrimPrefix(line, "block ")), " at ", 2)
 		if len(parts) != 2 {
@@ -707,6 +752,53 @@ func parseLayout(name string, body []string) (Layout, error) {
 		layout.Blocks = append(layout.Blocks, LayoutBlock{BlockID: strings.TrimSpace(parts[0]), X: x, Y: y})
 	}
 	return layout, nil
+}
+
+func statementError(scope, line string, known []string, guidance string) error {
+	word := firstWord(line)
+	if suggestion := ClosestDSLKeyword(word); suggestion != "" {
+		return fmt.Errorf("invalid %s statement %q; did you mean %q? %s", scope, line, suggestion, guidance)
+	}
+	if suggestion := closest(word, known, 3); suggestion != "" {
+		return fmt.Errorf("invalid %s statement %q; did you mean %q? %s", scope, line, suggestion, guidance)
+	}
+	return fmt.Errorf("invalid %s statement %q; %s", scope, line, guidance)
+}
+
+func firstWord(line string) string {
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
+func topLevelKeywords() []string {
+	return []string{KeywordSyntax, KeywordPackage, KeywordOption, KeywordImport, KeywordType, KeywordEntity, KeywordEvent, KeywordCommand, KeywordEnum, KeywordReceiver, KeywordCube, KeywordFlow, KeywordLayout}
+}
+
+func receiverKeywords() []string {
+	return []string{KeywordAccepts, KeywordReturns, KeywordEmits, KeywordIdempotencyKey, KeywordTimeout}
+}
+
+func cubeKeywords() []string {
+	return []string{KeywordInput, KeywordOutput, KeywordError, KeywordOnError, KeywordOnFail, KeywordRetry}
+}
+
+func retryKeywords() []string {
+	return []string{KeywordMaxAttempts, KeywordBackoff}
+}
+
+func flowKeywords() []string {
+	return []string{KeywordReceive, KeywordStep, KeywordTask, KeywordTimer, KeywordKill, KeywordFinish, KeywordExclusive, KeywordIf, KeywordLoop, KeywordReturns}
+}
+
+func routeKeywords() []string {
+	return []string{KeywordWhen, KeywordDefault}
+}
+
+func loopRouteKeywords() []string {
+	return []string{KeywordRepeat, KeywordExit}
 }
 
 func parseTypeRef(raw string) TypeRef {
