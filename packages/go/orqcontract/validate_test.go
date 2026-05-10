@@ -1,0 +1,189 @@
+package orqcontract
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestValidateAllowsQualifiedImportReferences(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package root.v1;
+import "shared.orq" shared;
+
+command LocalCommand {
+  id: string = 1;
+  external: shared.ExternalCommand = 2;
+}
+
+receiver LocalReceiver {
+  accepts LocalCommand;
+  returns shared.ExternalEvent;
+}
+
+cube LocalCube {
+  input shared.ExternalCommand;
+  output shared.ExternalEvent;
+}
+
+flow LocalFlow {
+  receive LocalReceiver;
+  step imported = shared.ExternalCube;
+  receive ack = shared.ExternalReceiver;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateRejectsInvalidTypes(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  string
+		wantErr string
+	}{
+		{
+			name: "unknown field type",
+			source: `syntax = "orq/v1";
+package demo.v1;
+
+command CreateOrder {
+  customer: MissingType = 1;
+}
+`,
+			wantErr: "CreateOrder.customer: unknown type MissingType",
+		},
+		{
+			name: "unknown relation target",
+			source: `syntax = "orq/v1";
+package demo.v1;
+
+entity Order {
+  customer_id: string = 1;
+  relation customer: MissingCustomer by customer_id -> MissingCustomer.id;
+}
+`,
+			wantErr: "relation Order.customer: unknown type MissingCustomer",
+		},
+		{
+			name: "unknown receiver accepts",
+			source: `syntax = "orq/v1";
+package demo.v1;
+
+receiver CreateOrderReceiver {
+  accepts MissingCommand;
+}
+`,
+			wantErr: "receiver CreateOrderReceiver accepts: unknown type MissingCommand",
+		},
+		{
+			name: "unknown cube output",
+			source: `syntax = "orq/v1";
+package demo.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output MissingOutput;
+}
+`,
+			wantErr: "cube ValidateOrder output: unknown type MissingOutput",
+		},
+		{
+			name: "unknown import alias",
+			source: `syntax = "orq/v1";
+package demo.v1;
+import "shared.orq" shared;
+
+command CreateOrder {
+  external: other.ExternalCommand = 1;
+}
+`,
+			wantErr: "CreateOrder.external: unknown type other.ExternalCommand",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, err := ParseBytes([]byte(tt.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = Validate(doc)
+			if err == nil {
+				t.Fatal("expected validation error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() error = %q, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsImportAndFlowShapeErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		doc     *Document
+		wantErr string
+	}{
+		{
+			name: "duplicate import alias",
+			doc: &Document{
+				Syntax:  "orq/v1",
+				Package: "demo.v1",
+				Imports: []Import{
+					{Path: "a.orq", Alias: "shared"},
+					{Path: "b.orq", Alias: "shared"},
+				},
+			},
+			wantErr: "import alias shared is declared more than once",
+		},
+		{
+			name: "unsupported flow step kind",
+			doc: &Document{
+				Syntax:    "orq/v1",
+				Package:   "demo.v1",
+				Structs:   []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "id", Type: TypeRef{Name: "string"}, Tag: 1}}}},
+				Receivers: []Receiver{{Name: "CreateOrderReceiver", Accepts: "CreateOrder"}},
+				Flows:     []Flow{{Name: "CreateOrderFlow", Receiver: "CreateOrderReceiver", Steps: []FlowStep{{Name: "custom", Kind: "custom"}}}},
+			},
+			wantErr: "flow CreateOrderFlow step custom has unsupported kind custom",
+		},
+		{
+			name: "cube retry attempts",
+			doc: &Document{
+				Syntax:  "orq/v1",
+				Package: "demo.v1",
+				Structs: []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "id", Type: TypeRef{Name: "string"}, Tag: 1}}}},
+				Cubes:   []Cube{{Name: "ValidateOrder", Input: "CreateOrder", Output: "CreateOrder", Retry: &RetryPolicy{MaxAttempts: 0}}},
+			},
+			wantErr: "cube ValidateOrder retry max_attempts must be at least 1",
+		},
+		{
+			name: "invalid cube error name",
+			doc: &Document{
+				Syntax:  "orq/v1",
+				Package: "demo.v1",
+				Structs: []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "id", Type: TypeRef{Name: "string"}, Tag: 1}}}},
+				Cubes:   []Cube{{Name: "ValidateOrder", Input: "CreateOrder", Output: "CreateOrder", Errors: []string{"404"}}},
+			},
+			wantErr: "cube ValidateOrder declares invalid error 404",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := Validate(tt.doc)
+			if err == nil {
+				t.Fatal("expected validation error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("Validate() error = %q, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}

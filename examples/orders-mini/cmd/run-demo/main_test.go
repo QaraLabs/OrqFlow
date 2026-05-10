@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -66,6 +67,108 @@ func TestRequestReturnsHTTPError(t *testing.T) {
 	httpErr, ok := err.(httpError)
 	if !ok || httpErr.Status != http.StatusBadRequest || !strings.Contains(httpErr.Body, "bad request") {
 		t.Fatalf("unexpected error: %#v", err)
+	}
+}
+
+func TestConfigHelpersUseEnvironmentFallbacks(t *testing.T) {
+	t.Setenv("ORQFLOW_API", "http://example.test")
+	t.Setenv("ORQFLOW_DEMO_POLL_SECONDS", "0.25")
+	t.Setenv("ORQFLOW_DEMO_TIMEOUT_SECONDS", "bad")
+
+	cfg := loadConfigFromEnv()
+	if cfg.API != "http://example.test" || cfg.Poll != 250*time.Millisecond || cfg.Timeout != 30*time.Second {
+		t.Fatalf("unexpected config from env: %+v", cfg)
+	}
+	if got := getenv("MISSING_ENV", "fallback"); got != "fallback" {
+		t.Fatalf("unexpected getenv fallback %q", got)
+	}
+	if got := secondsEnv("MISSING_SECONDS", 1.5); got != 1500*time.Millisecond {
+		t.Fatalf("unexpected seconds fallback %s", got)
+	}
+	if got := durationFromSeconds(2); got != 2*time.Second {
+		t.Fatalf("unexpected duration %s", got)
+	}
+}
+
+func TestRunRejectsBadReadinessAndOpenAPI(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			w.WriteHeader(http.StatusOK)
+		case "/readyz":
+			writeJSON(w, map[string]any{"status": "starting"})
+		default:
+			t.Fatalf("unexpected path before readiness failure: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	err := run(context.Background(), &bytes.Buffer{}, config{API: server.URL, Poll: time.Millisecond, Timeout: time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "runtime is not ready") {
+		t.Fatalf("expected readiness error, got %v", err)
+	}
+
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			w.WriteHeader(http.StatusOK)
+		case "/readyz":
+			writeJSON(w, map[string]any{"status": "degraded"})
+		case "/api/v1/workflow":
+			writeJSON(w, workflowCommitHash{ShortCommitHash: "abc12345"})
+		case "/api/v1/openapi.json":
+			writeJSON(w, map[string]any{"info": map[string]any{"title": "missing paths"}})
+		default:
+			t.Fatalf("unexpected path before openapi failure: %s", r.URL.Path)
+		}
+	})
+	err = run(context.Background(), &bytes.Buffer{}, config{API: server.URL, Poll: time.Millisecond, Timeout: time.Millisecond})
+	if err == nil || !strings.Contains(err.Error(), "openapi document has no paths") {
+		t.Fatalf("expected openapi error, got %v", err)
+	}
+}
+
+func TestRequestDecodeAndTransportErrors(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{"))
+	}))
+	defer server.Close()
+	client := apiClient{baseURL: server.URL, client: server.Client()}
+	if err := client.request(context.Background(), http.MethodGet, "/broken", nil, &map[string]any{}); err == nil || !strings.Contains(err.Error(), "decode GET /broken") {
+		t.Fatalf("expected decode error, got %v", err)
+	}
+	if err := client.request(context.Background(), http.MethodPost, "/nil-target", map[string]any{"ok": true}, nil); err != nil {
+		t.Fatalf("nil target should ignore response body, got %v", err)
+	}
+
+	badClient := apiClient{baseURL: "http://127.0.0.1:1", client: &http.Client{Timeout: time.Nanosecond}}
+	if err := badClient.request(context.Background(), http.MethodGet, "/down", nil, nil); err == nil {
+		t.Fatal("expected transport error")
+	}
+}
+
+func TestExpectValidationFailureAndWaitingExecutionEdges(t *testing.T) {
+	accepted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, requestState{RequestID: "accepted"})
+	}))
+	defer accepted.Close()
+	client := apiClient{baseURL: accepted.URL, client: accepted.Client()}
+	if err := expectValidationFailure(context.Background(), client); err == nil || !strings.Contains(err.Error(), "unexpectedly accepted") {
+		t.Fatalf("expected accepted validation error, got %v", err)
+	}
+
+	failed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "server error", http.StatusInternalServerError)
+	}))
+	defer failed.Close()
+	client = apiClient{baseURL: failed.URL, client: failed.Client()}
+	var httpErr httpError
+	if err := expectValidationFailure(context.Background(), client); !errors.As(err, &httpErr) || httpErr.Status != http.StatusInternalServerError {
+		t.Fatalf("expected server http error, got %#v", err)
+	}
+
+	if got := waitingExecution(requestState{ActiveExecutions: []executionState{{Status: "active", WaitingTopic: approvalTopic}}}, approvalTopic); got != nil {
+		t.Fatalf("active execution should not be returned: %+v", got)
 	}
 }
 

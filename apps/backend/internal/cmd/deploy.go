@@ -19,11 +19,14 @@ import (
 )
 
 func newDeployCommand() *cobra.Command {
-	var url string
-	var token string
-	var remoteName string
-	var sourceRemote string
-	var local bool
+	var (
+		url          string
+		token        string
+		remoteName   string
+		sourceRemote string
+		local        bool
+	)
+
 	cmd := &cobra.Command{
 		Use:   "deploy [workflow.orq]",
 		Short: "Deploy a committed .orq workflow to a running OrqFlow API",

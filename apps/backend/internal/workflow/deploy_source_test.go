@@ -55,6 +55,73 @@ func TestLoadDefinitionLocalSourceParsesInlineContent(t *testing.T) {
 	}
 }
 
+func TestLoadDefinitionDeploymentSourceDispatchesLocalAndGitDefaults(t *testing.T) {
+	definition, sourceContract, meta, err := LoadDefinitionDeploymentSource(context.Background(), DeploymentSource{
+		Type:    "local",
+		Path:    "flows/orders.orq",
+		Content: string(deployWorkflowContent()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if definition.Name != "DeployFlow" || !strings.Contains(sourceContract, "DeployCommand") || meta.SourceRef != "local:flows/orders.orq" {
+		t.Fatalf("unexpected local dispatch result definition=%+v source=%q meta=%+v", definition, sourceContract, meta)
+	}
+
+	_, _, _, err = LoadDefinitionDeploymentSource(context.Background(), DeploymentSource{Path: "flows/orders.orq"})
+	if err == nil || !strings.Contains(err.Error(), "deployment source remote is required") {
+		t.Fatalf("expected blank type to default to git validation, got %v", err)
+	}
+
+	_, _, _, err = LoadDefinitionDeploymentSource(context.Background(), DeploymentSource{Type: "database"})
+	if err == nil || !strings.Contains(err.Error(), `unsupported deployment source type "database"`) {
+		t.Fatalf("expected unsupported type error, got %v", err)
+	}
+}
+
+func TestLoadDefinitionLocalSourceRejectsInvalidInputs(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  DeploymentSource
+		wantErr string
+	}{
+		{name: "missing path", source: DeploymentSource{Type: "local", Content: string(deployWorkflowContent())}, wantErr: "deployment source path is required"},
+		{name: "non orq path", source: DeploymentSource{Type: "local", Path: "workflow.yaml", Content: string(deployWorkflowContent())}, wantErr: "deployment source path must point to a .orq file"},
+		{name: "missing content", source: DeploymentSource{Type: "local", Path: "workflow.orq"}, wantErr: "deployment source content is required"},
+		{name: "invalid content", source: DeploymentSource{Type: "local", Path: "workflow.orq", Content: "not orq"}, wantErr: "unexpected statement"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, _, err := LoadDefinitionLocalSource(tt.source)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("LoadDefinitionLocalSource() error = %v, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadDefinitionGitSourceRejectsInvalidInputs(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  DeploymentSource
+		wantErr string
+	}{
+		{name: "unsupported type", source: DeploymentSource{Type: "local"}, wantErr: `unsupported deployment source type "local"`},
+		{name: "missing remote", source: DeploymentSource{Type: "git", CommitHash: "abc", Path: "workflow.orq"}, wantErr: "deployment source remote is required"},
+		{name: "missing commit", source: DeploymentSource{Type: "git", Remote: "repo", Path: "workflow.orq"}, wantErr: "deployment source commitHash is required"},
+		{name: "missing path", source: DeploymentSource{Type: "git", Remote: "repo", CommitHash: "abc"}, wantErr: "deployment source path is required"},
+		{name: "non orq path", source: DeploymentSource{Type: "git", Remote: "repo", CommitHash: "abc", Path: "workflow.yaml"}, wantErr: "deployment source path must point to a .orq file"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, _, err := LoadDefinitionGitSource(context.Background(), tt.source)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("LoadDefinitionGitSource() error = %v, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func writeDeployWorkflow(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

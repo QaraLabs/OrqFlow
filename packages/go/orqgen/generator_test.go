@@ -122,3 +122,68 @@ receiver ApproveOrderReceiver {
 		}
 	}
 }
+
+func TestGenerateGoForOrdersMiniWorkflow(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "examples", "orders-mini", "workflow.orq"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := orqcontract.ParseBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := GenerateGo(doc, Options{OutDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile(filepath.Join(dir, "ordersv1", "contract.gen.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated := string(source)
+	for _, want := range []string{
+		"type OrderStatus int32",
+		"OrderStatusPending",
+		"Items      []CreateOrderItem",
+		"var ErrValidateOrderCustomerNotFound",
+		"type CreateOrderFlow struct",
+		"var ErrValidateOrderV2CustomerNotFound",
+		"HandleApproveOrderReceiverV2(ctx context.Context, input ApproveOrderV2) error",
+	} {
+		if !strings.Contains(generated, want) {
+			t.Fatalf("generated orders mini source missing %q", want)
+		}
+	}
+	proto, err := os.ReadFile(filepath.Join(dir, "ordersv1", "rpc", "contract.proto"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	protoSource := string(proto)
+	for _, want := range []string{
+		"enum OrderStatus",
+		"repeated CreateOrderItem items = 2",
+		"rpc ApproveOrderReceiverV2(.commerce.orders.v1.ApproveOrderV2) returns (google.protobuf.Empty)",
+	} {
+		if !strings.Contains(protoSource, want) {
+			t.Fatalf("generated orders mini proto missing %q", want)
+		}
+	}
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		next := filepath.Dir(dir)
+		if next == dir {
+			t.Fatal("could not find repo root")
+		}
+		dir = next
+	}
+}

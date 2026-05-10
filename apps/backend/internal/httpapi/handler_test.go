@@ -187,6 +187,255 @@ func TestHandlerErrorsAndMethodGuards(t *testing.T) {
 
 }
 
+func TestHandlerMethodGuardsAndNotFoundRoutes(t *testing.T) {
+	handler := New(newFakeService())
+
+	for _, item := range []struct {
+		method string
+		path   string
+		want   int
+	}{
+		{http.MethodPost, "/api/v1/workflow", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/v1/deployments", http.StatusMethodNotAllowed},
+		{http.MethodPatch, "/api/v1/requests", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/v1/requests/req-1/executions/exec-1/messages/approval", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/requests/req-1/extra", http.StatusNotFound},
+		{http.MethodPatch, "/api/v1/operator/requests", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/operator/requests/search", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/operator/runtime", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/operator/stream", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/operator/logs", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/operator/topics", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/v1/operator/requests/req-1/actions", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/operator/requests/req-1/retry", http.StatusNotFound},
+	} {
+		rec := perform(handler, item.method, item.path, "")
+		if rec.Code != item.want {
+			t.Fatalf("%s %s: got %d want %d body=%s", item.method, item.path, rec.Code, item.want, rec.Body.String())
+		}
+	}
+}
+
+func TestHandlerRequestValidationAndServiceErrors(t *testing.T) {
+	for _, item := range []struct {
+		name    string
+		service *fakeService
+		method  string
+		path    string
+		body    string
+		want    int
+		code    string
+	}{
+		{
+			name:    "create validation",
+			service: withErr(newFakeService(), workflow.ValidationErrors{Issues: []workflow.ValidationIssue{{Message: "customer_id is required"}}}),
+			method:  http.MethodPost,
+			path:    "/api/v1/requests",
+			body:    `{"customer_id":""}`,
+			want:    http.StatusBadRequest,
+			code:    `"code":"validation_failed"`,
+		},
+		{
+			name:    "list requests error",
+			service: withErr(newFakeService(), errors.New("list failed")),
+			method:  http.MethodGet,
+			path:    "/api/v1/requests",
+			want:    http.StatusInternalServerError,
+			code:    `"code":"internal_error"`,
+		},
+		{
+			name:    "request by id error",
+			service: withErr(newFakeService(), workflow.ErrNotFound),
+			method:  http.MethodGet,
+			path:    "/api/v1/requests/missing",
+			want:    http.StatusNotFound,
+			code:    `"code":"not_found"`,
+		},
+		{
+			name:    "receive invalid state",
+			service: withErr(newFakeService(), workflow.ErrInvalidReceiveState),
+			method:  http.MethodPost,
+			path:    "/api/v1/requests/req-1/executions/exec-1/messages/approval",
+			body:    `{"payload":{"approved":true}}`,
+			want:    http.StatusBadRequest,
+			code:    `"code":"invalid_request"`,
+		},
+		{
+			name:    "operator create invalid json",
+			service: newFakeService(),
+			method:  http.MethodPost,
+			path:    "/api/v1/operator/requests",
+			body:    `{`,
+			want:    http.StatusBadRequest,
+			code:    `"message":"invalid request body"`,
+		},
+		{
+			name:    "operator search list error",
+			service: withErr(newFakeService(), errors.New("search failed")),
+			method:  http.MethodGet,
+			path:    "/api/v1/operator/requests/search",
+			want:    http.StatusInternalServerError,
+			code:    `"code":"internal_error"`,
+		},
+		{
+			name:    "operator runtime error",
+			service: withErr(newFakeService(), errors.New("runtime failed")),
+			method:  http.MethodGet,
+			path:    "/api/v1/operator/runtime",
+			want:    http.StatusInternalServerError,
+			code:    `"code":"internal_error"`,
+		},
+		{
+			name:    "operator stream error",
+			service: withErr(newFakeService(), errors.New("stream failed")),
+			method:  http.MethodGet,
+			path:    "/api/v1/operator/stream",
+			want:    http.StatusInternalServerError,
+			code:    `"code":"internal_error"`,
+		},
+		{
+			name:    "operator topics error",
+			service: withErr(newFakeService(), errors.New("topics failed")),
+			method:  http.MethodGet,
+			path:    "/api/v1/operator/topics",
+			want:    http.StatusInternalServerError,
+			code:    `"code":"internal_error"`,
+		},
+		{
+			name:    "operator logs method guard",
+			service: newFakeService(),
+			method:  http.MethodPost,
+			path:    "/api/v1/operator/logs",
+			want:    http.StatusMethodNotAllowed,
+		},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			rec := perform(New(item.service, Options{OperatorCreateRequestsEnabled: true}), item.method, item.path, item.body)
+			if rec.Code != item.want {
+				t.Fatalf("got %d want %d body=%s", rec.Code, item.want, rec.Body.String())
+			}
+			if item.code != "" && !strings.Contains(rec.Body.String(), item.code) {
+				t.Fatalf("expected body to contain %s, got %s", item.code, rec.Body.String())
+			}
+		})
+	}
+
+	handler := New(newFakeService())
+	rec := perform(handler, http.MethodPost, "/api/v1/requests/req-1/executions/exec-1/messages/approval", `{`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid receive payload") {
+		t.Fatalf("unexpected invalid receive response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandlerOperatorActionAndTeleportErrors(t *testing.T) {
+	for _, item := range []struct {
+		name string
+		path string
+		body string
+		err  error
+		want int
+		code string
+	}{
+		{
+			name: "invalid action json",
+			path: "/api/v1/operator/requests/req-1/actions",
+			body: `{`,
+			want: http.StatusBadRequest,
+			code: "invalid operator action payload",
+		},
+		{
+			name: "invalid operator action",
+			path: "/api/v1/operator/requests/req-1/actions",
+			body: `{"action":"","expectedRevision":1}`,
+			err:  workflow.ErrInvalidOperator,
+			want: http.StatusBadRequest,
+			code: `"code":"invalid_request"`,
+		},
+		{
+			name: "conflicting operator action",
+			path: "/api/v1/operator/requests/req-1/actions",
+			body: `{"action":"cancel","expectedRevision":0}`,
+			err:  appruntime.ErrConflict,
+			want: http.StatusConflict,
+			code: `"code":"conflict"`,
+		},
+		{
+			name: "invalid teleport json",
+			path: "/api/v1/operator/requests/req-1/teleport",
+			body: `{`,
+			want: http.StatusBadRequest,
+			code: "invalid teleport payload",
+		},
+		{
+			name: "teleport no active workflow",
+			path: "/api/v1/operator/requests/req-1/teleport",
+			body: `{"targetBlockId":"review"}`,
+			err:  appruntime.ErrNoActiveWorkflow,
+			want: http.StatusConflict,
+			code: `"code":"no_active_workflow"`,
+		},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			service := newFakeService()
+			service.err = item.err
+			rec := perform(New(service), http.MethodPost, item.path, item.body)
+			if rec.Code != item.want {
+				t.Fatalf("got %d want %d body=%s", rec.Code, item.want, rec.Body.String())
+			}
+			if item.code != "" && !strings.Contains(rec.Body.String(), item.code) {
+				t.Fatalf("expected body to contain %s, got %s", item.code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestHandlerDeploymentValidationErrors(t *testing.T) {
+	for _, item := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "invalid json", body: `{`, want: "invalid deployment request body"},
+		{name: "missing path", body: `{"source":{"type":"git","remote":"https://example.com/repo.git","commitHash":"abc123"}}`, want: "deployment source must include a .orq path"},
+		{name: "non orq path", body: `{"source":{"type":"git","remote":"https://example.com/repo.git","commitHash":"abc123","path":"workflow.yaml"}}`, want: "deployment source must include a .orq path"},
+		{name: "git missing remote", body: `{"source":{"type":"git","commitHash":"abc123","path":"workflow.orq"}}`, want: "git deployment source must include remote and commitHash"},
+		{name: "git missing commit", body: `{"source":{"type":"git","remote":"https://example.com/repo.git","path":"workflow.orq"}}`, want: "git deployment source must include remote and commitHash"},
+		{name: "local missing content", body: `{"source":{"type":"local","path":"workflow.orq","content":"  "}}`, want: "local deployment source must include content"},
+		{name: "bad source type", body: `{"source":{"type":"archive","path":"workflow.orq"}}`, want: "deployment source type must be git or local"},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			rec := perform(New(newFakeService()), http.MethodPost, "/api/v1/deployments", item.body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), item.want) {
+				t.Fatalf("unexpected deployment validation response: code=%d body=%s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+
+	service := withErr(newFakeService(), workflow.ValidationErrors{Issues: []workflow.ValidationIssue{{Message: "bad workflow"}}})
+	body := `{"source":{"type":"local","path":"workflow.orq","content":"syntax = \"orq/v1\";"}}`
+	rec := perform(New(service), http.MethodPost, "/api/v1/deployments", body)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"validation_failed"`) {
+		t.Fatalf("unexpected deployment service validation response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandlerNoActiveWorkflowResponses(t *testing.T) {
+	service := withErr(newFakeService(), workflow.ErrNoActiveWorkflow)
+	handler := New(service)
+
+	for _, path := range []string{"/api/v1/workflow", "/api/v1/openapi.json"} {
+		rec := perform(handler, http.MethodGet, path, "")
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"no_active_workflow"`) {
+			t.Fatalf("%s unexpected response: code=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := perform(handler, http.MethodGet, "/readyz", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"awaiting_workflow"`) {
+		t.Fatalf("unexpected awaiting workflow readiness: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func perform(handler http.Handler, method, target, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	if body != "" {
@@ -195,6 +444,11 @@ func perform(handler http.Handler, method, target, body string) *httptest.Respon
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec
+}
+
+func withErr(service *fakeService, err error) *fakeService {
+	service.err = err
+	return service
 }
 
 type fakeService struct {

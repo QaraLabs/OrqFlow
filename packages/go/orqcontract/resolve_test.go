@@ -3,6 +3,7 @@ package orqcontract
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -56,6 +57,112 @@ flow RootFlow {
 	}
 	if len(doc.Cubes) != 1 || doc.Cubes[0].Name != "shared.ImportedCube" {
 		t.Fatalf("expected qualified imported cube, got %+v", doc.Cubes)
+	}
+}
+
+func TestResolveFileQualifiesNestedLocalImports(t *testing.T) {
+	dir := t.TempDir()
+	shared := `syntax = "orq/v1";
+package shared.v1;
+
+entity Customer {
+  id: string = 1;
+}
+
+command SharedCommand {
+  customer_id: string = 1;
+  relation customer: Customer by customer_id -> Customer.id;
+}
+
+receiver SharedReceiver {
+  accepts SharedCommand;
+}
+
+cube SharedCube {
+  input SharedCommand;
+  output SharedCommand;
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "shared.orq"), []byte(shared), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	feature := `syntax = "orq/v1";
+package feature.v1;
+import "shared.orq" shared;
+
+flow SharedFlow {
+  receive shared.SharedReceiver;
+  step validate = shared.SharedCube;
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "feature.orq"), []byte(feature), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := `syntax = "orq/v1";
+package root.v1;
+import "feature.orq" feature;
+
+flow RootFlow {
+  receive shared.SharedReceiver;
+  step validate = shared.SharedCube;
+}
+`
+	rootPath := filepath.Join(dir, "root.orq")
+	if err := os.WriteFile(rootPath, []byte(root), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	doc, files, err := ResolveFile(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 3 {
+		t.Fatalf("expected root plus two local imports, got %+v", files)
+	}
+	var foundNestedCube, foundNestedRelation bool
+	for _, cube := range doc.Cubes {
+		if cube.Name == "shared.SharedCube" && cube.Input == "shared.SharedCommand" && cube.Output == "shared.SharedCommand" {
+			foundNestedCube = true
+		}
+	}
+	for _, st := range doc.Structs {
+		if st.Name == "shared.SharedCommand" && len(st.Relations) == 1 {
+			relation := st.Relations[0]
+			foundNestedRelation = relation.Target.Name == "shared.Customer" && relation.RemoteType == "shared.Customer"
+		}
+	}
+	if !foundNestedCube {
+		t.Fatalf("expected nested imported cube to be qualified, got %+v", doc.Cubes)
+	}
+	if !foundNestedRelation {
+		t.Fatalf("expected nested imported relation to be qualified, got %+v", doc.Structs)
+	}
+}
+
+func TestResolveFileRejectsLocalImportCycle(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.orq"), []byte(`syntax = "orq/v1";
+package a.v1;
+import "b.orq" b;
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.orq"), []byte(`syntax = "orq/v1";
+package b.v1;
+import "a.orq" a;
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := ResolveFile(filepath.Join(dir, "a.orq"))
+	if err == nil {
+		t.Fatal("expected import cycle error")
+	}
+	if !strings.Contains(err.Error(), "import cycle") {
+		t.Fatalf("ResolveFile() error = %q, want import cycle", err)
 	}
 }
 

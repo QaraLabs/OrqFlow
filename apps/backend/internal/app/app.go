@@ -69,9 +69,11 @@ func parseLogLevel(value string) slog.Level {
 }
 
 func (r *Runtime) Serve(ctx context.Context) error {
+	const fn = "app.Runtime.Serve"
+
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	r.Logger.Info("starting OrqFlow runtime", "httpAddr", r.Config.HTTPAddr, "runtimeInterval", r.Config.RuntimeInterval)
+	r.Logger.Info("starting OrqFlow runtime", "fn", fn, "httpAddr", r.Config.HTTPAddr, "runtimeInterval", r.Config.RuntimeInterval)
 	go runner(ctx, r.Service, r.Config.RuntimeInterval)
 	go func() {
 		<-ctx.Done()

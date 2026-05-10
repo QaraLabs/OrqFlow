@@ -15,6 +15,8 @@ import (
 var localOrderID = uuid.MustParse("33333333-3333-3333-3333-333333333333")
 
 func main() {
+	const fn = "examples.orders-mini.main"
+
 	addr := os.Getenv("ORDERS_BACKEND_ADDR")
 	if addr == "" {
 		addr = ":18080"
@@ -29,8 +31,8 @@ func main() {
 	mux.Handle("/", server)
 	mux.HandleFunc("/services/", handleService)
 
-	log.Printf("orders mini backend listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, mux))
+	log.Printf("%s: orders mini backend listening on %s", fn, addr)
+	log.Fatalf("%s: %v", fn, http.ListenAndServe(addr, mux))
 }
 
 func createOrder(_ context.Context, input ordersv1.CreateOrder) (ordersv1.OrderCreated, error) {
@@ -50,11 +52,13 @@ func approveOrder(_ context.Context, input ordersv1.ApproveOrder) (ordersv1.Orde
 }
 
 func approveOrderV2(_ context.Context, input ordersv1.ApproveOrderV2) error {
+	const fn = "examples.orders-mini.approveOrderV2"
+
 	if !input.Approved {
-		log.Printf("order rejected by %s: %s", input.ApprovedBy, input.Comment)
+		log.Printf("%s: order rejected by %s: %s", fn, input.ApprovedBy, input.Comment)
 		return nil
 	}
-	log.Printf("order approved by %s", input.ApprovedBy)
+	log.Printf("%s: order approved by %s", fn, input.ApprovedBy)
 	return nil
 }
 

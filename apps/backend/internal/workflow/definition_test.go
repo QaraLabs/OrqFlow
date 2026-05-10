@@ -2,7 +2,10 @@ package workflow
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
 
 func TestValidateDefinitionRejectsCycles(t *testing.T) {
@@ -229,5 +232,259 @@ func TestEvaluateCondition(t *testing.T) {
 	}
 	if !matched {
 		t.Fatal("expected condition to match")
+	}
+}
+
+func TestDefinitionFromContractAppliesLayoutRetryErrorsAndDeprecatedTitles(t *testing.T) {
+	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  @deprecated(reason="Use CreateOrderReceiverV2")
+  accepts CreateOrder;
+}
+
+cube ValidateOrder {
+  @deprecated(reason="Use ValidateOrderV2")
+  input CreateOrder;
+  output CreateOrder;
+
+  retry {
+    max_attempts = 2;
+    backoff = 3s;
+  }
+
+  error CustomerNotFound;
+  error FraudSuspected;
+  on_error CustomerNotFound -> reject_order;
+  on_fail -> fail_order;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate = ValidateOrder -> done color blue;
+  kill reject_order;
+  kill fail_order;
+  finish done;
+}
+
+layout CreateOrderFlow {
+  block start at 10,20;
+  block validate at 30,40;
+}
+`), "workflow.orq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := definition.BlockMap()
+	if got := blocks["start"]; got.Title != "CreateOrderReceiver" || got.Deprecated != "Use CreateOrderReceiverV2" || got.Layout == nil || got.Layout.X != 10 || got.Layout.Y != 20 {
+		t.Fatalf("unexpected start block: %+v", got)
+	}
+	validate := blocks["validate"]
+	if validate.Title != "ValidateOrder" || validate.Deprecated != "Use ValidateOrderV2" || validate.Color != BlockColorBlue {
+		t.Fatalf("unexpected validate block: %+v", validate)
+	}
+	if validate.Retry == nil || validate.Retry.MaxAttempts != 2 || validate.Retry.Backoff != "3s" {
+		t.Fatalf("unexpected retry policy: %+v", validate.Retry)
+	}
+	if len(validate.Errors) != 2 || validate.Errors[0].Name != "CustomerNotFound" || validate.ErrorRoutes[0].Target != "reject-order" || validate.FailTarget != "fail-order" {
+		t.Fatalf("unexpected errors/routes/fail target: %+v", validate)
+	}
+	if validate.Layout == nil || validate.Layout.X != 30 || validate.Layout.Y != 40 {
+		t.Fatalf("unexpected validate layout: %+v", validate.Layout)
+	}
+}
+
+func TestDefinitionFromContractCoversEntrySchemaAndExamples(t *testing.T) {
+	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
+package demo.schema.v1;
+
+type UUID = uuid;
+type Money = decimal;
+
+command CreateOrder {
+  id: UUID = 1;
+  active: bool = 2;
+  count: int32 = 3;
+  total: float64 = 4;
+  balance: Money = 5;
+  notes: []string = 6;
+  address: Address = 7;
+  tags: []Tag = 8;
+}
+
+command Address {
+  city: string = 1;
+}
+
+command Tag {
+  label: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+}
+`), "workflow.orq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := definition.Entry.Example
+	if example["id"] != "11111111-1111-1111-1111-111111111111" || example["active"] != true || example["count"] != exampleIntegerValue || example["total"] != exampleDecimalValue || example["balance"] != exampleDecimalValue {
+		t.Fatalf("unexpected scalar examples: %+v", example)
+	}
+	if notes, ok := example["notes"].([]any); !ok || len(notes) != 1 || notes[0] != "string_example" {
+		t.Fatalf("unexpected repeated string example: %+v", example["notes"])
+	}
+	if address, ok := example["address"].(map[string]any); !ok || address["city"] != "string_example" {
+		t.Fatalf("unexpected nested example: %+v", example["address"])
+	}
+	if tags, ok := example["tags"].([]any); !ok || len(tags) != 1 {
+		t.Fatalf("unexpected repeated nested example: %+v", example["tags"])
+	}
+
+	properties := definition.Entry.Schema[SchemaKeyProperties].(map[string]any)
+	assertSchemaType(t, properties["active"], SchemaTypeBoolean)
+	assertSchemaType(t, properties["count"], SchemaTypeInteger)
+	assertSchemaType(t, properties["total"], SchemaTypeNumber)
+	assertSchemaType(t, properties["balance"], SchemaTypeString)
+	if got := properties["notes"].(map[string]any); got[SchemaKeyType] != string(SchemaTypeArray) {
+		t.Fatalf("unexpected repeated schema: %+v", got)
+	}
+	if got := properties["address"].(map[string]any); got[SchemaKeyType] != string(SchemaTypeObject) {
+		t.Fatalf("unexpected nested schema: %+v", got)
+	}
+}
+
+func TestDefinitionHelpersCoverEmptyAndFormattingBranches(t *testing.T) {
+	if got := (WorkflowDefinition{}).StartBlock(); got.ID != "" {
+		t.Fatalf("expected empty start block, got %+v", got)
+	}
+	if titleFromReceiver("") != "Start" || titleFromReceiver("CreateOrderReceiver") != "CreateOrderReceiver" {
+		t.Fatalf("unexpected receiver titles")
+	}
+	if titleFromID("validate_order-step") != "Validate Order Step" {
+		t.Fatalf("unexpected titleFromID result")
+	}
+	if kebab("HTTP/API.Validate_Order") != "h-t-t-p-a-p-i-validate-order" {
+		t.Fatalf("unexpected kebab result")
+	}
+	if got := retryFromContract(nil); got != nil {
+		t.Fatalf("expected nil retry, got %+v", got)
+	}
+	if got := errorsFromContract(nil); got != nil {
+		t.Fatalf("expected nil errors, got %+v", got)
+	}
+	if got := errorRoutesFromContract(nil); got != nil {
+		t.Fatalf("expected nil error routes, got %+v", got)
+	}
+	if got := retryFromContract(&orqcontract.RetryPolicy{MaxAttempts: 4, Backoff: "1s"}); got == nil || got.MaxAttempts != 4 || got.Backoff != "1s" {
+		t.Fatalf("unexpected retry: %+v", got)
+	}
+}
+
+func TestDefinitionFromContractRejectsLayoutForUnknownBlockAndEmptyStepName(t *testing.T) {
+	_, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+}
+
+layout CreateOrderFlow {
+  block missing at 0,0;
+}
+`), "workflow.orq")
+	if err == nil || !strings.Contains(err.Error(), "layout CreateOrderFlow references unknown block missing") {
+		t.Fatalf("expected unknown layout block error, got %v", err)
+	}
+
+	_, err = DefinitionFromContract(&orqcontract.Document{
+		Syntax:    "orq/v1",
+		Package:   "demo.orders.v1",
+		Structs:   []orqcontract.Struct{{Kind: orqcontract.StructCommand, Name: "CreateOrder", Fields: []orqcontract.Field{{Name: "id", Type: orqcontract.TypeRef{Name: "string"}, Tag: 1}}}},
+		Receivers: []orqcontract.Receiver{{Name: "CreateOrderReceiver", Accepts: "CreateOrder"}},
+		Flows:     []orqcontract.Flow{{Name: "CreateOrderFlow", Receiver: "CreateOrderReceiver", Steps: []orqcontract.FlowStep{{Kind: "task"}}}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "flow CreateOrderFlow contains empty step name") {
+		t.Fatalf("expected empty step name error, got %v", err)
+	}
+}
+
+func TestValidateDefinitionReportsEdgeAndErrorRouteIssues(t *testing.T) {
+	issues := ValidateDefinition(WorkflowDefinition{
+		Name: "demo",
+		Blocks: []BlockSpec{
+			{
+				ID:          "start",
+				Kind:        BlockKindStart,
+				FailTarget:  "missing-fail",
+				Errors:      []CubeErrorSpec{{Name: "Known"}},
+				ErrorRoutes: []ErrorRouteSpec{{Error: "Missing", Target: "missing-target"}, {Error: "Missing", Target: "finish"}},
+				Outgoing:    []FlowEdgeSpec{{ID: "dup", From: "wrong", To: "service"}, {ID: "dup", From: "start", To: "missing"}},
+			},
+			{ID: "service", Kind: BlockKindService, Topic: "service", Outgoing: []FlowEdgeSpec{{ID: "service->finish", From: "service", To: "finish"}}},
+			{ID: "finish", Kind: BlockKindFinish},
+			{ID: "orphan", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{{ID: "orphan->finish", From: "orphan", To: "finish"}}},
+		},
+	})
+	for _, issueType := range []string{"missing_fail_target", "unknown_error_route", "duplicate_error_route", "missing_error_target", "invalid_edge_source", "duplicate_edge_id", "missing_edge_target", "unreachable_block"} {
+		if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool { return issue.Type == issueType }) {
+			t.Fatalf("expected issue %q in %+v", issueType, issues)
+		}
+	}
+}
+
+func TestValidateDefinitionReportsShapeIssuesBeforeGraphWalk(t *testing.T) {
+	issues := ValidateDefinition(WorkflowDefinition{})
+	for _, issueType := range []string{"missing_name", "missing_blocks"} {
+		if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool { return issue.Type == issueType }) {
+			t.Fatalf("expected issue %q in %+v", issueType, issues)
+		}
+	}
+
+	issues = ValidateDefinition(WorkflowDefinition{Name: "demo", Blocks: []BlockSpec{
+		{Kind: BlockKindTask},
+		{ID: "start-a", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start-a", "finish")}},
+		{ID: "start-b", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start-b", "finish")}},
+		{ID: "finish", Kind: BlockKindFinish, Outgoing: []FlowEdgeSpec{edge("finish", "start-a")}},
+		{ID: "timer", Kind: BlockKindTimer, Duration: "nope", Retry: &RetryPolicy{MaxAttempts: 0, Backoff: "later"}},
+		{ID: "timer-missing", Kind: BlockKindTimer},
+		{ID: "gateway", Kind: BlockKindExclusiveGateway, Outgoing: []FlowEdgeSpec{edge("gateway", "finish"), {ID: "gateway->start", From: "gateway", To: "start-a", IsDefault: true}, {ID: "gateway->start-b", From: "gateway", To: "start-b", IsDefault: true}}},
+		{ID: "bad", Kind: "unknown"},
+		{ID: "service", Kind: BlockKindService},
+		{ID: "receive", Kind: BlockKindReceive},
+		{ID: "service", Kind: BlockKindService},
+	}})
+	for _, issueType := range []string{"missing_block_id", "invalid_start_count", "terminal_has_outgoing", "missing_duration", "invalid_duration", "invalid_retry_backoff", "invalid_retry", "missing_route_condition", "invalid_default_route_count", "invalid_kind", "missing_topic", "duplicate_block_id"} {
+		if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool { return issue.Type == issueType }) {
+			t.Fatalf("expected issue %q in %+v", issueType, issues)
+		}
+	}
+}
+
+func assertSchemaType(t *testing.T, value any, want SchemaType) {
+	t.Helper()
+	schema, ok := value.(map[string]any)
+	if !ok {
+		t.Fatalf("schema is %T, want map[string]any", value)
+	}
+	if schema[SchemaKeyType] != string(want) {
+		t.Fatalf("schema type = %v, want %s in %+v", schema[SchemaKeyType], want, schema)
 	}
 }

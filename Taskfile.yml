@@ -52,6 +52,24 @@ tasks:
       - go test ./...
       - pnpm --filter @orqflow/web test
 
+  test:coverage:
+    desc: Run unit tests with a Go coverage report
+    aliases:
+      - test-coverage
+    cmds:
+      - task: generate
+      - mkdir -p .orqflow
+      - go test ./... -coverprofile=.orqflow/coverage.out
+      - go tool cover -func=.orqflow/coverage.out
+
+  # E2E tests
+
+  test:e2e:
+    desc: Run Postgres-backed Go e2e tests with the e2e build tag
+    cmds:
+      - task: generate
+      - go test -tags=e2e ./apps/backend/internal/app ./apps/backend/internal/database
+
   lint:
     desc: Run sqlc, contract, Go, and web linters
     cmds:

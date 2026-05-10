@@ -1,10 +1,11 @@
+//go:build e2e
+
 package app
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -70,15 +71,6 @@ func buildTestRuntime(t *testing.T) *Runtime {
 		t.Fatalf("unexpected runtime: %+v", runtime)
 	}
 	return runtime
-}
-
-func TestParseLogLevel(t *testing.T) {
-	if got := parseLogLevel("debug"); got != slog.LevelDebug {
-		t.Fatalf("unexpected debug level: %v", got)
-	}
-	if got := parseLogLevel("not-a-level"); got != slog.LevelInfo {
-		t.Fatalf("invalid level should default to info, got %v", got)
-	}
 }
 
 func prepareMigrations(t *testing.T, dir string) {

@@ -7,7 +7,9 @@ import (
 )
 
 func main() {
+	const fn = "cmd.orqflow.main"
+
 	if err := backend.Execute(); err != nil {
-		log.Fatal(err)
+		log.Fatalf("%s: %v", fn, err)
 	}
 }

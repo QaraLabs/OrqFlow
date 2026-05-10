@@ -1,6 +1,10 @@
 package orqcontract
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestParseContract(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
@@ -73,6 +77,154 @@ flow CreateOrderFlow {
 	}
 	if got := doc.Structs[0].Relations[0].RemoteType; got != "Customer" {
 		t.Fatalf("unexpected remote type %q", got)
+	}
+}
+
+func TestParseFileAndExclusiveRoutes(t *testing.T) {
+	source := `syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  total: float64 = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+  returns CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  exclusive choose color purple {
+    when total > 100 -> manual_review note "High value";
+    default -> done;
+  }
+  task manual_review -> done;
+  finish done;
+}
+`
+	path := filepath.Join(t.TempDir(), "workflow.orq")
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	step := doc.Flows[0].Steps[0]
+	if step.Kind != "exclusive_gateway" || step.Color != "purple" || len(step.Routes) != 2 {
+		t.Fatalf("unexpected exclusive step: %+v", step)
+	}
+	if step.Routes[0].Condition != "total > 100" || step.Routes[0].Annotation != "High value" || !step.Routes[1].IsDefault {
+		t.Fatalf("unexpected routes: %+v", step.Routes)
+	}
+}
+
+func TestParseRejectsInvalidExclusiveRoutes(t *testing.T) {
+	_, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  total: float64 = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  exclusive choose {
+    when total > 100 manual_review;
+  }
+}
+`))
+	if err == nil {
+		t.Fatal("expected invalid exclusive route error")
+	}
+}
+
+func TestParseExclusiveArrowAndDefaultRoutes(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  total: float64 = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  exclusive choose color green {
+    -> auto_approve note "Fast lane";
+    when total > 100 -> manual_review;
+    default -> reject_order note "Fallback";
+  }
+  task auto_approve -> done;
+  task manual_review -> done;
+  kill reject_order;
+  finish done;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	step := doc.Flows[0].Steps[0]
+	if step.Name != "choose" || step.Kind != "exclusive_gateway" || step.Color != "green" {
+		t.Fatalf("unexpected exclusive step: %+v", step)
+	}
+	if len(step.Routes) != 3 {
+		t.Fatalf("expected 3 routes, got %+v", step.Routes)
+	}
+	if got := step.Routes[0]; got.Target != "auto_approve" || got.Condition != "" || got.IsDefault || got.Annotation != "Fast lane" {
+		t.Fatalf("unexpected arrow route: %+v", got)
+	}
+	if got := step.Routes[2]; got.Target != "reject_order" || !got.IsDefault || got.Annotation != "Fallback" {
+		t.Fatalf("unexpected default route: %+v", got)
+	}
+}
+
+func TestParseRejectsEmptyArrowAndDefaultRouteTargets(t *testing.T) {
+	tests := []struct {
+		name  string
+		route string
+	}{
+		{name: "arrow", route: "-> ;"},
+		{name: "default", route: "default -> ;"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  total: float64 = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  exclusive choose {
+    ` + tt.route + `
+  }
+}
+`))
+			if err == nil {
+				t.Fatal("expected empty route target error")
+			}
+		})
 	}
 }
 
