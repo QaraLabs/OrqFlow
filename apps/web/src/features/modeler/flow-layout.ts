@@ -98,17 +98,11 @@ export function autoLayout(blocks: WorkflowBlock[]) {
     const layer = layerById.get(block.id) ?? 0;
     for (const outgoing of block.outgoing ?? []) {
       const next = byId.get(outgoing.to);
-      if (!next) {
+      if (!next || layerById.has(next.id)) {
         continue;
       }
-      const nextLayer = Math.max(
-        layerById.get(next.id) ?? 0,
-        layer + LAYER_INCREMENT,
-      );
-      if (!layerById.has(next.id) || nextLayer !== layerById.get(next.id)) {
-        layerById.set(next.id, nextLayer);
-        queue.push(next);
-      }
+      layerById.set(next.id, layer + LAYER_INCREMENT);
+      queue.push(next);
     }
   }
   for (const block of blocks) {

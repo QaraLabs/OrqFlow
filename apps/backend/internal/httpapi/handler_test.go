@@ -64,7 +64,6 @@ func TestHandlerRequestsReceiveAndOperatorActions(t *testing.T) {
 	if rec.Code != http.StatusOK || service.lastAction.Action != "cancel" {
 		t.Fatalf("unexpected operator action response: code=%d action=%+v body=%s", rec.Code, service.lastAction, rec.Body.String())
 	}
-
 }
 
 func TestHandlerOperatorCreateRequestsFlag(t *testing.T) {
@@ -184,7 +183,6 @@ func TestHandlerErrorsAndMethodGuards(t *testing.T) {
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("unexpected method guard status %d", rec.Code)
 	}
-
 }
 
 func TestHandlerMethodGuardsAndNotFoundRoutes(t *testing.T) {

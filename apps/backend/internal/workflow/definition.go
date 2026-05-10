@@ -49,8 +49,10 @@ const (
 
 type GatewayMode string
 
-const GatewayModeExclusive GatewayMode = "exclusive"
-const GatewayModeLoop GatewayMode = "loop"
+const (
+	GatewayModeExclusive GatewayMode = "exclusive"
+	GatewayModeLoop      GatewayMode = "loop"
+)
 
 type LoopRole string
 

@@ -1466,7 +1466,9 @@ function filterRequestsByWorkflowCommitHash(
   if (commitHash === "all") {
     return requests;
   }
-  return requests.filter((request) => request.workflowCommitHash === commitHash);
+  return requests.filter(
+    (request) => request.workflowCommitHash === commitHash,
+  );
 }
 
 export function buildWorkflowCommitOptions(
