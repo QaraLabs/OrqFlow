@@ -138,10 +138,7 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
   const incomingCount = new Map<string, number>();
   for (const node of nodes) {
     for (const outgoing of node.block.outgoing ?? []) {
-      incomingCount.set(
-        outgoing.to,
-        (incomingCount.get(outgoing.to) ?? 0) + COUNT_INCREMENT,
-      );
+      incomingCount.set(outgoing.to, (incomingCount.get(outgoing.to) ?? 0) + COUNT_INCREMENT);
     }
   }
   const incomingIndex = new Map<string, number>();
@@ -164,17 +161,13 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
       const loopBackRoute = loopBackEdgeRoute(source, target, outgoing);
       const gap = targetPoint.x - sourcePoint.x;
       const midX = Math.round((sourcePoint.x + targetPoint.x) / HALF);
-      const labelY =
-        Math.round((sourcePoint.y + targetPoint.y) / HALF) - LABEL_Y_OFFSET;
+      const labelY = Math.round((sourcePoint.y + targetPoint.y) / HALF) - LABEL_Y_OFFSET;
       const annotationX =
         outgoing.layout?.annotationX ??
         loopBackRoute?.annotationX ??
         (gap >= MIN_TEXT_EDGE_GAP
           ? sourcePoint.x + ANNOTATION_FROM_SOURCE_X
-          : Math.min(
-              midX + ANNOTATION_FROM_MID_X,
-              target.x - ANNOTATION_TARGET_PADDING,
-            ));
+          : Math.min(midX + ANNOTATION_FROM_MID_X, target.x - ANNOTATION_TARGET_PADDING));
       return [
         {
           id: outgoing.id || `${source.block.id}->${target.block.id}`,
@@ -192,9 +185,7 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
             outgoing.layout?.annotationY ??
             loopBackRoute?.annotationY ??
             labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP,
-          defaultMarker: outgoing.default
-            ? defaultMarker(sourcePoint)
-            : undefined,
+          defaultMarker: outgoing.default ? defaultMarker(sourcePoint) : undefined,
           path: loopBackRoute?.path ?? orthogonalPath(sourcePoint, targetPoint),
         },
       ];
@@ -219,13 +210,9 @@ function loopBackEdgeRoute(
     target.width +
     LOOP_BACK_ANNOTATION_X_PADDING;
   const maxAnnotationX =
-    Math.max(source.x, target.x) -
-    LOOP_BACK_ANNOTATION_WIDTH -
-    LOOP_BACK_ANNOTATION_X_PADDING;
+    Math.max(source.x, target.x) - LOOP_BACK_ANNOTATION_WIDTH - LOOP_BACK_ANNOTATION_X_PADDING;
   const annotationX =
-    maxAnnotationX >= minAnnotationX
-      ? minAnnotationX
-      : labelX - LOOP_BACK_ANNOTATION_WIDTH / HALF;
+    maxAnnotationX >= minAnnotationX ? minAnnotationX : labelX - LOOP_BACK_ANNOTATION_WIDTH / HALF;
 
   return {
     labelX,
@@ -241,11 +228,7 @@ function avoidNodeOverlaps(nodes: CanvasNode[]) {
     let shifted = false;
     const ordered = [...nodes].sort((a, b) => a.x - b.x || a.y - b.y);
     for (let index = 0; index < ordered.length; index++) {
-      for (
-        let nextIndex = index + COUNT_INCREMENT;
-        nextIndex < ordered.length;
-        nextIndex++
-      ) {
+      for (let nextIndex = index + COUNT_INCREMENT; nextIndex < ordered.length; nextIndex++) {
         const current = ordered[index];
         const next = ordered[nextIndex];
         if (!rectsOverlap(current, next, NODE_PADDING)) {
@@ -280,9 +263,7 @@ function applyHorizontalTextSpacing(nodes: CanvasNode[]) {
         if (!target || target.x <= source.x) {
           continue;
         }
-        const requiredGap = edgeNeedsTextSpace(edge)
-          ? MIN_TEXT_EDGE_GAP
-          : MIN_EDGE_GAP;
+        const requiredGap = edgeNeedsTextSpace(edge) ? MIN_TEXT_EDGE_GAP : MIN_EDGE_GAP;
         const actualGap = target.x - (source.x + source.width);
         if (actualGap >= requiredGap) {
           continue;
@@ -297,12 +278,8 @@ function applyHorizontalTextSpacing(nodes: CanvasNode[]) {
   }
 }
 
-function edgeNeedsTextSpace(
-  edge: NonNullable<WorkflowBlock["outgoing"]>[number],
-) {
-  return Boolean(
-    edge.annotation || edge.label || edge.condition || edge.default,
-  );
+function edgeNeedsTextSpace(edge: NonNullable<WorkflowBlock["outgoing"]>[number]) {
+  return Boolean(edge.annotation || edge.label || edge.condition || edge.default);
 }
 
 function shiftSubgraph(nodes: CanvasNode[], rootId: string, deltaX: number) {
@@ -339,28 +316,14 @@ function outgoingOffset(index: number, total: number) {
 
 type Port = { x: number; y: number; dx: number; dy: number };
 
-function sourcePort(
-  source: CanvasNode,
-  target: CanvasNode,
-  index: number,
-  total: number,
-): Port {
+function sourcePort(source: CanvasNode, target: CanvasNode, index: number, total: number): Port {
   const side = sideToward(source, target);
   return portOnSide(source, side, outgoingOffset(index, total));
 }
 
-function targetPort(
-  target: CanvasNode,
-  source: CanvasNode,
-  index: number,
-  total: number,
-): Port {
+function targetPort(target: CanvasNode, source: CanvasNode, index: number, total: number): Port {
   const side = sideToward(target, source);
-  return portOnSide(
-    target,
-    side,
-    (index - (total - COUNT_INCREMENT) / HALF) * INCOMING_PORT_GAP,
-  );
+  return portOnSide(target, side, (index - (total - COUNT_INCREMENT) / HALF) * INCOMING_PORT_GAP);
 }
 
 function sideToward(from: CanvasNode, to: CanvasNode) {

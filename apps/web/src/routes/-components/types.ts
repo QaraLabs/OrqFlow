@@ -138,10 +138,4 @@ export type RuntimeSummary = {
   recentEvents: RequestEvent[];
 };
 
-export type Modal =
-  | null
-  | "request-details"
-  | "issues"
-  | "runtime"
-  | "block"
-  | "create-request";
+export type Modal = null | "request-details" | "issues" | "runtime" | "block" | "create-request";

@@ -30,12 +30,7 @@ describe("flow layout", () => {
       { id: "finish", title: "Finish", kind: "finish" },
     ];
 
-    expect([...autoLayout(blocks).keys()]).toEqual([
-      "start",
-      "loop",
-      "worker",
-      "finish",
-    ]);
+    expect([...autoLayout(blocks).keys()]).toEqual(["start", "loop", "worker", "finish"]);
   });
 
   it("routes backward loop repeat edges above the main lane", () => {
@@ -95,9 +90,7 @@ describe("flow layout", () => {
     expect(repeat).toBeDefined();
     expect(repeat?.labelY).toBeLessThan(price?.y ?? 0);
     expect(repeat?.annotationY).toBeLessThan(price?.y ?? 0);
-    expect(repeat?.annotationX).toBeGreaterThan(
-      (price?.x ?? 0) + (price?.width ?? 0),
-    );
+    expect(repeat?.annotationX).toBeGreaterThan((price?.x ?? 0) + (price?.width ?? 0));
     expect(repeat?.annotationX).toBeLessThan(loop?.x ?? 0);
     expect(repeat?.path).toContain(" -72");
   });

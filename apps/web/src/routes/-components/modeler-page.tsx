@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, GitBranch, RefreshCcw, Save, Sparkles } from "lucide-react";
 import { useEffect, useReducer } from "react";
 
-import { getJSON, putJSON } from "@/api/client";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { modelerWorkflowQueryOptions, saveModelerLayout } from "@/lib/api/modeler";
 import { FlowCanvas } from "./flow-canvas";
 import { layoutBlocks } from "./flow-layout";
 import {
   initialModelerDraftState,
   modelerDraftReducer,
-  type ModelerState,
 } from "./modeler-state";
 
 export function ModelerPage() {
@@ -18,14 +20,10 @@ export function ModelerPage() {
     modelerDraftReducer,
     initialModelerDraftState,
   );
-  const state = useQuery({
-    queryKey: ["modeler-workflow"],
-    queryFn: () => getJSON<ModelerState>("/api/v1/modeler/workflow"),
-    refetchInterval: 1500,
-  });
+  const state = useQuery(modelerWorkflowQueryOptions());
   const save = useMutation({
     mutationFn: () =>
-      putJSON<ModelerState>("/api/v1/modeler/layout", {
+      saveModelerLayout({
         flow: state.data?.definition.name,
         sourceHash: draft.baseHash,
         blocks: layoutBlocks(draft.blocks).map((node) => ({
@@ -74,13 +72,16 @@ export function ModelerPage() {
             dispatch({ type: "select-block", blockId })
           }
         />
-        <Card className="absolute left-5 top-5 z-20 flex max-w-[calc(100vw-2.5rem)] flex-wrap items-center gap-2 rounded-2xl border-border bg-card/90 p-2 text-card-foreground shadow-xl backdrop-blur">
-          <div className="px-3 py-1">
-            <div className="text-sm font-semibold tracking-tight">
-              OrqFlow Modeler
+        <Card className="absolute left-5 top-5 z-20 flex max-w-[calc(100vw-2.5rem)] flex-wrap items-center gap-2 rounded-md border-border bg-card/95 p-2 text-card-foreground shadow-xl backdrop-blur">
+          <div className="flex min-w-0 items-center gap-3 px-2 py-1">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
+              <GitBranch className="h-4 w-4 text-primary" />
             </div>
-            <div className="max-w-[42rem] truncate text-[11px] text-muted-foreground">
-              {state.data?.workflowPath ?? "Loading workflow..."}
+            <div className="min-w-0">
+              <div className="text-sm font-semibold tracking-tight">OrqFlow Modeler</div>
+              <div className="max-w-[42rem] truncate text-[11px] text-muted-foreground">
+                {state.data?.workflowPath ?? "Loading workflow..."}
+              </div>
             </div>
           </div>
           <Button
@@ -89,6 +90,7 @@ export function ModelerPage() {
             onClick={applyAutoLayout}
             disabled={draft.blocks.length === 0}
           >
+            <Sparkles className="mr-2 h-4 w-4" />
             Auto layout
           </Button>
           <Button
@@ -96,6 +98,7 @@ export function ModelerPage() {
             onClick={() => save.mutate()}
             disabled={!draft.dirty || save.isPending || !state.data?.valid}
           >
+            <Save className="mr-2 h-4 w-4" />
             {save.isPending ? "Saving..." : "Save layout"}
           </Button>
           <Button
@@ -104,13 +107,14 @@ export function ModelerPage() {
             disabled={!draft.dirty}
             onClick={() => dispatch({ type: "reload", state: state.data })}
           >
+            <RefreshCcw className="mr-2 h-4 w-4" />
             Reload from disk
           </Button>
-          <span className="rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground">
+          <Badge variant={draft.dirty ? "outline" : "secondary"}>
             {draft.dirty ? "Unsaved local layout" : "Synced"}
-          </span>
+          </Badge>
         </Card>
-        <Card className="absolute bottom-5 right-5 z-20 w-[22rem] rounded-2xl border-border bg-card/90 p-4 text-sm shadow-xl backdrop-blur">
+        <Card className="absolute bottom-5 right-5 z-20 w-[22rem] rounded-md border-border bg-card/95 p-4 text-sm shadow-xl backdrop-blur">
           {selectedBlock ? (
             <div className="space-y-2">
               <div className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
@@ -125,20 +129,16 @@ export function ModelerPage() {
             </div>
           ) : (
             <div className="text-muted-foreground">
-              Drag blocks to edit layout. Hover lines to highlight source and
-              target.
+              Drag blocks to edit layout. Hover lines to highlight source and target.
             </div>
           )}
         </Card>
         {draft.conflict || !state.data?.valid ? (
-          <Card className="absolute bottom-5 left-5 z-20 max-w-xl rounded-2xl border-destructive bg-card/95 p-4 text-sm text-card-foreground shadow-xl">
-            <div className="font-semibold text-destructive">
-              Workflow needs attention
-            </div>
-            <div className="mt-1 text-muted-foreground">
-              {draft.conflict || state.data?.issues?.[0]?.message}
-            </div>
-          </Card>
+          <Alert variant="destructive" className="absolute bottom-5 left-5 z-20 max-w-xl shadow-xl">
+            <AlertTriangle className="mr-2 inline h-4 w-4" />
+            <AlertTitle>Workflow needs attention</AlertTitle>
+            <AlertDescription>{draft.conflict || state.data?.issues?.[0]?.message}</AlertDescription>
+          </Alert>
         ) : null}
       </div>
     </main>

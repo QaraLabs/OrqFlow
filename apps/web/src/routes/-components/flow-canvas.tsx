@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   blockMarker,
@@ -61,9 +62,7 @@ export function FlowCanvas(props: {
   const [zoom, setZoom] = useState(INITIAL_ZOOM);
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
-  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(
-    null,
-  );
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [nodeDrag, setNodeDrag] = useState<{
     blockId: string;
     offsetX: number;
@@ -97,18 +96,9 @@ export function FlowCanvas(props: {
     );
     const flowWidth = bounds.maxX - bounds.minX;
     const flowHeight = bounds.maxY - bounds.minY;
-    const usableWidth = Math.max(
-      viewport.clientWidth - CENTER_VIEWPORT_PADDING,
-      flowWidth,
-    );
-    const usableHeight = Math.max(
-      viewport.clientHeight - CENTER_VIEWPORT_PADDING,
-      flowHeight,
-    );
-    const fitZoom = Math.min(
-      usableWidth / flowWidth,
-      usableHeight / flowHeight,
-    );
+    const usableWidth = Math.max(viewport.clientWidth - CENTER_VIEWPORT_PADDING, flowWidth);
+    const usableHeight = Math.max(viewport.clientHeight - CENTER_VIEWPORT_PADDING, flowHeight);
+    const fitZoom = Math.min(usableWidth / flowWidth, usableHeight / flowHeight);
     const nextZoom = Number(
       Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fitZoom)).toFixed(ZOOM_PRECISION),
     );
@@ -163,17 +153,26 @@ export function FlowCanvas(props: {
     >
       <div className="pointer-events-none absolute inset-0 opacity-[0.32] [background-image:linear-gradient(hsl(var(--border))_1px,transparent_1px),linear-gradient(90deg,hsl(var(--border))_1px,transparent_1px)] [background-size:44px_44px]" />
 
+      {nodes.length === 0 ? (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center p-6">
+          <div className="max-w-sm rounded-lg border bg-card/95 px-4 py-3 text-center text-card-foreground shadow-sm">
+            <div className="text-sm font-medium">No workflow deployed</div>
+            <div className="mt-1 text-xs text-muted-foreground">
+              Start the runtime and deploy a workflow to populate the live token map.
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <div className="absolute right-5 top-5 z-10 flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur">
         <span className="h-2.5 w-2.5 rounded-full bg-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]" />
-        <span>
-          {props.mode === "modeler" ? "Layout Modeler" : "Live Token Map"}
-        </span>
-        <span className="text-muted-foreground">
-          {Math.round(zoom * ZOOM_PERCENT)}%
-        </span>
-        <button
+        <span>{props.mode === "modeler" ? "Layout Modeler" : "Live Token Map"}</span>
+        <span className="text-muted-foreground">{Math.round(zoom * ZOOM_PERCENT)}%</span>
+        <Button
           type="button"
-          className="rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          size="sm"
+          variant="secondary"
+          className="h-7 px-2 text-xs"
           onClick={(event) => {
             event.stopPropagation();
             centerFlow();
@@ -181,7 +180,7 @@ export function FlowCanvas(props: {
           onMouseDown={(event) => event.stopPropagation()}
         >
           Center Flow
-        </button>
+        </Button>
       </div>
 
       <div
@@ -192,10 +191,7 @@ export function FlowCanvas(props: {
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
         }}
       >
-        <svg
-          className="absolute inset-0 h-full w-full overflow-visible"
-          aria-hidden="true"
-        >
+        <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
           <defs>
             <marker
               id="flow-arrow"
@@ -205,11 +201,7 @@ export function FlowCanvas(props: {
               refX={ARROW_MARKER_REF_X}
               refY={ARROW_MARKER_REF_Y}
             >
-              <path
-                d={ARROW_PATH}
-                fill="hsl(var(--muted-foreground))"
-                opacity={ARROW_OPACITY}
-              />
+              <path d={ARROW_PATH} fill="hsl(var(--muted-foreground))" opacity={ARROW_OPACITY} />
             </marker>
           </defs>
           {edges.map((edge) => {
@@ -220,17 +212,13 @@ export function FlowCanvas(props: {
                   d={edge.path}
                   fill="none"
                   stroke="hsl(var(--muted-foreground))"
-                  strokeOpacity={
-                    active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY
-                  }
+                  strokeOpacity={active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY}
                   strokeWidth={active ? ACTIVE_EDGE_WIDTH : INACTIVE_EDGE_WIDTH}
                   markerEnd="url(#flow-arrow)"
                   className="pointer-events-auto transition-[stroke-width,stroke-opacity]"
                   onClick={(event) => {
                     event.stopPropagation();
-                    setSelectedEdge((current) =>
-                      current === edge.id ? null : edge.id,
-                    );
+                    setSelectedEdge((current) => (current === edge.id ? null : edge.id));
                   }}
                   onMouseDown={(event) => event.stopPropagation()}
                   onMouseEnter={() => setHoveredEdge(edge.id)}
@@ -244,9 +232,7 @@ export function FlowCanvas(props: {
                     y2={edge.defaultMarker.y2}
                     stroke="hsl(var(--foreground))"
                     strokeOpacity={
-                      active
-                        ? ACTIVE_DEFAULT_MARKER_OPACITY
-                        : INACTIVE_DEFAULT_MARKER_OPACITY
+                      active ? ACTIVE_DEFAULT_MARKER_OPACITY : INACTIVE_DEFAULT_MARKER_OPACITY
                     }
                     strokeWidth={DEFAULT_MARKER_WIDTH}
                     strokeLinecap="round"
@@ -268,9 +254,7 @@ export function FlowCanvas(props: {
         </svg>
         {edges
           .filter(
-            (edge) =>
-              selectedEdge === edge.id &&
-              (edge.condition || edge.default || edge.loopRole),
+            (edge) => selectedEdge === edge.id && (edge.condition || edge.default || edge.loopRole),
           )
           .map((edge) => (
             <div
@@ -288,9 +272,7 @@ export function FlowCanvas(props: {
                     ? "Default route"
                     : "Condition"}
               </span>
-              <div translate="no">
-                {edge.default ? "default" : edge.condition}
-              </div>
+              <div translate="no">{edge.default ? "default" : edge.condition}</div>
             </div>
           ))}
         {edges
@@ -309,9 +291,7 @@ export function FlowCanvas(props: {
                 style={{ left: edge.annotationX, top: edge.annotationY }}
                 onClick={(event) => {
                   event.stopPropagation();
-                  setSelectedEdge((current) =>
-                    current === edge.id ? null : edge.id,
-                  );
+                  setSelectedEdge((current) => (current === edge.id ? null : edge.id));
                 }}
                 onMouseDown={(event) => event.stopPropagation()}
                 onMouseEnter={() => setHoveredEdge(edge.id)}
@@ -350,10 +330,7 @@ export function FlowCanvas(props: {
               tabIndex={selectable ? 0 : undefined}
               style={{ left: x, top: y, width, height }}
               onMouseDown={(event) => {
-                if (
-                  props.mode === "modeler" &&
-                  event.button === PRIMARY_MOUSE_BUTTON
-                ) {
+                if (props.mode === "modeler" && event.button === PRIMARY_MOUSE_BUTTON) {
                   event.stopPropagation();
                   setNodeDrag({
                     blockId: block.id,
@@ -381,11 +358,7 @@ export function FlowCanvas(props: {
                 }
               }}
             >
-              <BlockContent
-                block={block}
-                tokens={blockTokens}
-                now={props.now}
-              />
+              <BlockContent block={block} tokens={blockTokens} now={props.now} />
             </div>
           );
         })}
@@ -461,9 +434,7 @@ function BlockContent(props: {
           retry:{" "}
           <span translate="no">
             {props.block.retry.maxAttempts} attempts
-            {props.block.retry.backoff
-              ? `, ${props.block.retry.backoff} backoff`
-              : ""}
+            {props.block.retry.backoff ? `, ${props.block.retry.backoff} backoff` : ""}
           </span>
         </div>
       ) : null}
@@ -550,21 +521,15 @@ function formatCountdown(wakeUpAt: string, now?: string) {
 }
 
 function BlockTokenBadge(props: { tokens: FlowToken[] }) {
-  const activeCount = props.tokens.filter(
-    (token) => token.tone === "active",
-  ).length;
-  const incidentCount = props.tokens.filter(
-    (token) => token.tone === "incident",
-  ).length;
+  const activeCount = props.tokens.filter((token) => token.tone === "active").length;
+  const incidentCount = props.tokens.filter((token) => token.tone === "incident").length;
   if (activeCount > 0 && incidentCount > 0) {
     return (
       <span
         className="inline-flex overflow-hidden rounded-full border border-border text-xs font-semibold shadow-sm"
         aria-label={`${activeCount} active and ${incidentCount} incident tokens`}
       >
-        <span className="bg-primary px-2 py-0.5 text-primary-foreground">
-          {activeCount}
-        </span>
+        <span className="bg-primary px-2 py-0.5 text-primary-foreground">{activeCount}</span>
         <span className="bg-destructive px-2 py-0.5 text-destructive-foreground">
           {incidentCount}
         </span>
