@@ -13,7 +13,7 @@ The root `Taskfile.yml` is the source of truth. Run `task` or `task --list` to l
 - `task fmt`: format Go files with gofumpt/gci and web files with Prettier.
 - `task dev`: run the web dev server.
 - `task demo`: drive the runtime/operator flow against a running example.
-- `task example`: prepare local runtime files, start the runtime, deploy the example workflow, and start the example processes; prompts before overwriting `.env`, `workflow.yaml`, or `workflow.yml`.
+- `task example`: prepare local runtime files, start the runtime, deploy the example workflow, and start the example processes; prompts before overwriting `.env`.
 - `task example APPROVE=y`: overwrite local runtime files without prompting and start the example processes.
 - `task stop`: stop local OrqFlow runtime, modeler, example receiver, and web dev processes. `task kill` is an alias.
 - `task init`: create local `.env`.

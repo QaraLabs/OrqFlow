@@ -174,6 +174,19 @@ func TestValidateRejectsImportAndFlowShapeErrors(t *testing.T) {
 			},
 			wantErr: "cube ValidateOrder declares invalid error 404",
 		},
+		{
+			name: "loop route without role",
+			doc: &Document{
+				Syntax:    "orq/v1",
+				Package:   "demo.v1",
+				Structs:   []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "status", Type: TypeRef{Name: "string"}, Tag: 1}}}},
+				Receivers: []Receiver{{Name: "CreateOrderReceiver", Accepts: "CreateOrder"}},
+				Flows: []Flow{{Name: "CreateOrderFlow", Receiver: "CreateOrderReceiver", Steps: []FlowStep{
+					{Name: "reprice", Kind: FlowStepKindLoopGateway, Routes: []FlowRoute{{Target: "price", Condition: `status == "retry"`}, {Target: "done", Role: FlowRouteRoleExit, IsDefault: true}}},
+				}}},
+			},
+			wantErr: "loop reprice route to price must be repeat or exit",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

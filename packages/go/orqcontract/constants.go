@@ -62,6 +62,10 @@ const (
 	KeywordWhen           = "when"
 	KeywordDefault        = "default"
 	KeywordBlock          = "block"
+	KeywordAt             = "at"
+	KeywordBy             = "by"
+	KeywordColor          = "color"
+	KeywordNote           = "note"
 )
 
 var dslKeywords = []string{
@@ -106,6 +110,10 @@ var dslKeywords = []string{
 	KeywordWhen,
 	KeywordDefault,
 	KeywordBlock,
+	KeywordAt,
+	KeywordBy,
+	KeywordColor,
+	KeywordNote,
 }
 
 func DSLKeywords() []string {

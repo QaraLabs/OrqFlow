@@ -30,6 +30,7 @@ func newDeployCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "deploy [workflow.orq]",
 		Short: "Deploy a committed .orq workflow to a running OrqFlow API",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_ = godotenv.Load()
 			var request workflow.CreateDeploymentInput
@@ -62,8 +63,14 @@ func newDeployCommand() *cobra.Command {
 
 func deploymentRequestFromLocal(ctx context.Context, args []string) (workflow.CreateDeploymentInput, error) {
 	workflowPath := ""
+	readPath := ""
 	if len(args) > 0 {
 		workflowPath = args[0]
+		absPath, err := filepath.Abs(workflowPath)
+		if err != nil {
+			return workflow.CreateDeploymentInput{}, err
+		}
+		readPath = absPath
 	} else {
 		root, err := gitOutputContext(ctx, "", "rev-parse", "--show-toplevel")
 		if err != nil {
@@ -73,11 +80,12 @@ func deploymentRequestFromLocal(ctx context.Context, args []string) (workflow.Cr
 		if err != nil {
 			return workflow.CreateDeploymentInput{}, err
 		}
+		readPath = filepath.Join(root, filepath.FromSlash(workflowPath))
 	}
 	if !strings.HasSuffix(strings.ToLower(workflowPath), ".orq") {
 		return workflow.CreateDeploymentInput{}, fmt.Errorf("workflow path must point to a .orq file")
 	}
-	content, err := os.ReadFile(workflowPath)
+	content, err := os.ReadFile(readPath)
 	if err != nil {
 		return workflow.CreateDeploymentInput{}, err
 	}
@@ -95,7 +103,7 @@ func deploymentRequestFromLocal(ctx context.Context, args []string) (workflow.Cr
 
 func deploymentSourceLabel(source workflow.DeploymentSource) string {
 	if source.Type == "local" {
-		return "local:" + source.Path
+		return workflow.SourcePrefixLocal + source.Path
 	}
 	return fmt.Sprintf("%s@%s:%s", source.Remote, source.ShortCommitHash, source.Path)
 }
@@ -161,7 +169,7 @@ func deploymentRequestFromGit(ctx context.Context, args []string, remoteName str
 			Type:            "git",
 			Remote:          remote,
 			CommitHash:      commitHash,
-			ShortCommitHash: shortCommit(commitHash),
+			ShortCommitHash: workflow.ShortCommit(commitHash),
 			Branch:          branch,
 			Path:            relPath,
 		},
@@ -298,11 +306,4 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func shortCommit(commit string) string {
-	if len(commit) <= 8 {
-		return commit
-	}
-	return commit[:8]
 }

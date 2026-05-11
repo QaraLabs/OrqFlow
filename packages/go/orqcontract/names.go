@@ -47,6 +47,39 @@ func PackageName(name string) string {
 	return b.String()
 }
 
+func KebabName(name string) string {
+	name = strings.TrimSpace(name)
+	var out strings.Builder
+	previousDash := false
+	for i, r := range name {
+		if r == '_' || r == '-' || r == '.' || r == '/' {
+			if out.Len() > 0 && !previousDash {
+				out.WriteByte('-')
+				previousDash = true
+			}
+			continue
+		}
+		if i > 0 && unicode.IsUpper(r) && out.Len() > 0 && !previousDash {
+			out.WriteByte('-')
+		}
+		out.WriteRune(unicode.ToLower(r))
+		previousDash = false
+	}
+	return strings.Trim(out.String(), "-")
+}
+
+func SplitQualifiedName(name string) (string, string, bool) {
+	for index, r := range name {
+		if r == '.' {
+			if index == 0 || index == len(name)-1 {
+				return "", "", false
+			}
+			return name[:index], name[index+1:], true
+		}
+	}
+	return "", "", false
+}
+
 func splitName(name string) []string {
 	name = strings.TrimSpace(name)
 	if name == "" {

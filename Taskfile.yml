@@ -209,7 +209,7 @@ tasks:
       - |
         if [ "{{.APPROVE}}" != "y" ] && [ "{{.APPROVE}}" != "yes" ]; then
           existing="";
-          for file in .env workflow.yaml workflow.yml; do
+          for file in .env; do
             if [ -e "$file" ]; then existing="${existing} ${file}"; fi;
           done;
           if [ -n "${existing}" ]; then
@@ -252,7 +252,7 @@ tasks:
           fi
         '
       - rm -rf .orqflow bin dist apps/web/dist apps/web/tsconfig.tsbuildinfo apps/**/.turbo .turbo tmp coverage .vite
-      - rm -f .env workflow.yaml workflow.yml *.db *.db-shm *.db-wal *.coverprofile coverage.out
+      - rm -f .env *.db *.db-shm *.db-wal *.coverprofile coverage.out
 
   _build-go:
     internal: true
@@ -282,7 +282,7 @@ tasks:
       - mkdir -p {{.BIN}} {{.BUILD_STATE}}
       - |
         bash -uc '
-          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum sqlc.yaml apps/backend/db | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate cmd/orqc packages/go/orqcontract packages/go/orqgen go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
           stamp="{{.BUILD_STATE}}/orqc.sha256";
           if [ -x "{{.BIN}}/orqc" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
             echo "orqc is up to date";
@@ -297,7 +297,7 @@ tasks:
       - mkdir -p {{.BIN}} {{.BUILD_STATE}}
       - |
         bash -uc '
-          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "*.go" go.mod go.sum sqlc.yaml apps/backend/db | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate cmd/orqlsp packages/go/orqcontract packages/go/orqlsp go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
           stamp="{{.BUILD_STATE}}/orqlsp.sha256";
           if [ -x "{{.BIN}}/orqlsp" ] && [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
             echo "orqlsp is up to date";
@@ -334,17 +334,35 @@ tasks:
       - mkdir -p {{.BUILD_STATE}}
       - |
         bash -uc '
-          hash="$(git ls-files --cached --others --exclude-standard --deduplicate {{.EXAMPLE_WORKFLOW}} packages/go/orqcontract packages/go/orqgen cmd/orqc go.mod go.sum | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+          files=(
+            "{{.EXAMPLE_WORKFLOW}}"
+            "packages/go/orqcontract"
+            "packages/go/orqgen"
+            "cmd/orqc"
+            "go.mod"
+            "go.sum"
+            "{{.EXAMPLE_GEN}}/ordersv1/contract.gen.go"
+            "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.proto"
+            "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.pb.go"
+            "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract_grpc.pb.go"
+            "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.pb.gw.go"
+            "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.gateway.yaml"
+            "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.swagger.json"
+          );
+          hash="$(git ls-files --cached --others --exclude-standard --deduplicate "${files[@]}" | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
           stamp="{{.BUILD_STATE}}/contracts-generate.sha256";
           if [ -f "{{.EXAMPLE_GEN}}/ordersv1/contract.gen.go" ] &&
              [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.proto" ] &&
              [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.pb.go" ] &&
              [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract_grpc.pb.go" ] &&
              [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.pb.gw.go" ] &&
+             [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.gateway.yaml" ] &&
              [ -f "{{.EXAMPLE_GEN}}/ordersv1/rpc/contract.swagger.json" ] &&
              [ -f "${stamp}" ] && [ "$(cat "${stamp}")" = "${hash}" ]; then
             echo "example contract code is up to date";
           else
-            {{.BIN}}/orqc generate --in {{.EXAMPLE_WORKFLOW}} --out {{.EXAMPLE_GEN}} && printf "%s" "${hash}" > "${stamp}";
+            {{.BIN}}/orqc generate --in {{.EXAMPLE_WORKFLOW}} --out {{.EXAMPLE_GEN}};
+            hash="$(git ls-files --cached --others --exclude-standard --deduplicate "${files[@]}" | while IFS= read -r file; do [ ! -f "$file" ] || printf "%s\0" "$file"; done | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d" " -f1)";
+            printf "%s" "${hash}" > "${stamp}";
           fi
         '

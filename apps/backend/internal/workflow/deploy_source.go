@@ -39,7 +39,7 @@ func LoadDefinitionLocalSource(source DeploymentSource) (WorkflowDefinition, str
 		return WorkflowDefinition{}, "", SourceMetadata{}, err
 	}
 	meta := SourceMetadataForContent(content)
-	meta.SourceRef = "local:" + source.Path
+	meta.SourceRef = SourcePrefixLocal + source.Path
 	for idx := range meta.SourceGraph {
 		meta.SourceGraph[idx].Ref = source.Path
 	}
@@ -91,7 +91,7 @@ func LoadDefinitionGitSource(ctx context.Context, source DeploymentSource) (Work
 		return WorkflowDefinition{}, "", SourceMetadata{}, err
 	}
 	meta.CommitHash = source.CommitHash
-	meta.ShortCommitHash = shortCommit(source.CommitHash)
+	meta.ShortCommitHash = ShortCommit(source.CommitHash)
 	meta.SourceRef = fmt.Sprintf("git+%s@%s:%s", source.Remote, source.CommitHash, source.Path)
 	for idx := range meta.SourceGraph {
 		if rel, err := filepath.Rel(dir, meta.SourceGraph[idx].Ref); err == nil && !strings.HasPrefix(rel, "..") {

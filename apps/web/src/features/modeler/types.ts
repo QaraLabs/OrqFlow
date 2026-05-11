@@ -1,3 +1,6 @@
+import type { BlockKind } from "./block-metadata";
+import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
+
 export type ValidationIssue = {
   type: string;
   path: string;
@@ -20,7 +23,7 @@ export type Execution = {
   executionId: string;
   parentExecutionId?: string;
   blockId: string;
-  status: string;
+  status: ExecutionStatus;
   waitingTopic?: string;
   wakeUpAt?: string;
   attempts?: number;
@@ -30,7 +33,7 @@ export type Execution = {
 
 export type BlockState = {
   blockId: string;
-  status: string;
+  status: BlockStatus;
   executionId?: string;
   activatedAt?: string;
   completedAt?: string;
@@ -41,8 +44,12 @@ export type BlockState = {
 
 export type Request = {
   requestId: string;
+  workflowName?: string;
+  workflowSnapshotId?: string;
   workflowCommitHash: string;
-  status: string;
+  workflowShortCommitHash?: string;
+  workflowSourceRef?: string;
+  status: RequestStatus;
   createdAt: string;
   updatedAt: string;
   revision: number;
@@ -56,12 +63,13 @@ export type Request = {
     createdAt: string;
   };
   events?: RequestEvent[];
+  metadata?: Record<string, string>;
 };
 
 export type WorkflowBlock = {
   id: string;
   title: string;
-  kind: string;
+  kind: BlockKind | string;
   description?: string;
   deprecated?: string;
   outgoing?: WorkflowEdge[];
@@ -118,6 +126,7 @@ export type RuntimeSummary = {
   workflowDefinition: WorkflowDoc;
   workflowStatus: {
     healthy: boolean;
+    snapshotId?: string;
     commitHash?: string;
     shortCommitHash?: string;
     sourceRef?: string;

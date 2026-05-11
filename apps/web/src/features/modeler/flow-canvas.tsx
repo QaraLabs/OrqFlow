@@ -2,8 +2,15 @@ import { useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import {
+  blockMarker,
+  blockTopicLabel,
+  isCompactBlockKind,
+  isGatewayBlockKind,
+} from "./block-metadata";
 import { layoutBlocks, routeEdges, snap } from "./flow-layout";
 import type { WorkflowBlock } from "./types";
+import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
 
 const INITIAL_PAN = { x: 90, y: 95 };
 const INITIAL_ZOOM = 1;
@@ -34,7 +41,7 @@ const CENTER_VIEWPORT_PADDING = 180;
 export type FlowToken = {
   requestId: string;
   blockId: string;
-  status: string;
+  status: ExecutionStatus | BlockStatus | RequestStatus;
   tone: "active" | "incident";
   updatedAt: string;
   wakeUpAt?: string;
@@ -392,13 +399,13 @@ function BlockContent(props: {
   tokens: FlowToken[];
   now?: string;
 }) {
-  if (isCompactShape(props.block.kind)) {
+  if (isCompactBlockKind(props.block.kind)) {
     const waitingToken = props.tokens.find((token) => token.wakeUpAt);
     return (
       <div
         className={cn(
           "flex h-full w-full flex-col items-center justify-center gap-1 text-center",
-          isGateway(props.block.kind) && "-rotate-45",
+          isGatewayBlockKind(props.block.kind) && "-rotate-45",
         )}
       >
         <div className="text-2xl font-semibold leading-none text-card-foreground">
@@ -440,7 +447,7 @@ function BlockContent(props: {
       ) : null}
       {props.block.topic ? (
         <div className="mt-3 rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-          {topicLabel(props.block)}:{" "}
+          {blockTopicLabel(props.block.kind)}:{" "}
           <span translate="no">{props.block.topic}</span>
         </div>
       ) : null}
@@ -462,10 +469,6 @@ function BlockContent(props: {
       ) : null}
     </div>
   );
-}
-
-function topicLabel(block: WorkflowBlock) {
-  return block.kind === "receive" ? "message" : "topic";
 }
 
 function groupTokensByBlock(tokens: FlowToken[]) {
@@ -509,7 +512,7 @@ function blockColor(color: WorkflowBlock["color"]) {
 }
 
 function blockShapeClass(kind: string) {
-  if (isGateway(kind)) {
+  if (isGatewayBlockKind(kind)) {
     return "rotate-45 rounded-md p-0";
   }
   if (kind === "start") {
@@ -525,46 +528,6 @@ function blockShapeClass(kind: string) {
     return "rounded-full p-0";
   }
   return "rounded-2xl p-0";
-}
-
-function blockMarker(kind: string) {
-  switch (kind) {
-    case "exclusive_gateway":
-      return "X";
-    case "loop_gateway":
-      return "LOOP";
-    case "parallel_gateway":
-      return "+";
-    case "inclusive_gateway":
-      return "O";
-    case "finish":
-      return "END";
-    case "kill":
-      return "X";
-    case "timer":
-      return "T";
-    default:
-      return "";
-  }
-}
-
-function isCompactShape(kind: string) {
-  return (
-    isGateway(kind) ||
-    kind === "start" ||
-    kind === "finish" ||
-    kind === "kill" ||
-    kind === "timer"
-  );
-}
-
-function isGateway(kind: string) {
-  return (
-    kind === "exclusive_gateway" ||
-    kind === "loop_gateway" ||
-    kind === "parallel_gateway" ||
-    kind === "inclusive_gateway"
-  );
 }
 
 function formatCountdown(wakeUpAt: string, now?: string) {

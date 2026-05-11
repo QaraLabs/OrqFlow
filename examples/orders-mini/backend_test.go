@@ -14,12 +14,16 @@ import (
 
 func TestValidateServiceReturnsDomainOutputOnly(t *testing.T) {
 	request := serviceTaskRequest{
-		Context: map[string]any{
-			"_orqflow":    map[string]any{"request": map[string]any{"requestId": "req-1"}},
+		Input: map[string]any{
 			"customer_id": "99999999-9999-9999-9999-999999999999",
 			"items": []any{
 				map[string]any{"product_id": "aaaaaaaa-0000-0000-0000-aaaaaaaaaaaa", "quantity": float64(2)},
 			},
+		},
+		Context: map[string]any{
+			"_orqflow":    map[string]any{"request": map[string]any{"requestId": "req-1"}},
+			"customer_id": "context-customer-should-not-win",
+			"items":       []any{map[string]any{"product_id": "context-item-should-not-win"}},
 		},
 	}
 	raw, err := json.Marshal(request)
@@ -45,6 +49,32 @@ func TestValidateServiceReturnsDomainOutputOnly(t *testing.T) {
 	}
 	if response.Output["customer_id"] != "99999999-9999-9999-9999-999999999999" || response.Output["items"] == nil {
 		t.Fatalf("validation output lost domain fields: %#v", response.Output)
+	}
+}
+
+func TestPriceOrderServiceUsesInputInsteadOfContext(t *testing.T) {
+	raw, err := json.Marshal(serviceTaskRequest{
+		Input:   map[string]any{"customer_id": "input-customer"},
+		Context: map[string]any{"customer_id": "context-customer"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/services/price-order", bytes.NewReader(raw))
+	rec := httptest.NewRecorder()
+	handleService(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected price-order status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		Output map[string]any `json:"output"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Output["customer_id"] != "input-customer" {
+		t.Fatalf("expected service input to win, got %#v", response.Output)
 	}
 }
 

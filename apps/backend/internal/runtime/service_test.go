@@ -58,6 +58,9 @@ func TestTimerBlockWaitsThenAdvances(t *testing.T) {
 	if got := waiting.ActiveExecutions[0]; got.Status != workflow.ExecutionStatusWaiting || got.WakeUpAt == nil {
 		t.Fatalf("expected timer waiting execution, got %+v", got)
 	}
+	if !hasEvent(repo.events, workflow.EventTypeTimerScheduled) {
+		t.Fatalf("expected timer scheduled event, got %+v", repo.events)
+	}
 	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +70,9 @@ func TestTimerBlockWaitsThenAdvances(t *testing.T) {
 	}
 	if got := advanced.ActiveExecutions[0]; got.BlockID != "done" || got.Status != workflow.ExecutionStatusActive {
 		t.Fatalf("expected timer to activate done, got %+v", got)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeTimerFired) {
+		t.Fatalf("expected timer fired event, got %+v", repo.events)
 	}
 }
 
@@ -101,6 +107,9 @@ func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 	if got := waiting.ActiveExecutions[0]; got.Status != workflow.ExecutionStatusWaiting || got.Attempts != 1 || got.WakeUpAt == nil {
 		t.Fatalf("expected retry waiting execution, got %+v", got)
 	}
+	if !hasEvent(repo.events, workflow.EventTypeServiceTopicRetryScheduled) {
+		t.Fatalf("expected retry scheduled event, got %+v", repo.events)
+	}
 	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +119,9 @@ func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 	}
 	if executor.calls != 2 || retried.ActiveExecutions[0].BlockID != "done" {
 		t.Fatalf("expected retry to succeed on done, calls=%d request=%+v", executor.calls, retried)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeServiceTopicResult) {
+		t.Fatalf("expected service result event, got %+v", repo.events)
 	}
 }
 
@@ -143,6 +155,9 @@ func TestServiceFailRoutesToOnFailTarget(t *testing.T) {
 	}
 	if failed.Status != workflow.RequestStatusActive || failed.Incident != nil || failed.ActiveExecutions[0].BlockID != "manual-review" {
 		t.Fatalf("expected fail route to manual-review without incident, got %+v", failed)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeServiceTopicFailed) {
+		t.Fatalf("expected service failed event, got %+v", repo.events)
 	}
 }
 
@@ -189,6 +204,9 @@ func TestServiceDeclaredErrorRoutesToOnErrorTarget(t *testing.T) {
 	}
 	if routed.Status != workflow.RequestStatusActive || routed.ActiveExecutions[0].BlockID != "reject" {
 		t.Fatalf("expected declared error route to reject, got %+v", routed)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeServiceTopicErrorRouted) {
+		t.Fatalf("expected service error routed event, got %+v", repo.events)
 	}
 	if got := routed.Blocks["validate"].LastError; got != "ValidateOrder.CustomerNotFound" {
 		t.Fatalf("unexpected last error %q", got)
@@ -260,6 +278,9 @@ func TestHandleReceiveCompletesWaitingExecution(t *testing.T) {
 	if len(waiting.ActiveExecutions) != 1 || waiting.ActiveExecutions[0].Status != workflow.ExecutionStatusWaiting {
 		t.Fatalf("expected waiting execution, got %+v", waiting.ActiveExecutions)
 	}
+	if !hasEvent(repo.events, workflow.EventTypeStepWaiting) {
+		t.Fatalf("expected receive waiting event, got %+v", repo.events)
+	}
 	waitingRevision := waiting.Revision
 	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
 		t.Fatal(err)
@@ -281,6 +302,9 @@ func TestHandleReceiveCompletesWaitingExecution(t *testing.T) {
 	}
 	if received.ActiveExecutions[0].BlockID != "done" || received.ActiveExecutions[0].Status != workflow.ExecutionStatusActive {
 		t.Fatalf("expected execution activated on done block, got %+v", received.ActiveExecutions[0])
+	}
+	if !hasEvent(repo.events, workflow.EventTypeReceiveMessageAccepted) {
+		t.Fatalf("expected receive accepted event, got %+v", repo.events)
 	}
 }
 
@@ -348,6 +372,77 @@ func TestRequestAdvancesOnPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 	}
 	if newAfterAdvance.ActiveExecutions[0].BlockID != "inserted-service" {
 		t.Fatalf("new request should use active graph, got %+v", newAfterAdvance.ActiveExecutions[0])
+	}
+}
+
+func TestRequestsPinSnapshotIDWhenGitCommitIsShared(t *testing.T) {
+	ctx := context.Background()
+	oldDefinition := workflow.WorkflowDefinition{
+		Name:  "SameCommitFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "old-service")}},
+			{ID: "old-service", Kind: workflow.BlockKindService, Topic: "old-service", Outgoing: []workflow.FlowEdgeSpec{edge("old-service", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	newDefinition := workflow.WorkflowDefinition{
+		Name:  "SameCommitFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "new-service")}},
+			{ID: "new-service", Kind: workflow.BlockKindService, Topic: "new-service", Outgoing: []workflow.FlowEdgeSpec{edge("new-service", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, oldDefinition)
+	service := NewService(repo, noopExecutor{})
+	oldSnapshot, err := service.ActiveWorkflow(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRequest, err := service.CreateRequest(ctx, map[string]any{}, "old-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := SourceMetadata{
+		CommitHash:      oldSnapshot.CommitHash,
+		ShortCommitHash: oldSnapshot.ShortCommitHash,
+		SourceRef:       "same-commit-v2.orq",
+		SourceGraphHash: "same-commit-v2-graph",
+		SourceGraph:     []workflow.SourceGraphFile{{Ref: "same-commit-v2.orq", Hash: "same-commit-v2-source"}},
+	}
+	newSnapshot, err := service.PublishWorkflow(ctx, newDefinition, "same commit v2", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newSnapshot.CommitHash != oldSnapshot.CommitHash || newSnapshot.SnapshotID == oldSnapshot.SnapshotID {
+		t.Fatalf("expected shared commit with distinct snapshots: old=%+v new=%+v", oldSnapshot, newSnapshot)
+	}
+	newRequest, err := service.CreateRequest(ctx, map[string]any{}, "new-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := service.AdvanceRequest(ctx, oldRequest.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	oldAfterAdvance, err := service.GetRequest(ctx, oldRequest.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldAfterAdvance.WorkflowSnapshotID != oldSnapshot.SnapshotID || oldAfterAdvance.ActiveExecutions[0].BlockID != "old-service" {
+		t.Fatalf("old request should stay pinned to original snapshot, got %+v", oldAfterAdvance)
+	}
+	if err := service.AdvanceRequest(ctx, newRequest.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	newAfterAdvance, err := service.GetRequest(ctx, newRequest.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newAfterAdvance.WorkflowSnapshotID != newSnapshot.SnapshotID || newAfterAdvance.ActiveExecutions[0].BlockID != "new-service" {
+		t.Fatalf("new request should pin active snapshot, got %+v", newAfterAdvance)
 	}
 }
 
@@ -469,7 +564,7 @@ func TestTopicUsagesReportsDeprecatedAndPinnedActiveRequests(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	repo.snapshots[repo.activeCommit] = mustSnapshotWithSource(t, repo.snapshots[repo.activeCommit], `syntax = "orq/v1";
+	repo.snapshots[repo.activeSnapshotID] = mustSnapshotWithSource(t, repo.snapshots[repo.activeSnapshotID], `syntax = "orq/v1";
 package demo.orders.v1;
 
 command ApproveOrder {

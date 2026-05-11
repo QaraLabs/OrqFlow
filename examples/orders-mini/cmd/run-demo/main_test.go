@@ -79,6 +79,14 @@ func TestConfigHelpersUseEnvironmentFallbacks(t *testing.T) {
 	if cfg.API != "http://example.test" || cfg.Poll != 250*time.Millisecond || cfg.Timeout != 30*time.Second {
 		t.Fatalf("unexpected config from env: %+v", cfg)
 	}
+	t.Setenv("ORQFLOW_URL", "http://url.example.test")
+	cfg = loadConfigFromEnv()
+	if cfg.API != "http://url.example.test" {
+		t.Fatalf("expected ORQFLOW_URL to take precedence, got %+v", cfg)
+	}
+	if got := firstEnv("fallback", "MISSING_ONE", "ORQFLOW_API"); got != "http://example.test" {
+		t.Fatalf("unexpected firstEnv fallback %q", got)
+	}
 	if got := getenv("MISSING_ENV", "fallback"); got != "fallback" {
 		t.Fatalf("unexpected getenv fallback %q", got)
 	}

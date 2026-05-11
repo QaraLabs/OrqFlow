@@ -10,25 +10,25 @@ import (
 
 func writeError(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
-	body := APIError{Error: ErrorBody{Code: "internal_error", Message: err.Error()}}
+	body := APIError{Error: ErrorBody{Code: ErrorCodeInternalError, Message: err.Error()}}
 	switch {
 	case errors.Is(err, appruntime.ErrNoActiveWorkflow):
 		status = http.StatusConflict
-		body.Error = ErrorBody{Code: "no_active_workflow", Message: err.Error()}
+		body.Error = ErrorBody{Code: ErrorCodeNoActiveWorkflow, Message: err.Error()}
 	case errors.Is(err, appruntime.ErrNotFound):
 		status = http.StatusNotFound
-		body.Error = ErrorBody{Code: "not_found", Message: err.Error()}
+		body.Error = ErrorBody{Code: ErrorCodeNotFound, Message: err.Error()}
 	case errors.Is(err, appruntime.ErrConflict):
 		status = http.StatusConflict
-		body.Error = ErrorBody{Code: "conflict", Message: err.Error()}
+		body.Error = ErrorBody{Code: ErrorCodeConflict, Message: err.Error()}
 	case errors.Is(err, appruntime.ErrInvalidOperator), errors.Is(err, appruntime.ErrInvalidReceiveState):
 		status = http.StatusBadRequest
-		body.Error = ErrorBody{Code: "invalid_request", Message: err.Error()}
+		body.Error = ErrorBody{Code: ErrorCodeInvalidRequest, Message: err.Error()}
 	default:
 		var validation workflow.ValidationErrors
 		if errors.As(err, &validation) {
 			status = http.StatusBadRequest
-			body.Error = ErrorBody{Code: "validation_failed", Message: validation.Error()}
+			body.Error = ErrorBody{Code: ErrorCodeValidationFailed, Message: validation.Error()}
 		}
 	}
 	writeJSON(w, status, body)

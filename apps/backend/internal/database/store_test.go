@@ -39,6 +39,7 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	status := workflow.RuntimeStatus{
 		ObservedAt:      time.Now().UTC(),
 		Healthy:         true,
+		SnapshotID:      snapshot.SnapshotID,
 		CommitHash:      "abc12345",
 		ShortCommitHash: "abc12345",
 		SourceRef:       "workflow.orq",
@@ -62,6 +63,7 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	request := workflow.Request{
 		RequestID:               "req-1",
 		WorkflowName:            "StoreFlow",
+		WorkflowSnapshotID:      snapshot.SnapshotID,
 		WorkflowCommitHash:      "abc12345",
 		WorkflowShortCommitHash: "abc12345",
 		WorkflowSourceRef:       "workflow.orq",
@@ -120,6 +122,7 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	}
 
 	snapshot2 := storeTestSnapshot("def67890", 2)
+	status.SnapshotID = snapshot2.SnapshotID
 	status.CommitHash = snapshot2.CommitHash
 	status.ShortCommitHash = snapshot2.ShortCommitHash
 	if err := store.PublishSnapshot(ctx, snapshot2, status); err != nil {
@@ -132,6 +135,48 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	if _, err := store.WorkflowSnapshot(ctx, "missing"); err != workflow.ErrNotFound {
 		t.Fatalf("expected missing snapshot to map to ErrNotFound, got %v", err)
 	}
+	sameCommitSnapshot := storeTestSnapshot("def67890", 3)
+	sameCommitSnapshot.SnapshotID = "same-commit-other-graph"
+	sameCommitSnapshot.SourceGraphHash = sameCommitSnapshot.SnapshotID
+	sameCommitSnapshot.SourceGraph = []workflow.SourceGraphFile{{Ref: "other.orq", Hash: "other-source"}}
+	sameCommitSnapshot.SourceRef = "other.orq"
+	status.SnapshotID = sameCommitSnapshot.SnapshotID
+	if err := store.PublishDeployment(ctx, sameCommitSnapshot, status, workflow.WorkflowDeployment{
+		DeploymentID: "deployment-dup",
+		Status:       workflow.WorkflowDeploymentStatusActive,
+		SnapshotID:   sameCommitSnapshot.SnapshotID,
+		Source:       workflow.DeploymentSource{Type: "git", CommitHash: sameCommitSnapshot.CommitHash, ShortCommitHash: sameCommitSnapshot.ShortCommitHash, Path: "other.orq"},
+		Snapshot:     sameCommitSnapshot,
+		CreatedAt:    time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if loadedSameCommit, err := store.WorkflowSnapshot(ctx, sameCommitSnapshot.SnapshotID); err != nil || loadedSameCommit.CommitHash != snapshot2.CommitHash || loadedSameCommit.SourceRef != "other.orq" {
+		t.Fatalf("same commit snapshots should coexist, snapshot=%+v err=%v", loadedSameCommit, err)
+	}
+	failedSnapshot := storeTestSnapshot("fail67890", 4)
+	failedSnapshot.SnapshotID = "failed-graph"
+	failedSnapshot.SourceGraphHash = failedSnapshot.SnapshotID
+	status.SnapshotID = failedSnapshot.SnapshotID
+	status.CommitHash = failedSnapshot.CommitHash
+	status.ShortCommitHash = failedSnapshot.ShortCommitHash
+	if err := store.PublishDeployment(ctx, failedSnapshot, status, workflow.WorkflowDeployment{
+		DeploymentID: "deployment-dup",
+		Status:       workflow.WorkflowDeploymentStatusActive,
+		SnapshotID:   failedSnapshot.SnapshotID,
+		Source:       workflow.DeploymentSource{Type: "git", CommitHash: failedSnapshot.CommitHash, ShortCommitHash: failedSnapshot.ShortCommitHash, Path: "failed.orq"},
+		Snapshot:     failedSnapshot,
+		CreatedAt:    time.Now().UTC(),
+	}); err == nil {
+		t.Fatal("expected duplicate deployment insert to fail")
+	}
+	active, err = store.ActiveSnapshot(ctx)
+	if err != nil || active.SnapshotID != sameCommitSnapshot.SnapshotID {
+		t.Fatalf("failed deployment should not switch active snapshot: snapshot=%+v err=%v", active, err)
+	}
+	status.SnapshotID = active.SnapshotID
+	status.CommitHash = active.CommitHash
+	status.ShortCommitHash = active.ShortCommitHash
 	status.Healthy = false
 	status.LastError = "deploy failed"
 	if err := store.UpdateRuntimeStatus(ctx, status); err != nil {
@@ -140,6 +185,65 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	loadedStatus, err := store.RuntimeStatus(ctx)
 	if err != nil || loadedStatus.LastError != "deploy failed" {
 		t.Fatalf("unexpected runtime status: status=%+v err=%v", loadedStatus, err)
+	}
+}
+
+func TestPostgresStoreCreatesQueryIndexes(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, postgresTestConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	rows, err := store.pool.Query(ctx, `
+SELECT indexname
+FROM pg_indexes
+WHERE schemaname = current_schema()
+  AND tablename IN ('requests', 'request_events', 'workflow_snapshots', 'workflow_deployments')
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+
+	indexes := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		indexes[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{
+		"idx_requests_updated_at",
+		"idx_requests_active_updated_at",
+		"idx_request_events_request_id_occurred_at",
+		"idx_request_events_occurred_at",
+		"idx_workflow_snapshots_commit_hash",
+		"idx_workflow_snapshots_source_graph_hash_revision",
+	} {
+		if !indexes[name] {
+			t.Fatalf("expected migration to create index %s", name)
+		}
+	}
+	for _, name := range []string{
+		"idx_requests_status_updated_at",
+		"idx_requests_workflow_snapshot_id",
+		"idx_requests_workflow_commit_hash",
+		"idx_workflow_deployments_created_at",
+	} {
+		if indexes[name] {
+			t.Fatalf("migration should not create unreferenced index %s", name)
+		}
 	}
 }
 
@@ -178,6 +282,7 @@ func postgresTestConfig(t *testing.T) config.Config {
 func storeTestSnapshot(commitHash string, revision int) workflow.WorkflowSnapshot {
 	now := time.Now().UTC()
 	return workflow.WorkflowSnapshot{
+		SnapshotID:      commitHash + "-graph",
 		CommitHash:      commitHash,
 		ShortCommitHash: commitHash,
 		SourceRef:       "workflow.orq",

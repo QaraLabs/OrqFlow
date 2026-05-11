@@ -3,6 +3,7 @@ package workflow
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDefinitionHelpersEventsAndErrors(t *testing.T) {
@@ -17,9 +18,13 @@ func TestDefinitionHelpersEventsAndErrors(t *testing.T) {
 		t.Fatalf("unexpected block map: %+v", got)
 	}
 
-	event := NewEvent("req-1", "exec-1", "step_completed", "done", map[string]any{"ok": true}, "corr-1")
+	occurredAt := time.Date(2026, 5, 11, 10, 0, 0, 0, time.UTC)
+	event := NewEventAt("req-1", "exec-1", EventTypeStepCompleted, "done", map[string]any{"ok": true}, "corr-1", occurredAt)
 	if event.EventID == "" || event.RequestID != "req-1" || event.ExecutionID != "exec-1" || event.Correlation != "corr-1" || event.OccurredAt.IsZero() {
 		t.Fatalf("unexpected event: %+v", event)
+	}
+	if event.Type != string(EventTypeStepCompleted) || !event.OccurredAt.Equal(occurredAt) {
+		t.Fatalf("unexpected event contract: %+v", event)
 	}
 
 	validation := ValidationErrors{Issues: []ValidationIssue{{Message: "bad payload"}}}

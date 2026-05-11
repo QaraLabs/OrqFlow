@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildFlowTokens, buildWorkflowCommitOptions } from "./console-page";
+import { buildFlowTokens, buildWorkflowCommitOptions } from "./operator-state";
 import type { Request, RuntimeSummary } from "./types";
 
 const baseRequest: Request = {
@@ -103,6 +103,23 @@ describe("operator console helpers", () => {
         attempts: 1,
       }),
     ]);
+  });
+
+  it("does not treat unowned running status as live", () => {
+    expect(
+      buildFlowTokens([
+        {
+          ...baseRequest,
+          blocks: {
+            service: {
+              blockId: "service",
+              status: "running" as never,
+            },
+          },
+          activeExecutions: [],
+        },
+      ]),
+    ).toEqual([]);
   });
 
   it("sorts workflow commits with the latest first", () => {

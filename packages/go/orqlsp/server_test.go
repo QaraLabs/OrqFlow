@@ -3,9 +3,14 @@ package orqlsp
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
 
 func TestAnalyzeReportsKeywordTypo(t *testing.T) {
@@ -156,6 +161,107 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestDefinitionResolvesEverySupportedReferenceKind(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+type UUID = string;
+
+entity Customer {
+  id: UUID = 1;
+}
+
+enum OrderStatus {
+  ORDER_STATUS_PENDING = 1;
+}
+
+event OrderCreated {
+  customer: Customer = 1;
+}
+
+command CreateOrder {
+  id: UUID = 1;
+  customer: Customer = 2;
+  status: OrderStatus = 3;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+  emits OrderCreated;
+}
+
+receiver ApproveOrderReceiver {
+  accepts CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  task start -> validate;
+  step validate = ValidateOrder -> approval;
+  receive approval = ApproveOrderReceiver -> wait;
+  timer wait = 1s -> review;
+  task review -> route_order;
+  exclusive route_order {
+    default -> reprice;
+  }
+  loop reprice {
+    repeat when status == "retry" -> validate;
+    exit default -> finish_route;
+  }
+  if finish_route when status != "" {
+    -> done;
+    default -> reject;
+  }
+  kill reject;
+  finish done;
+}
+
+layout CreateOrderFlow {
+  block start at 0,0;
+}
+`
+	for _, tt := range []struct {
+		name        string
+		linePattern string
+		word        string
+		wantLine    int
+	}{
+		{name: "type alias", linePattern: "id: UUID", word: "UUID", wantLine: 3},
+		{name: "entity", linePattern: "customer: Customer", word: "Customer", wantLine: 5},
+		{name: "enum", linePattern: "status: OrderStatus", word: "OrderStatus", wantLine: 9},
+		{name: "event", linePattern: "emits OrderCreated", word: "OrderCreated", wantLine: 13},
+		{name: "command", linePattern: "accepts CreateOrder", word: "CreateOrder", wantLine: 17},
+		{name: "receiver entry", linePattern: "receive CreateOrderReceiver", word: "CreateOrderReceiver", wantLine: 23},
+		{name: "receiver wait", linePattern: "ApproveOrderReceiver ->", word: "ApproveOrderReceiver", wantLine: 28},
+		{name: "cube", linePattern: "ValidateOrder ->", word: "ValidateOrder", wantLine: 32},
+		{name: "flow from layout", linePattern: "layout CreateOrderFlow", word: "CreateOrderFlow", wantLine: 37},
+		{name: "step block", linePattern: "-> validate", word: "validate", wantLine: 40},
+		{name: "receive block", linePattern: "-> approval", word: "approval", wantLine: 41},
+		{name: "timer block", linePattern: "-> wait", word: "wait", wantLine: 42},
+		{name: "task block", linePattern: "-> review", word: "review", wantLine: 43},
+		{name: "exclusive block", linePattern: "-> route_order", word: "route_order", wantLine: 44},
+		{name: "loop block", linePattern: "-> reprice", word: "reprice", wantLine: 47},
+		{name: "if block", linePattern: "-> finish_route", word: "finish_route", wantLine: 51},
+		{name: "kill block", linePattern: "-> reject", word: "reject", wantLine: 55},
+		{name: "finish block", linePattern: "-> done", word: "done", wantLine: 56},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, tt.linePattern, tt.word))
+			if location == nil {
+				t.Fatal("expected definition location")
+			}
+			if location.Range.Start.Line != tt.wantLine {
+				t.Fatalf("unexpected definition for %s: %+v", tt.word, location.Range)
+			}
+		})
+	}
+}
+
 func TestDefinitionResolvesIfGatewayBlock(t *testing.T) {
 	text := `syntax = "orq/v1"
 package demo.orders.v1
@@ -185,6 +291,96 @@ flow CreateOrderFlow {
 	}
 	if location.Range.Start.Line != 13 {
 		t.Fatalf("expected if gateway definition, got %+v", location.Range)
+	}
+}
+
+func TestDefinitionIgnoresBracesInCommentsWhenIndexingCubeErrors(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+  // } comment brace must not close the cube
+  error CustomerNotFound;
+  // { comment brace must not reopen the cube
+  on_error CustomerNotFound -> reject_order;
+}
+`
+	location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, "on_error CustomerNotFound", "CustomerNotFound"))
+	if location == nil {
+		t.Fatal("expected definition location")
+	}
+	if location.Range.Start.Line != 11 {
+		t.Fatalf("expected definition on error declaration line, got %+v", location.Range)
+	}
+}
+
+func TestDefinitionUsesUTF16PositionWithNonASCIIBeforeTarget(t *testing.T) {
+	text := `syntax = "orq/v1"
+package demo.orders.v1
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+command CreateOrder {
+  id: string = 1
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  exclusive finish_route {
+    when label == "Заказ принят" -> done
+    default -> reject
+  }
+  finish done
+  kill reject
+}
+`
+	location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, `label == "Заказ принят"`, "done"))
+	if location == nil {
+		t.Fatal("expected definition location")
+	}
+	if location.Range.Start.Line != 17 || location.Range.Start.Character != 9 {
+		t.Fatalf("expected finish block range in UTF-16 coordinates, got %+v", location.Range)
+	}
+}
+
+func TestAnalyzeReportsUTF16DiagnosticRanges(t *testing.T) {
+	text := "syntax = \"orq/v1\";\npackage demo.orders.v1;\n\n  Привет reciever Bad {\n}\n"
+	diagnostics := Analyze(text)
+	if len(diagnostics) == 0 {
+		t.Fatal("expected diagnostics")
+	}
+	last := diagnostics[len(diagnostics)-1]
+	if last.Range.Start.Line != 3 || last.Range.End.Character != len([]rune("  Привет reciever Bad {")) {
+		t.Fatalf("expected parser diagnostic range in UTF-16 coordinates, got %+v", last.Range)
+	}
+}
+
+func TestTextMateGrammarKeywordsMatchContractMetadata(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "editors", "vscode", "orqflow-syntax", "syntaxes", "orq.tmLanguage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var grammar any
+	if err := json.Unmarshal(raw, &grammar); err != nil {
+		t.Fatal(err)
+	}
+	var matches []string
+	collectTextMateMatches(grammar, &matches)
+	for _, keyword := range orqcontract.DSLKeywords() {
+		if !textMateMatchesKeyword(matches, keyword) {
+			t.Fatalf("TextMate grammar is missing DSL keyword %q", keyword)
+		}
+	}
+	if textMateMatchesKeyword(matches, "uses") {
+		t.Fatal("TextMate grammar should not include removed keyword uses")
 	}
 }
 
@@ -265,6 +461,7 @@ func lspMessage(payload string) string {
 
 func positionOf(t *testing.T, text string, linePattern string, word string) Position {
 	t.Helper()
+	index := newDocumentIndex(text)
 	for line, raw := range strings.Split(text, "\n") {
 		if !strings.Contains(raw, linePattern) {
 			continue
@@ -273,8 +470,34 @@ func positionOf(t *testing.T, text string, linePattern string, word string) Posi
 		if character < 0 {
 			t.Fatalf("word %q not found in line %q", word, raw)
 		}
-		return Position{Line: line, Character: character}
+		return Position{Line: line, Character: index.Lines[line].utf16Offset(character)}
 	}
 	t.Fatalf("line pattern %q not found", linePattern)
 	return Position{}
+}
+
+func collectTextMateMatches(node any, matches *[]string) {
+	switch value := node.(type) {
+	case map[string]any:
+		if match, ok := value["match"].(string); ok {
+			*matches = append(*matches, match)
+		}
+		for _, child := range value {
+			collectTextMateMatches(child, matches)
+		}
+	case []any:
+		for _, child := range value {
+			collectTextMateMatches(child, matches)
+		}
+	}
+}
+
+func textMateMatchesKeyword(matches []string, keyword string) bool {
+	pattern := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(keyword) + `([^A-Za-z0-9_]|$)`)
+	for _, match := range matches {
+		if pattern.MatchString(match) {
+			return true
+		}
+	}
+	return false
 }

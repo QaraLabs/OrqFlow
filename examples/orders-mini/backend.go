@@ -85,11 +85,11 @@ func handleService(w http.ResponseWriter, r *http.Request) {
 	var output map[string]any
 	switch topic {
 	case "validate-order", "validate-order-v2":
-		output = createOrderOutput(input.Context)
+		output = createOrderOutput(input.Input)
 	case "price-order":
 		output = map[string]any{
 			"id":          localOrderID.String(),
-			"customer_id": input.Context["customer_id"],
+			"customer_id": input.Input["customer_id"],
 			"status":      "pending",
 			"total":       "100.00",
 		}

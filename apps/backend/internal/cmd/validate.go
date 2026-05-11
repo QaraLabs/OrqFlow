@@ -16,6 +16,7 @@ func newValidateCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Validate a workflow .orq file",
+		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			definition, _, err := workflow.LoadDefinitionFile(workflowPath)
 			if err != nil {

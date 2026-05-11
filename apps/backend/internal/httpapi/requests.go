@@ -14,6 +14,7 @@ type OperatorActionInput struct {
 }
 
 type TeleportRequestInput struct {
+	TargetWorkflowSnapshotID string `json:"targetWorkflowSnapshotId,omitempty"`
 	TargetWorkflowCommitHash string `json:"targetWorkflowCommitHash,omitempty"`
 	TargetBlockID            string `json:"targetBlockId"`
 }

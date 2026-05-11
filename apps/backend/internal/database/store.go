@@ -120,7 +120,11 @@ func (s *Store) BootstrapEmpty(ctx context.Context, status workflow.RuntimeStatu
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	return s.queries.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: pgtype.Text{}, Status: encode(status)})
+	return s.queries.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+		ActiveSnapshotID: pgtype.Text{},
+		ActiveCommitHash: pgtype.Text{},
+		Status:           encode(status),
+	})
 }
 
 func (s *Store) ListRequests(ctx context.Context, includeCompleted bool) ([]workflow.Request, error) {
@@ -163,6 +167,7 @@ func (s *Store) CreateRequest(ctx context.Context, request workflow.Request, eve
 		if err := q.CreateRequest(ctx, dbgen.CreateRequestParams{
 			RequestID:               request.RequestID,
 			WorkflowName:            request.WorkflowName,
+			WorkflowSnapshotID:      request.WorkflowSnapshotID,
 			WorkflowCommitHash:      request.WorkflowCommitHash,
 			WorkflowShortCommitHash: request.WorkflowShortCommitHash,
 			WorkflowSourceRef:       request.WorkflowSourceRef,
@@ -187,6 +192,7 @@ func (s *Store) UpdateRequest(ctx context.Context, request workflow.Request, eve
 		affected, err := q.UpdateRequest(ctx, dbgen.UpdateRequestParams{
 			RequestID:               request.RequestID,
 			WorkflowName:            request.WorkflowName,
+			WorkflowSnapshotID:      request.WorkflowSnapshotID,
 			WorkflowCommitHash:      request.WorkflowCommitHash,
 			WorkflowShortCommitHash: request.WorkflowShortCommitHash,
 			WorkflowSourceRef:       request.WorkflowSourceRef,
@@ -235,6 +241,7 @@ func (s *Store) ListRecentEvents(ctx context.Context, limit int) ([]workflow.Req
 func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowSnapshot, status workflow.RuntimeStatus) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
 		if err := q.CreateWorkflowSnapshot(ctx, dbgen.CreateWorkflowSnapshotParams{
+			SnapshotID:        snapshot.SnapshotID,
 			CommitHash:        snapshot.CommitHash,
 			ShortCommitHash:   snapshot.ShortCommitHash,
 			SourceRef:         snapshot.SourceRef,
@@ -250,26 +257,68 @@ func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowS
 		}); err != nil {
 			return err
 		}
-		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: pgtype.Text{String: snapshot.CommitHash, Valid: true}, Status: encode(status)})
+		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+			ActiveSnapshotID: pgtype.Text{String: snapshot.SnapshotID, Valid: true},
+			ActiveCommitHash: pgtype.Text{String: snapshot.CommitHash, Valid: true},
+			Status:           encode(status),
+		})
 	})
 }
 
-func (s *Store) CreateDeployment(ctx context.Context, deployment workflow.WorkflowDeployment) error {
-	return s.queries.CreateWorkflowDeployment(ctx, dbgen.CreateWorkflowDeploymentParams{
-		DeploymentID:       deployment.DeploymentID,
-		Status:             string(deployment.Status),
-		Source:             encode(deployment.Source),
-		Ci:                 encode(deployment.CI),
-		Actor:              deployment.Actor,
-		CommitHash:         deployment.Source.CommitHash,
-		WorkflowPath:       deployment.Source.Path,
-		SnapshotCommitHash: deployment.Snapshot.CommitHash,
-		CreatedAt:          pgtype.Timestamp{Time: deployment.CreatedAt, Valid: true},
+func (s *Store) PublishDeployment(ctx context.Context, snapshot workflow.WorkflowSnapshot, status workflow.RuntimeStatus, deployment workflow.WorkflowDeployment) error {
+	return s.withTx(ctx, func(q *dbgen.Queries) error {
+		if err := q.CreateWorkflowSnapshot(ctx, dbgen.CreateWorkflowSnapshotParams{
+			SnapshotID:        snapshot.SnapshotID,
+			CommitHash:        snapshot.CommitHash,
+			ShortCommitHash:   snapshot.ShortCommitHash,
+			SourceRef:         snapshot.SourceRef,
+			SourceGraphHash:   snapshot.SourceGraphHash,
+			SourceGraph:       encode(snapshot.SourceGraph),
+			Revision:          int32(snapshot.Revision),
+			Lifecycle:         string(snapshot.Lifecycle),
+			Definition:        encode(snapshot.Definition),
+			SourceContract:    snapshot.SourceContract,
+			Validation:        encode(snapshot.ValidationIssues),
+			PublishedAt:       pgtype.Timestamp{Time: snapshot.PublishedAt, Valid: true},
+			ContractUpdatedAt: pgtype.Timestamp{Time: snapshot.LastContractUpdatedAt, Valid: true},
+		}); err != nil {
+			return err
+		}
+		if err := q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+			ActiveSnapshotID: pgtype.Text{String: snapshot.SnapshotID, Valid: true},
+			ActiveCommitHash: pgtype.Text{String: snapshot.CommitHash, Valid: true},
+			Status:           encode(status),
+		}); err != nil {
+			return err
+		}
+		return q.CreateWorkflowDeployment(ctx, dbgen.CreateWorkflowDeploymentParams{
+			DeploymentID:       deployment.DeploymentID,
+			Status:             string(deployment.Status),
+			SnapshotID:         snapshot.SnapshotID,
+			Source:             encode(deployment.Source),
+			Ci:                 encode(deployment.CI),
+			Actor:              deployment.Actor,
+			CommitHash:         deployment.Source.CommitHash,
+			WorkflowPath:       deployment.Source.Path,
+			SnapshotCommitHash: snapshot.CommitHash,
+			CreatedAt:          pgtype.Timestamp{Time: deployment.CreatedAt, Valid: true},
+		})
 	})
 }
 
-func (s *Store) WorkflowSnapshot(ctx context.Context, commitHash string) (workflow.WorkflowSnapshot, error) {
-	return s.getSnapshot(ctx, commitHash)
+func (s *Store) WorkflowSnapshot(ctx context.Context, snapshotID string) (workflow.WorkflowSnapshot, error) {
+	return s.getSnapshot(ctx, snapshotID)
+}
+
+func (s *Store) WorkflowSnapshotByCommitHash(ctx context.Context, commitHash string) (workflow.WorkflowSnapshot, error) {
+	row, err := s.queries.GetWorkflowSnapshotByCommitHash(ctx, commitHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.WorkflowSnapshot{}, workflow.ErrNotFound
+	}
+	if err != nil {
+		return workflow.WorkflowSnapshot{}, err
+	}
+	return decodeSnapshot(row)
 }
 
 func (s *Store) LatestSnapshotRevision(ctx context.Context, sourceGraphHash string) (int, error) {
@@ -278,29 +327,33 @@ func (s *Store) LatestSnapshotRevision(ctx context.Context, sourceGraphHash stri
 }
 
 func (s *Store) ActiveSnapshot(ctx context.Context) (workflow.WorkflowSnapshot, error) {
-	commitHash, err := s.queries.ActiveCommitHash(ctx)
+	snapshotID, err := s.queries.ActiveSnapshotID(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.WorkflowSnapshot{}, workflow.ErrNoActiveWorkflow
 	}
 	if err != nil {
 		return workflow.WorkflowSnapshot{}, err
 	}
-	if !commitHash.Valid || commitHash.String == "" {
+	if !snapshotID.Valid || snapshotID.String == "" {
 		return workflow.WorkflowSnapshot{}, workflow.ErrNoActiveWorkflow
 	}
-	return s.getSnapshot(ctx, commitHash.String)
+	return s.getSnapshot(ctx, snapshotID.String)
 }
 
 func (s *Store) UpdateRuntimeStatus(ctx context.Context, status workflow.RuntimeStatus) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
-		commitHash, err := q.ActiveCommitHash(ctx)
+		snapshotID, err := q.ActiveSnapshotID(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return workflow.ErrNoActiveWorkflow
 		}
 		if err != nil {
 			return err
 		}
-		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{ActiveCommitHash: commitHash, Status: encode(status)})
+		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+			ActiveSnapshotID: snapshotID,
+			ActiveCommitHash: pgtype.Text{String: status.CommitHash, Valid: status.CommitHash != ""},
+			Status:           encode(status),
+		})
 	})
 }
 
@@ -319,8 +372,8 @@ func (s *Store) RuntimeStatus(ctx context.Context) (workflow.RuntimeStatus, erro
 	return status, nil
 }
 
-func (s *Store) getSnapshot(ctx context.Context, commitHash string) (workflow.WorkflowSnapshot, error) {
-	row, err := s.queries.GetWorkflowSnapshot(ctx, commitHash)
+func (s *Store) getSnapshot(ctx context.Context, snapshotID string) (workflow.WorkflowSnapshot, error) {
+	row, err := s.queries.GetWorkflowSnapshot(ctx, snapshotID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.WorkflowSnapshot{}, workflow.ErrNotFound
 	}
@@ -364,6 +417,7 @@ func decodeRequest(row dbgen.Request) (workflow.Request, error) {
 	request := workflow.Request{
 		RequestID:               row.RequestID,
 		WorkflowName:            row.WorkflowName,
+		WorkflowSnapshotID:      row.WorkflowSnapshotID,
 		WorkflowCommitHash:      row.WorkflowCommitHash,
 		WorkflowShortCommitHash: row.WorkflowShortCommitHash,
 		WorkflowSourceRef:       row.WorkflowSourceRef,
@@ -416,6 +470,7 @@ func decodeEvents(rows []dbgen.RequestEvent) ([]workflow.RequestEvent, error) {
 
 func decodeSnapshot(row dbgen.WorkflowSnapshot) (workflow.WorkflowSnapshot, error) {
 	snapshot := workflow.WorkflowSnapshot{
+		SnapshotID:            row.SnapshotID,
 		CommitHash:            row.CommitHash,
 		ShortCommitHash:       row.ShortCommitHash,
 		SourceRef:             row.SourceRef,

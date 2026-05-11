@@ -375,20 +375,20 @@ func TestValidateDefinitionAcceptsExplicitLoopAndRejectsUnsafeCycles(t *testing.
 	}
 }
 
-func TestValidateDefinitionReportsLoopShapeIssues(t *testing.T) {
+func TestValidateDefinitionLeavesGatewayShapeRulesToContractValidation(t *testing.T) {
 	issues := ValidateDefinition(WorkflowDefinition{Name: "demo", Blocks: []BlockSpec{
 		{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "loop")}},
 		{ID: "loop", Kind: BlockKindLoopGateway, Outgoing: []FlowEdgeSpec{
-			{ID: "loop->start", From: "loop", To: "start", LoopRole: LoopRoleRepeat},
-			{ID: "loop->done", From: "loop", To: "done", LoopRole: "unknown", IsDefault: true},
-			{ID: "loop->done-2", From: "loop", To: "done", LoopRole: LoopRoleExit, IsDefault: true},
+			{ID: "loop->start", From: "loop", To: "start"},
+			{ID: "loop->done", From: "loop", To: "done"},
 		}},
 		{ID: "done", Kind: BlockKindFinish},
 	}})
 	for _, issueType := range []string{"missing_loop_route_condition", "invalid_loop_route_role", "invalid_loop_default_route_count"} {
 		if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool { return issue.Type == issueType }) {
-			t.Fatalf("expected issue %q in %+v", issueType, issues)
+			continue
 		}
+		t.Fatalf("workflow validation should not report DSL route shape issue %q in %+v", issueType, issues)
 	}
 }
 
@@ -534,6 +534,119 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestDefinitionFromContractSupportsQualifiedImportedNames(t *testing.T) {
+	definition, err := DefinitionFromContract(&orqcontract.Document{
+		Syntax:  "orq/v1",
+		Package: "demo.orders.v1",
+		Structs: []orqcontract.Struct{
+			{Kind: orqcontract.StructCommand, Name: "shared.CreateOrder", Fields: []orqcontract.Field{{Name: "id", Type: orqcontract.TypeRef{Name: "string"}, Tag: 1}}},
+		},
+		Receivers: []orqcontract.Receiver{
+			{Name: "shared.CreateOrderReceiver", Accepts: "shared.CreateOrder"},
+			{Name: "shared.ApproveOrderReceiver", Accepts: "shared.CreateOrder"},
+		},
+		Cubes: []orqcontract.Cube{
+			{Name: "shared.ValidateOrder", Input: "shared.CreateOrder", Output: "shared.CreateOrder"},
+		},
+		Flows: []orqcontract.Flow{{
+			Name:     "CreateOrderFlow",
+			Receiver: "shared.CreateOrderReceiver",
+			Steps: []orqcontract.FlowStep{
+				{Name: "validate", Kind: orqcontract.FlowStepKindService, Cube: "shared.ValidateOrder", Next: "approval"},
+				{Name: "approval", Kind: orqcontract.FlowStepKindReceive, Receiver: "shared.ApproveOrderReceiver"},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := definition.BlockMap()
+	if got := blocks["validate"]; got.Topic != "shared-validate-order" || got.Title != "shared.ValidateOrder" {
+		t.Fatalf("unexpected qualified cube block: %+v", got)
+	}
+	if got := blocks["approval"]; got.Topic != "shared-approve-order-receiver" || got.Title != "shared.ApproveOrderReceiver" {
+		t.Fatalf("unexpected qualified receiver block: %+v", got)
+	}
+}
+
+func TestDefinitionFromContractReportsUnresolvedQualifiedReferences(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  string
+		wantErr string
+	}{
+		{
+			name: "entry accepts unresolved imported struct",
+			source: `syntax = "orq/v1";
+package demo.orders.v1;
+import "shared.orq" shared;
+
+receiver CreateOrderReceiver {
+  accepts shared.CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+}
+`,
+			wantErr: "flow CreateOrderFlow entry receiver CreateOrderReceiver accepts references struct shared.CreateOrder that is not available in the resolved contract",
+		},
+		{
+			name: "service step references unresolved imported cube",
+			source: `syntax = "orq/v1";
+package demo.orders.v1;
+import "shared.orq" shared;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate = shared.ValidateOrder;
+}
+`,
+			wantErr: "step validate references cube shared.ValidateOrder that is not available in the resolved contract",
+		},
+		{
+			name: "receive step references unresolved imported receiver",
+			source: `syntax = "orq/v1";
+package demo.orders.v1;
+import "shared.orq" shared;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  receive approval = shared.ApproveOrderReceiver;
+}
+`,
+			wantErr: "receive approval references receiver shared.ApproveOrderReceiver that is not available in the resolved contract",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := LoadDefinitionBytes([]byte(tt.source), "workflow.orq")
+			if err == nil {
+				t.Fatal("expected unresolved reference error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %q, want substring %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestDefinitionHelpersCoverEmptyAndFormattingBranches(t *testing.T) {
 	if got := (WorkflowDefinition{}).StartBlock(); got.ID != "" {
 		t.Fatalf("expected empty start block, got %+v", got)
@@ -544,8 +657,8 @@ func TestDefinitionHelpersCoverEmptyAndFormattingBranches(t *testing.T) {
 	if titleFromID("validate_order-step") != "Validate Order Step" {
 		t.Fatalf("unexpected titleFromID result")
 	}
-	if kebab("HTTP/API.Validate_Order") != "h-t-t-p-a-p-i-validate-order" {
-		t.Fatalf("unexpected kebab result")
+	if orqcontract.KebabName("HTTP/API.Validate_Order") != "h-t-t-p-a-p-i-validate-order" {
+		t.Fatalf("unexpected KebabName result")
 	}
 	if got := retryFromContract(nil); got != nil {
 		t.Fatalf("expected nil retry, got %+v", got)
@@ -642,9 +755,22 @@ func TestValidateDefinitionReportsShapeIssuesBeforeGraphWalk(t *testing.T) {
 		{ID: "receive", Kind: BlockKindReceive},
 		{ID: "service", Kind: BlockKindService},
 	}})
-	for _, issueType := range []string{"missing_block_id", "invalid_start_count", "terminal_has_outgoing", "missing_duration", "invalid_duration", "invalid_retry_backoff", "invalid_retry", "missing_route_condition", "invalid_default_route_count", "invalid_kind", "missing_topic", "duplicate_block_id"} {
+	for _, issueType := range []string{"missing_block_id", "invalid_start_count", "terminal_has_outgoing", "missing_duration", "invalid_duration", "invalid_retry_backoff", "invalid_retry", "invalid_kind", "missing_topic", "duplicate_block_id"} {
 		if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool { return issue.Type == issueType }) {
 			t.Fatalf("expected issue %q in %+v", issueType, issues)
+		}
+	}
+}
+
+func TestValidateRuntimeGraphReportsGraphOnlyIssues(t *testing.T) {
+	issues := ValidateRuntimeGraph(WorkflowDefinition{Name: "demo", Blocks: []BlockSpec{
+		{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{{ID: "dup", From: "wrong", To: "missing"}}},
+		{ID: "finish", Kind: BlockKindFinish, Outgoing: []FlowEdgeSpec{edge("finish", "start")}},
+		{ID: "orphan", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{{ID: "dup", From: "orphan", To: "finish"}}},
+	}})
+	for _, issueType := range []string{"terminal_has_outgoing", "missing_edge_target", "invalid_edge_source", "duplicate_edge_id", "unreachable_block"} {
+		if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool { return issue.Type == issueType }) {
+			t.Fatalf("expected graph issue %q in %+v", issueType, issues)
 		}
 	}
 }

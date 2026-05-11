@@ -22,6 +22,7 @@ func newModelerCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "modeler",
 		Short: "Open the local workflow modeler for editing .orq layout",
+		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			resolved, projectRoot, err := resolveModelerWorkflow(workflowPath)
 			if err != nil {
@@ -69,7 +70,11 @@ func resolveModelerWorkflow(explicit string) (string, string, error) {
 		if err := ensureFile(abs); err != nil {
 			return "", "", err
 		}
-		return abs, filepath.Dir(abs), nil
+		root, err := gitOutputContext(context.Background(), filepath.Dir(abs), "rev-parse", "--show-toplevel")
+		if err != nil {
+			root = filepath.Dir(abs)
+		}
+		return abs, root, nil
 	}
 	cwd, err := os.Getwd()
 	if err != nil {

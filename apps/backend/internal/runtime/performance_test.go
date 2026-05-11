@@ -170,12 +170,12 @@ func (noopExecutor) Topics(definition WorkflowDefinition) []string {
 }
 
 type benchmarkRepo struct {
-	mu           sync.Mutex
-	activeCommit string
-	snapshots    map[string]WorkflowSnapshot
-	status       RuntimeStatus
-	requests     map[string]Request
-	events       []RequestEvent
+	mu               sync.Mutex
+	activeSnapshotID string
+	snapshots        map[string]WorkflowSnapshot
+	status           RuntimeStatus
+	requests         map[string]Request
+	events           []RequestEvent
 }
 
 func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRepo {
@@ -186,10 +186,10 @@ func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRe
 		tb.Fatal(err)
 	}
 	return &benchmarkRepo{
-		activeCommit: snapshot.CommitHash,
-		snapshots:    map[string]WorkflowSnapshot{snapshot.CommitHash: snapshot},
-		status:       RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, CommitHash: snapshot.CommitHash, ShortCommitHash: snapshot.ShortCommitHash, SourceRef: snapshot.SourceRef, SourceGraphHash: snapshot.SourceGraphHash},
-		requests:     map[string]Request{},
+		activeSnapshotID: snapshot.SnapshotID,
+		snapshots:        map[string]WorkflowSnapshot{snapshot.SnapshotID: snapshot},
+		status:           RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, SnapshotID: snapshot.SnapshotID, CommitHash: snapshot.CommitHash, ShortCommitHash: snapshot.ShortCommitHash, SourceRef: snapshot.SourceRef, SourceGraphHash: snapshot.SourceGraphHash},
+		requests:         map[string]Request{},
 	}
 }
 
@@ -268,32 +268,57 @@ func (r *benchmarkRepo) ListRecentEvents(_ context.Context, limit int) ([]Reques
 func (r *benchmarkRepo) PublishSnapshot(_ context.Context, snapshot WorkflowSnapshot, status RuntimeStatus) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.snapshots[snapshot.CommitHash] = snapshot
-	r.activeCommit = snapshot.CommitHash
+	r.snapshots[snapshot.SnapshotID] = snapshot
+	r.activeSnapshotID = snapshot.SnapshotID
 	r.status = status
 	return nil
 }
 
-func (r *benchmarkRepo) CreateDeployment(context.Context, WorkflowDeployment) error { return nil }
+func (r *benchmarkRepo) PublishDeployment(_ context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, _ WorkflowDeployment) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.snapshots[snapshot.SnapshotID] = snapshot
+	r.activeSnapshotID = snapshot.SnapshotID
+	r.status = status
+	return nil
+}
 
 func (r *benchmarkRepo) ActiveSnapshot(context.Context) (WorkflowSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	snapshot, ok := r.snapshots[r.activeCommit]
+	snapshot, ok := r.snapshots[r.activeSnapshotID]
 	if !ok {
 		return WorkflowSnapshot{}, ErrNotFound
 	}
 	return snapshot, nil
 }
 
-func (r *benchmarkRepo) WorkflowSnapshot(_ context.Context, commitHash string) (WorkflowSnapshot, error) {
+func (r *benchmarkRepo) WorkflowSnapshot(_ context.Context, snapshotID string) (WorkflowSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	snapshot, ok := r.snapshots[commitHash]
+	snapshot, ok := r.snapshots[snapshotID]
 	if !ok {
 		return WorkflowSnapshot{}, ErrNotFound
 	}
 	return snapshot, nil
+}
+
+func (r *benchmarkRepo) WorkflowSnapshotByCommitHash(_ context.Context, commitHash string) (WorkflowSnapshot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var latest WorkflowSnapshot
+	for _, snapshot := range r.snapshots {
+		if snapshot.CommitHash != commitHash {
+			continue
+		}
+		if latest.SnapshotID == "" || snapshot.PublishedAt.After(latest.PublishedAt) {
+			latest = snapshot
+		}
+	}
+	if latest.SnapshotID == "" {
+		return WorkflowSnapshot{}, ErrNotFound
+	}
+	return latest, nil
 }
 
 func (r *benchmarkRepo) LatestSnapshotRevision(_ context.Context, sourceGraphHash string) (int, error) {

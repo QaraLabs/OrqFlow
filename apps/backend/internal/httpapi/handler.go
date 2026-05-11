@@ -51,18 +51,18 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc("/readyz", h.readyz)
 	mux.HandleFunc("/metrics", h.metrics)
 	mux.HandleFunc("/api/v1/system/info", h.systemInfo)
-	mux.HandleFunc("/api/v1/openapi.json", h.openapi)
-	mux.HandleFunc("/api/v1/workflow", h.workflow)
-	mux.HandleFunc("/api/v1/deployments", h.deployments)
-	mux.HandleFunc("/api/v1/requests", h.requests)
-	mux.HandleFunc("/api/v1/requests/", h.requestByID)
-	mux.HandleFunc("/api/v1/operator/requests/search", h.operatorRequestsSearch)
-	mux.HandleFunc("/api/v1/operator/requests", h.operatorRequests)
-	mux.HandleFunc("/api/v1/operator/requests/", h.operatorRequestByID)
-	mux.HandleFunc("/api/v1/operator/runtime", h.operatorRuntime)
-	mux.HandleFunc("/api/v1/operator/topics", h.operatorTopics)
-	mux.HandleFunc("/api/v1/operator/stream", h.operatorStream)
-	mux.HandleFunc("/api/v1/operator/logs", h.operatorLogs)
+	mux.HandleFunc(routeOpenAPI, h.openapi)
+	mux.HandleFunc(routeWorkflow, h.workflow)
+	mux.HandleFunc(routeDeployments, h.deployments)
+	mux.HandleFunc(routeRequests, h.requests)
+	mux.HandleFunc(routeRequestsByID, h.requestByID)
+	mux.HandleFunc(routeOperatorRequestsSearch, h.operatorRequestsSearch)
+	mux.HandleFunc(routeOperatorRequests, h.operatorRequests)
+	mux.HandleFunc(routeOperatorRequestsByID, h.operatorRequestByID)
+	mux.HandleFunc(routeOperatorRuntime, h.operatorRuntime)
+	mux.HandleFunc(routeOperatorTopics, h.operatorTopics)
+	mux.HandleFunc(routeOperatorStream, h.operatorStream)
+	mux.HandleFunc(routeOperatorLogs, h.operatorLogs)
 	return withMetadata(mux)
 }
 
@@ -89,36 +89,27 @@ func (h *Handler) readyz(w http.ResponseWriter, r *http.Request) {
 		status = "degraded"
 	}
 
-	payload := map[string]any{
-		"status": status,
-		"store": map[string]any{
-			"ok": storeOK,
-		},
-		"activeWorkflow": map[string]any{
-			"ok": activeWorkflowOK,
-		},
-		"workflowStatus": map[string]any{
-			"ok":      statusKnown,
-			"healthy": statusHealthy,
-		},
+	payload := readinessResponse{
+		Status:         status,
+		Store:          readinessStore{OK: storeOK},
+		ActiveWorkflow: readinessActiveWorkflow{OK: activeWorkflowOK},
+		WorkflowStatus: readinessWorkflowStatus{OK: statusKnown, Healthy: statusHealthy},
 	}
 	if snapshotErr == nil {
-		payload["activeWorkflow"].(map[string]any)["commitHash"] = snapshot.CommitHash
-		payload["activeWorkflow"].(map[string]any)["shortCommitHash"] = snapshot.ShortCommitHash
+		payload.ActiveWorkflow.CommitHash = snapshot.CommitHash
+		payload.ActiveWorkflow.ShortCommitHash = snapshot.ShortCommitHash
 	} else {
-		payload["activeWorkflow"].(map[string]any)["error"] = snapshotErr.Error()
+		payload.ActiveWorkflow.Error = snapshotErr.Error()
 	}
 	if runtimeStatusErr == nil {
-		payload["workflowStatus"].(map[string]any)["commitHash"] = runtimeStatus.CommitHash
-		payload["workflowStatus"].(map[string]any)["shortCommitHash"] = runtimeStatus.ShortCommitHash
-		payload["workflowStatus"].(map[string]any)["sourceRef"] = runtimeStatus.SourceRef
-		payload["workflowStatus"].(map[string]any)["sourceGraphHash"] = runtimeStatus.SourceGraphHash
-		payload["workflowStatus"].(map[string]any)["observedAt"] = runtimeStatus.ObservedAt
-		if runtimeStatus.LastError != "" {
-			payload["workflowStatus"].(map[string]any)["lastError"] = runtimeStatus.LastError
-		}
+		payload.WorkflowStatus.CommitHash = runtimeStatus.CommitHash
+		payload.WorkflowStatus.ShortCommitHash = runtimeStatus.ShortCommitHash
+		payload.WorkflowStatus.SourceRef = runtimeStatus.SourceRef
+		payload.WorkflowStatus.SourceGraphHash = runtimeStatus.SourceGraphHash
+		payload.WorkflowStatus.ObservedAt = &runtimeStatus.ObservedAt
+		payload.WorkflowStatus.LastError = runtimeStatus.LastError
 	} else {
-		payload["workflowStatus"].(map[string]any)["error"] = runtimeStatusErr.Error()
+		payload.WorkflowStatus.Error = runtimeStatusErr.Error()
 	}
 
 	if ready {
@@ -138,13 +129,8 @@ func (h *Handler) systemInfo(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Handler) openapi(w http.ResponseWriter, r *http.Request) {
-	version, err := h.service.ActiveWorkflow(r.Context())
-	if err != nil {
-		if errors.Is(err, workflow.ErrNoActiveWorkflow) {
-			writeJSON(w, http.StatusNotFound, APIError{Error: ErrorBody{Code: "no_active_workflow", Message: err.Error()}})
-			return
-		}
-		writeError(w, err)
+	version, ok := h.activeWorkflowForRead(w, r)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, BuildOpenAPI(version))
@@ -155,13 +141,8 @@ func (h *Handler) workflow(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	version, err := h.service.ActiveWorkflow(r.Context())
-	if err != nil {
-		if errors.Is(err, workflow.ErrNoActiveWorkflow) {
-			writeJSON(w, http.StatusNotFound, APIError{Error: ErrorBody{Code: "no_active_workflow", Message: err.Error()}})
-			return
-		}
-		writeError(w, err)
+	version, ok := h.activeWorkflowForRead(w, r)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, version)
@@ -175,13 +156,12 @@ func (h *Handler) deployments(w http.ResponseWriter, r *http.Request) {
 	if h.deployToken != "" {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if token == "" || token != h.deployToken {
-			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: "unauthorized", Message: "deployment token is required"}})
+			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: ErrorCodeUnauthorized, Message: "deployment token is required"}})
 			return
 		}
 	}
-	var input workflow.CreateDeploymentInput
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_deployment", Message: "invalid deployment request body"}})
+	input, ok := decodeJSON[workflow.CreateDeploymentInput](w, r, ErrorCodeInvalidDeployment, "invalid deployment request body")
+	if !ok {
 		return
 	}
 	if !input.Activate {
@@ -191,7 +171,7 @@ func (h *Handler) deployments(w http.ResponseWriter, r *http.Request) {
 		input.Source.Type = "git"
 	}
 	if err := validateDeploymentSource(input.Source); err != nil {
-		writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_deployment", Message: err.Error()}})
+		badRequest(w, ErrorCodeInvalidDeployment, err.Error())
 		return
 	}
 	deployment, err := h.service.DeployWorkflow(r.Context(), input)
@@ -224,31 +204,16 @@ func validateDeploymentSource(source workflow.DeploymentSource) error {
 func (h *Handler) requests(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
-		var input CreateRequestInput
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid request body"}})
-			return
-		}
-		request, err := h.service.CreateRequest(r.Context(), input, correlationID(r.Context()))
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, request)
+		h.createRequest(w, r)
 	case http.MethodGet:
-		items, err := h.service.ListRequests(r.Context(), true)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, items)
+		h.listRequests(w, r)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
 func (h *Handler) requestByID(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1/requests/")
+	path := strings.TrimPrefix(r.URL.Path, routeRequestsByID)
 	parts := strings.Split(path, "/")
 	if len(parts) == 1 && r.Method == http.MethodGet {
 		request, err := h.service.GetRequest(r.Context(), parts[0])
@@ -259,10 +224,9 @@ func (h *Handler) requestByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, request)
 		return
 	}
-	if len(parts) == 5 && parts[1] == "executions" && parts[3] == "messages" && r.Method == http.MethodPost {
-		var input ReceiveMessageInput
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid receive payload"}})
+	if len(parts) == 5 && parts[1] == requestPathExecutions && parts[3] == requestPathMessages && r.Method == http.MethodPost {
+		input, ok := decodeJSON[ReceiveMessageInput](w, r, ErrorCodeInvalidRequest, "invalid receive payload")
+		if !ok {
 			return
 		}
 		request, err := h.service.HandleReceive(r.Context(), parts[0], parts[2], parts[4], input.Payload, correlationID(r.Context()))
@@ -279,28 +243,13 @@ func (h *Handler) requestByID(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) operatorRequests(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		items, err := h.service.ListRequests(r.Context(), true)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, items)
+		h.listRequests(w, r)
 	case http.MethodPost:
 		if !h.operatorCreateRequestsEnabled {
-			writeJSON(w, http.StatusForbidden, APIError{Error: ErrorBody{Code: "operator_create_disabled", Message: "operator request creation is disabled"}})
+			writeJSON(w, http.StatusForbidden, APIError{Error: ErrorBody{Code: ErrorCodeOperatorCreateDisabled, Message: "operator request creation is disabled"}})
 			return
 		}
-		var input CreateRequestInput
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid request body"}})
-			return
-		}
-		request, err := h.service.CreateRequest(r.Context(), input, correlationID(r.Context()))
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, request)
+		h.createRequest(w, r)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
@@ -329,7 +278,7 @@ func (h *Handler) operatorRequestsSearch(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) operatorRequestByID(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1/operator/requests/")
+	path := strings.TrimPrefix(r.URL.Path, routeOperatorRequestsByID)
 	parts := strings.Split(path, "/")
 	if len(parts) != 2 || r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusNotFound)
@@ -340,20 +289,22 @@ func (h *Handler) operatorRequestByID(w http.ResponseWriter, r *http.Request) {
 		err     error
 	)
 	switch parts[1] {
-	case "actions":
-		var input OperatorActionInput
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid operator action payload"}})
+	case operatorPathActions:
+		input, ok := decodeJSON[OperatorActionInput](w, r, ErrorCodeInvalidRequest, "invalid operator action payload")
+		if !ok {
 			return
 		}
 		request, err = h.service.ApplyOperatorAction(r.Context(), parts[0], appruntime.OperatorAction{Action: input.Action, ExpectedRevision: input.ExpectedRevision, ExecutionID: input.ExecutionID, BlockID: input.BlockID, CorrelationID: correlationID(r.Context())})
-	case "teleport":
-		var input TeleportRequestInput
-		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-			writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: "invalid_request", Message: "invalid teleport payload"}})
+	case operatorPathTeleport:
+		input, ok := decodeJSON[TeleportRequestInput](w, r, ErrorCodeInvalidRequest, "invalid teleport payload")
+		if !ok {
 			return
 		}
-		request, err = h.service.TeleportRequest(r.Context(), parts[0], appruntime.TeleportInput{TargetWorkflowCommitHash: input.TargetWorkflowCommitHash, TargetBlockID: input.TargetBlockID}, correlationID(r.Context()))
+		request, err = h.service.TeleportRequest(r.Context(), parts[0], appruntime.TeleportInput{
+			TargetWorkflowSnapshotID: input.TargetWorkflowSnapshotID,
+			TargetWorkflowCommitHash: input.TargetWorkflowCommitHash,
+			TargetBlockID:            input.TargetBlockID,
+		}, correlationID(r.Context()))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -411,6 +362,54 @@ func (h *Handler) operatorLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, h.service.RecentLogs())
+}
+
+func decodeJSON[T any](w http.ResponseWriter, r *http.Request, code APIErrorCode, message string) (T, bool) {
+	var input T
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		badRequest(w, code, message)
+		return input, false
+	}
+	return input, true
+}
+
+func badRequest(w http.ResponseWriter, code APIErrorCode, message string) {
+	writeJSON(w, http.StatusBadRequest, APIError{Error: ErrorBody{Code: code, Message: message}})
+}
+
+func (h *Handler) createRequest(w http.ResponseWriter, r *http.Request) {
+	input, ok := decodeJSON[CreateRequestInput](w, r, ErrorCodeInvalidRequest, "invalid request body")
+	if !ok {
+		return
+	}
+	request, err := h.service.CreateRequest(r.Context(), input, correlationID(r.Context()))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, request)
+}
+
+func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request) {
+	items, err := h.service.ListRequests(r.Context(), true)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (h *Handler) activeWorkflowForRead(w http.ResponseWriter, r *http.Request) (workflow.WorkflowSnapshot, bool) {
+	snapshot, err := h.service.ActiveWorkflow(r.Context())
+	if err != nil {
+		if errors.Is(err, workflow.ErrNoActiveWorkflow) {
+			writeJSON(w, http.StatusNotFound, APIError{Error: ErrorBody{Code: ErrorCodeNoActiveWorkflow, Message: err.Error()}})
+			return workflow.WorkflowSnapshot{}, false
+		}
+		writeError(w, err)
+		return workflow.WorkflowSnapshot{}, false
+	}
+	return snapshot, true
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

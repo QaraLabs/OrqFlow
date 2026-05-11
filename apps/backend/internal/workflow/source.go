@@ -19,6 +19,14 @@ type SourceMetadata struct {
 	SourceGraph     []SourceGraphFile
 }
 
+const (
+	SourcePrefixLocal = "local:"
+	SourcePrefixGraph = "graph:"
+	SourceRefLocal    = "local"
+
+	shortCommitLength = 8
+)
+
 func SourceMetadataForFile(path string, content []byte) SourceMetadata {
 	meta := SourceMetadataForContent(content)
 	meta.SourceRef = path
@@ -48,7 +56,7 @@ func SourceMetadataForFile(path string, content []byte) SourceMetadata {
 		return meta
 	}
 	meta.CommitHash = head
-	meta.ShortCommitHash = shortCommit(head)
+	meta.ShortCommitHash = ShortCommit(head)
 	meta.SourceRef = rel
 	return meta
 }
@@ -73,20 +81,21 @@ func SourceMetadataForResolvedFiles(path string, files []orqcontract.ResolvedFil
 	meta.SourceGraph = graph
 	meta.SourceGraphHash = graphHash
 	if len(files) > 1 {
-		meta.CommitHash = "graph:" + graphHash
-		meta.ShortCommitHash = shortCommit(meta.CommitHash)
+		meta.CommitHash = SourcePrefixGraph + graphHash
+		meta.ShortCommitHash = ShortCommit(meta.CommitHash)
 	}
 	return meta
 }
 
 func SourceMetadataForContent(content []byte) SourceMetadata {
 	graphHash := sha256Hex(content)
+	commitHash := SourcePrefixLocal + graphHash
 	return SourceMetadata{
-		CommitHash:      "local:" + graphHash,
-		ShortCommitHash: "local:" + graphHash[:8],
-		SourceRef:       "local",
+		CommitHash:      commitHash,
+		ShortCommitHash: ShortCommit(commitHash),
+		SourceRef:       SourceRefLocal,
 		SourceGraphHash: graphHash,
-		SourceGraph:     []SourceGraphFile{{Ref: "local", Hash: graphHash}},
+		SourceGraph:     []SourceGraphFile{{Ref: SourceRefLocal, Hash: graphHash}},
 	}
 }
 
@@ -95,14 +104,21 @@ func sha256Hex(content []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func shortCommit(commit string) string {
-	if len(commit) <= 8 {
+// ShortCommit returns the display hash used by API and CLI metadata.
+func ShortCommit(commit string) string {
+	for _, prefix := range []string{SourcePrefixLocal, SourcePrefixGraph} {
+		if strings.HasPrefix(commit, prefix) {
+			hash := strings.TrimPrefix(commit, prefix)
+			if len(hash) <= shortCommitLength {
+				return commit
+			}
+			return prefix + hash[:shortCommitLength]
+		}
+	}
+	if len(commit) <= shortCommitLength {
 		return commit
 	}
-	if strings.HasPrefix(commit, "local:") && len(commit) > len("local:")+8 {
-		return "local:" + commit[len("local:"):len("local:")+8]
-	}
-	return commit[:8]
+	return commit[:shortCommitLength]
 }
 
 func gitOutput(dir string, args ...string) (string, error) {

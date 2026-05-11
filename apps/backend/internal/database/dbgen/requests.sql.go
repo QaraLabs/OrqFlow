@@ -15,6 +15,7 @@ const createRequest = `-- name: CreateRequest :exec
 INSERT INTO requests (
   request_id,
   workflow_name,
+  workflow_snapshot_id,
   workflow_commit_hash,
   workflow_short_commit_hash,
   workflow_source_ref,
@@ -34,20 +35,22 @@ INSERT INTO requests (
   $4,
   $5,
   $6,
-  $7::jsonb,
+  $7,
   $8::jsonb,
   $9::jsonb,
   $10::jsonb,
   $11::jsonb,
-  $12,
+  $12::jsonb,
   $13,
-  $14
+  $14,
+  $15
 )
 `
 
 type CreateRequestParams struct {
 	RequestID               string           `json:"request_id"`
 	WorkflowName            string           `json:"workflow_name"`
+	WorkflowSnapshotID      string           `json:"workflow_snapshot_id"`
 	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
 	WorkflowShortCommitHash string           `json:"workflow_short_commit_hash"`
 	WorkflowSourceRef       string           `json:"workflow_source_ref"`
@@ -66,6 +69,7 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) er
 	_, err := q.db.Exec(ctx, createRequest,
 		arg.RequestID,
 		arg.WorkflowName,
+		arg.WorkflowSnapshotID,
 		arg.WorkflowCommitHash,
 		arg.WorkflowShortCommitHash,
 		arg.WorkflowSourceRef,
@@ -85,6 +89,7 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) er
 const getRequest = `-- name: GetRequest :one
 SELECT request_id,
        workflow_name,
+       workflow_snapshot_id,
        workflow_commit_hash,
        workflow_short_commit_hash,
        workflow_source_ref,
@@ -107,6 +112,7 @@ func (q *Queries) GetRequest(ctx context.Context, requestID string) (Request, er
 	err := row.Scan(
 		&i.RequestID,
 		&i.WorkflowName,
+		&i.WorkflowSnapshotID,
 		&i.WorkflowCommitHash,
 		&i.WorkflowShortCommitHash,
 		&i.WorkflowSourceRef,
@@ -126,6 +132,7 @@ func (q *Queries) GetRequest(ctx context.Context, requestID string) (Request, er
 const listActiveRequests = `-- name: ListActiveRequests :many
 SELECT request_id,
        workflow_name,
+       workflow_snapshot_id,
        workflow_commit_hash,
        workflow_short_commit_hash,
        workflow_source_ref,
@@ -155,6 +162,7 @@ func (q *Queries) ListActiveRequests(ctx context.Context) ([]Request, error) {
 		if err := rows.Scan(
 			&i.RequestID,
 			&i.WorkflowName,
+			&i.WorkflowSnapshotID,
 			&i.WorkflowCommitHash,
 			&i.WorkflowShortCommitHash,
 			&i.WorkflowSourceRef,
@@ -181,6 +189,7 @@ func (q *Queries) ListActiveRequests(ctx context.Context) ([]Request, error) {
 const listRequests = `-- name: ListRequests :many
 SELECT request_id,
        workflow_name,
+       workflow_snapshot_id,
        workflow_commit_hash,
        workflow_short_commit_hash,
        workflow_source_ref,
@@ -209,6 +218,7 @@ func (q *Queries) ListRequests(ctx context.Context) ([]Request, error) {
 		if err := rows.Scan(
 			&i.RequestID,
 			&i.WorkflowName,
+			&i.WorkflowSnapshotID,
 			&i.WorkflowCommitHash,
 			&i.WorkflowShortCommitHash,
 			&i.WorkflowSourceRef,
@@ -235,23 +245,25 @@ func (q *Queries) ListRequests(ctx context.Context) ([]Request, error) {
 const updateRequest = `-- name: UpdateRequest :execrows
 UPDATE requests
 SET workflow_name = $1,
-    workflow_commit_hash = $2,
-    workflow_short_commit_hash = $3,
-    workflow_source_ref = $4,
-    status = $5,
-    context = $6::jsonb,
-    blocks = $7::jsonb,
-    executions = $8::jsonb,
-    incident = $9::jsonb,
-    metadata = $10::jsonb,
-    revision = $11,
-    updated_at = $12
-WHERE request_id = $13
-  AND revision = $14
+    workflow_snapshot_id = $2,
+    workflow_commit_hash = $3,
+    workflow_short_commit_hash = $4,
+    workflow_source_ref = $5,
+    status = $6,
+    context = $7::jsonb,
+    blocks = $8::jsonb,
+    executions = $9::jsonb,
+    incident = $10::jsonb,
+    metadata = $11::jsonb,
+    revision = $12,
+    updated_at = $13
+WHERE request_id = $14
+  AND revision = $15
 `
 
 type UpdateRequestParams struct {
 	WorkflowName            string           `json:"workflow_name"`
+	WorkflowSnapshotID      string           `json:"workflow_snapshot_id"`
 	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
 	WorkflowShortCommitHash string           `json:"workflow_short_commit_hash"`
 	WorkflowSourceRef       string           `json:"workflow_source_ref"`
@@ -270,6 +282,7 @@ type UpdateRequestParams struct {
 func (q *Queries) UpdateRequest(ctx context.Context, arg UpdateRequestParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateRequest,
 		arg.WorkflowName,
+		arg.WorkflowSnapshotID,
 		arg.WorkflowCommitHash,
 		arg.WorkflowShortCommitHash,
 		arg.WorkflowSourceRef,

@@ -20,7 +20,7 @@ func BuildOpenAPI(snapshot workflow.WorkflowSnapshot) *openapi3.T {
 	responses := openapi3.NewResponses()
 	responses.Set("201", &openapi3.ResponseRef{Value: &openapi3.Response{Description: &createdDescription}})
 	responses.Set("400", &openapi3.ResponseRef{Value: &openapi3.Response{Description: &validationDescription}})
-	doc.Paths.Set("/api/v1/requests", &openapi3.PathItem{
+	doc.Paths.Set(routeRequests, &openapi3.PathItem{
 		Post: &openapi3.Operation{
 			RequestBody: &openapi3.RequestBodyRef{Value: &openapi3.RequestBody{
 				Required: true,
@@ -34,18 +34,18 @@ func BuildOpenAPI(snapshot workflow.WorkflowSnapshot) *openapi3.T {
 	readDescription := "Successful response"
 	genericResponses := openapi3.NewResponses()
 	genericResponses.Set("200", &openapi3.ResponseRef{Value: &openapi3.Response{Description: &readDescription}})
-	doc.Paths.Set("/api/v1/workflow", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/deployments", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/requests/{requestId}", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/requests/{requestId}/executions/{executionId}/messages/{topic}", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/requests", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/requests/search", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/runtime", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/topics", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/stream", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/logs", &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/requests/{requestId}/actions", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
-	doc.Paths.Set("/api/v1/operator/requests/{requestId}/teleport", &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeWorkflow, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeDeployments, &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeRequestDetail, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeRequestMessages, &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeOperatorRequests, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeOperatorRequestsSearch, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeOperatorRuntime, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeOperatorTopics, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeOperatorStream, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeOperatorLogs, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeOperatorRequestActions, &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeOperatorRequestTeleport, &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
 	return doc
 }
 

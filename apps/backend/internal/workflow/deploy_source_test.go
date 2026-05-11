@@ -50,7 +50,7 @@ func TestLoadDefinitionLocalSourceParsesInlineContent(t *testing.T) {
 	if definition.Name != "DeployFlow" || !strings.Contains(sourceContract, "DeployCommand") {
 		t.Fatalf("unexpected loaded definition=%+v source=%s", definition, sourceContract)
 	}
-	if !strings.HasPrefix(meta.CommitHash, "local:") || meta.SourceRef != "local:flows/orders.orq" || meta.SourceGraph[0].Ref != "flows/orders.orq" {
+	if !strings.HasPrefix(meta.CommitHash, SourcePrefixLocal) || meta.ShortCommitHash != ShortCommit(meta.CommitHash) || meta.SourceRef != SourcePrefixLocal+"flows/orders.orq" || meta.SourceGraph[0].Ref != "flows/orders.orq" {
 		t.Fatalf("unexpected source metadata: %+v", meta)
 	}
 }
@@ -64,7 +64,7 @@ func TestLoadDefinitionDeploymentSourceDispatchesLocalAndGitDefaults(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if definition.Name != "DeployFlow" || !strings.Contains(sourceContract, "DeployCommand") || meta.SourceRef != "local:flows/orders.orq" {
+	if definition.Name != "DeployFlow" || !strings.Contains(sourceContract, "DeployCommand") || meta.SourceRef != SourcePrefixLocal+"flows/orders.orq" {
 		t.Fatalf("unexpected local dispatch result definition=%+v source=%q meta=%+v", definition, sourceContract, meta)
 	}
 

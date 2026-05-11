@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 CREATE TABLE IF NOT EXISTS requests (
   request_id TEXT PRIMARY KEY,
   workflow_name TEXT NOT NULL,
+  workflow_snapshot_id TEXT NOT NULL,
   workflow_commit_hash TEXT NOT NULL,
   workflow_short_commit_hash TEXT NOT NULL,
   workflow_source_ref TEXT NOT NULL,
@@ -33,7 +34,8 @@ CREATE TABLE IF NOT EXISTS request_events (
 );
 
 CREATE TABLE IF NOT EXISTS workflow_snapshots (
-  commit_hash TEXT PRIMARY KEY,
+  snapshot_id TEXT PRIMARY KEY,
+  commit_hash TEXT NOT NULL,
   short_commit_hash TEXT NOT NULL,
   source_ref TEXT NOT NULL,
   source_graph_hash TEXT NOT NULL,
@@ -49,6 +51,7 @@ CREATE TABLE IF NOT EXISTS workflow_snapshots (
 
 CREATE TABLE IF NOT EXISTS workflow_runtime (
   name TEXT PRIMARY KEY,
+  active_snapshot_id TEXT,
   active_commit_hash TEXT,
   status JSONB NOT NULL
 );
@@ -56,6 +59,7 @@ CREATE TABLE IF NOT EXISTS workflow_runtime (
 CREATE TABLE IF NOT EXISTS workflow_deployments (
   deployment_id TEXT PRIMARY KEY,
   status TEXT NOT NULL,
+  snapshot_id TEXT NOT NULL,
   source JSONB NOT NULL,
   ci JSONB NOT NULL,
   actor TEXT NOT NULL,
@@ -65,7 +69,9 @@ CREATE TABLE IF NOT EXISTS workflow_deployments (
   created_at TIMESTAMP NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_requests_status_updated_at ON requests(status, updated_at);
-CREATE INDEX IF NOT EXISTS idx_requests_workflow_commit_hash ON requests(workflow_commit_hash, status);
+CREATE INDEX IF NOT EXISTS idx_requests_updated_at ON requests(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_requests_active_updated_at ON requests(updated_at DESC) WHERE status NOT IN ('completed', 'failed');
 CREATE INDEX IF NOT EXISTS idx_request_events_request_id_occurred_at ON request_events(request_id, occurred_at);
-CREATE INDEX IF NOT EXISTS idx_workflow_deployments_created_at ON workflow_deployments(created_at);
+CREATE INDEX IF NOT EXISTS idx_request_events_occurred_at ON request_events(occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_commit_hash ON workflow_snapshots(commit_hash, published_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_source_graph_hash_revision ON workflow_snapshots(source_graph_hash, revision DESC);

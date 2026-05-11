@@ -48,6 +48,7 @@ const (
 type Request struct {
 	RequestID               string                `json:"requestId"`
 	WorkflowName            string                `json:"workflowName"`
+	WorkflowSnapshotID      string                `json:"workflowSnapshotId,omitempty"`
 	WorkflowCommitHash      string                `json:"workflowCommitHash"`
 	WorkflowShortCommitHash string                `json:"workflowShortCommitHash"`
 	WorkflowSourceRef       string                `json:"workflowSourceRef,omitempty"`
@@ -113,6 +114,7 @@ type OperatorAction struct {
 }
 
 type TeleportInput struct {
+	TargetWorkflowSnapshotID string `json:"targetWorkflowSnapshotId,omitempty"`
 	TargetWorkflowCommitHash string `json:"targetWorkflowCommitHash,omitempty"`
 	TargetBlockID            string `json:"targetBlockId"`
 }
@@ -129,6 +131,7 @@ type TopicUsage struct {
 }
 
 type WorkflowSnapshot struct {
+	SnapshotID            string                    `json:"snapshotId"`
 	CommitHash            string                    `json:"commitHash"`
 	ShortCommitHash       string                    `json:"shortCommitHash"`
 	SourceRef             string                    `json:"sourceRef"`
@@ -151,6 +154,7 @@ type SourceGraphFile struct {
 type RuntimeStatus struct {
 	ObservedAt        time.Time         `json:"observedAt"`
 	Healthy           bool              `json:"healthy"`
+	SnapshotID        string            `json:"snapshotId,omitempty"`
 	CommitHash        string            `json:"commitHash"`
 	ShortCommitHash   string            `json:"shortCommitHash"`
 	SourceRef         string            `json:"sourceRef"`
@@ -187,6 +191,7 @@ type CreateDeploymentInput struct {
 type WorkflowDeployment struct {
 	DeploymentID string                   `json:"deploymentId"`
 	Status       WorkflowDeploymentStatus `json:"status"`
+	SnapshotID   string                   `json:"snapshotId,omitempty"`
 	Source       DeploymentSource         `json:"source"`
 	CI           DeploymentCI             `json:"ci,omitempty"`
 	Actor        string                   `json:"actor,omitempty"`

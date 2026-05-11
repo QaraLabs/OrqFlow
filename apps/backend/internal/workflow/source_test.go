@@ -44,7 +44,7 @@ flow RootFlow {
 	if definition.Name != "RootFlow" || !strings.Contains(sourceContract, `import "shared.orq" shared`) {
 		t.Fatalf("unexpected definition=%+v source=%q", definition, sourceContract)
 	}
-	if len(meta.SourceGraph) != 2 || meta.CommitHash != "graph:"+meta.SourceGraphHash || meta.ShortCommitHash != shortCommit(meta.CommitHash) {
+	if len(meta.SourceGraph) != 2 || meta.CommitHash != SourcePrefixGraph+meta.SourceGraphHash || meta.ShortCommitHash != SourcePrefixGraph+meta.SourceGraphHash[:8] {
 		t.Fatalf("unexpected graph metadata: %+v", meta)
 	}
 	if meta.SourceGraph[0].Ref != rootPath || meta.SourceGraph[1].Ref != sharedPath {
@@ -82,7 +82,7 @@ func TestSourceMetadataForFileNonGitAndDirtyGitFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	nonGitMeta := SourceMetadataForFile(path, content)
-	if nonGitMeta.SourceRef != path || nonGitMeta.SourceGraph[0].Ref != path || !strings.HasPrefix(nonGitMeta.CommitHash, "local:") {
+	if nonGitMeta.SourceRef != path || nonGitMeta.SourceGraph[0].Ref != path || !strings.HasPrefix(nonGitMeta.CommitHash, SourcePrefixLocal) {
 		t.Fatalf("unexpected non-git metadata: %+v", nonGitMeta)
 	}
 
@@ -104,23 +104,33 @@ func TestSourceMetadataForFileNonGitAndDirtyGitFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	dirtyMeta := SourceMetadataForFile(gitPath, content)
-	if dirtyMeta.SourceRef != "workflow.orq" || !strings.HasPrefix(dirtyMeta.CommitHash, "local:") {
+	if dirtyMeta.SourceRef != "workflow.orq" || !strings.HasPrefix(dirtyMeta.CommitHash, SourcePrefixLocal) || dirtyMeta.ShortCommitHash != ShortCommit(dirtyMeta.CommitHash) {
 		t.Fatalf("unexpected dirty git metadata: %+v", dirtyMeta)
 	}
 }
 
 func TestSourceMetadataHelpersCoverEmptyGraphAndShortCommits(t *testing.T) {
 	meta := SourceMetadataForResolvedFiles("workflow.orq", nil)
-	if meta.SourceRef != "local" || len(meta.SourceGraph) != 1 || meta.SourceGraph[0].Ref != "local" {
+	if meta.SourceRef != SourceRefLocal || len(meta.SourceGraph) != 1 || meta.SourceGraph[0].Ref != SourceRefLocal {
 		t.Fatalf("unexpected empty graph metadata: %+v", meta)
 	}
 
 	contentMeta := SourceMetadataForContent([]byte("abc"))
-	if contentMeta.ShortCommitHash != contentMeta.CommitHash[:len("local:")+8] {
+	if contentMeta.ShortCommitHash != SourcePrefixLocal+contentMeta.SourceGraphHash[:8] {
 		t.Fatalf("unexpected local short commit metadata: %+v", contentMeta)
 	}
-	if shortCommit("abc123") != "abc123" || shortCommit("1234567890") != "12345678" || shortCommit("local:1234567890") != "local:12345678" {
-		t.Fatalf("unexpected shortCommit results")
+
+	tests := map[string]string{
+		"abc123":                         "abc123",
+		"1234567890":                     "12345678",
+		SourcePrefixLocal + "123":        SourcePrefixLocal + "123",
+		SourcePrefixLocal + "1234567890": SourcePrefixLocal + "12345678",
+		SourcePrefixGraph + "abcdef1234": SourcePrefixGraph + "abcdef12",
+	}
+	for commit, want := range tests {
+		if got := ShortCommit(commit); got != want {
+			t.Fatalf("ShortCommit(%q) = %q, want %q", commit, got, want)
+		}
 	}
 }
 

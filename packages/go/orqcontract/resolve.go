@@ -314,7 +314,7 @@ func qualifyName(alias string, doc *Document, name string) string {
 	if name == "" || isScalarType(name) {
 		return name
 	}
-	if _, _, ok := splitQualifiedName(name); ok {
+	if _, _, ok := SplitQualifiedName(name); ok {
 		return name
 	}
 	if hasLocalSymbol(doc, name) {
@@ -361,7 +361,7 @@ func qualify(alias, name string) string {
 	if name == "" {
 		return ""
 	}
-	if _, _, ok := splitQualifiedName(name); ok {
+	if _, _, ok := SplitQualifiedName(name); ok {
 		return name
 	}
 	return alias + "." + name

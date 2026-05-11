@@ -117,6 +117,81 @@ func TestHandlerDeploymentsAcceptsLocalSource(t *testing.T) {
 	}
 }
 
+func TestHandlerInvalidDecodedBodies(t *testing.T) {
+	for _, item := range []struct {
+		name    string
+		method  string
+		path    string
+		body    string
+		options Options
+		code    APIErrorCode
+		message string
+	}{
+		{
+			name:    "create request",
+			method:  http.MethodPost,
+			path:    routeRequests,
+			body:    `{`,
+			code:    ErrorCodeInvalidRequest,
+			message: "invalid request body",
+		},
+		{
+			name:    "receive message",
+			method:  http.MethodPost,
+			path:    "/api/v1/requests/req-1/executions/exec-1/messages/approval",
+			body:    `{`,
+			code:    ErrorCodeInvalidRequest,
+			message: "invalid receive payload",
+		},
+		{
+			name:    "operator create request",
+			method:  http.MethodPost,
+			path:    routeOperatorRequests,
+			body:    `{`,
+			options: Options{OperatorCreateRequestsEnabled: true},
+			code:    ErrorCodeInvalidRequest,
+			message: "invalid request body",
+		},
+		{
+			name:    "operator action",
+			method:  http.MethodPost,
+			path:    "/api/v1/operator/requests/req-1/actions",
+			body:    `{`,
+			code:    ErrorCodeInvalidRequest,
+			message: "invalid operator action payload",
+		},
+		{
+			name:    "operator teleport",
+			method:  http.MethodPost,
+			path:    "/api/v1/operator/requests/req-1/teleport",
+			body:    `{`,
+			code:    ErrorCodeInvalidRequest,
+			message: "invalid teleport payload",
+		},
+		{
+			name:    "deployment",
+			method:  http.MethodPost,
+			path:    routeDeployments,
+			body:    `{`,
+			code:    ErrorCodeInvalidDeployment,
+			message: "invalid deployment request body",
+		},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			rec := perform(New(newFakeService(), item.options), item.method, item.path, item.body)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("got %d want %d body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), `"code":"`+string(item.code)+`"`) {
+				t.Fatalf("expected error code %q, got %s", item.code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), item.message) {
+				t.Fatalf("expected message %q, got %s", item.message, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestHandlerOperatorReadEndpoints(t *testing.T) {
 	service := newFakeService()
 	handler := New(service)
@@ -140,8 +215,8 @@ func TestHandlerOperatorReadEndpoints(t *testing.T) {
 		}
 	}
 
-	rec := perform(handler, http.MethodPost, "/api/v1/operator/requests/req-1/teleport", `{"targetWorkflowCommitHash":"def67890","targetBlockId":"review"}`)
-	if rec.Code != http.StatusOK || service.lastTeleport.TargetBlockID != "review" || service.lastCorrelation == "" {
+	rec := perform(handler, http.MethodPost, "/api/v1/operator/requests/req-1/teleport", `{"targetWorkflowSnapshotId":"snapshot-def","targetWorkflowCommitHash":"def67890","targetBlockId":"review"}`)
+	if rec.Code != http.StatusOK || service.lastTeleport.TargetWorkflowSnapshotID != "snapshot-def" || service.lastTeleport.TargetWorkflowCommitHash != "def67890" || service.lastTeleport.TargetBlockID != "review" || service.lastCorrelation == "" {
 		t.Fatalf("unexpected teleport response: code=%d teleport=%+v correlation=%q body=%s", rec.Code, service.lastTeleport, service.lastCorrelation, rec.Body.String())
 	}
 }

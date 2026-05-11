@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/app"
+	"github.com/spf13/cobra"
 )
 
 func TestMergeEnvTemplatePreservesValuesAndAppendsExtras(t *testing.T) {
@@ -138,6 +139,26 @@ func TestModelerPathHelpers(t *testing.T) {
 	}
 }
 
+func TestResolveModelerWorkflowUsesGitRootForExplicitWorkflow(t *testing.T) {
+	dir := initGitRepo(t)
+	workflowPath := filepath.Join(dir, "examples", "orders-mini", "workflow.orq")
+	if err := os.MkdirAll(filepath.Dir(workflowPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workflowPath, []byte("syntax = \"orq/v1\";\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, dir)
+
+	resolved, root, err := resolveModelerWorkflow(filepath.Join("examples", "orders-mini", "workflow.orq"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved != workflowPath || root != dir {
+		t.Fatalf("unexpected explicit modeler resolve: workflow=%q root=%q", resolved, root)
+	}
+}
+
 func TestRootAndValidateCommands(t *testing.T) {
 	root := NewRootCommand()
 	if root.Context() == nil {
@@ -168,6 +189,49 @@ func TestRootAndValidateCommands(t *testing.T) {
 	}
 }
 
+func TestCommandArgValidators(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  *cobra.Command
+		args []string
+	}{
+		{name: "init", cmd: newInitCommand(), args: []string{"unexpected"}},
+		{name: "serve", cmd: newServeCommand(), args: []string{"unexpected"}},
+		{name: "validate", cmd: newValidateCommand(), args: []string{"unexpected"}},
+		{name: "modeler", cmd: newModelerCommand(), args: []string{"unexpected"}},
+		{name: "deploy", cmd: newDeployCommand(), args: []string{"one.orq", "two.orq"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.cmd.SilenceUsage = true
+			tt.cmd.SetOut(&bytes.Buffer{})
+			tt.cmd.SetErr(&bytes.Buffer{})
+			tt.cmd.SetArgs(tt.args)
+			if err := tt.cmd.Execute(); err == nil {
+				t.Fatal("expected arg validation error")
+			}
+		})
+	}
+}
+
+func TestTaskfileGenerationGuards(t *testing.T) {
+	root := repoRootForTest(t)
+	raw, err := os.ReadFile(filepath.Join(root, "Taskfile.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(raw)
+	for _, want := range []string{
+		"cmd/orqc packages/go/orqcontract packages/go/orqgen go.mod go.sum",
+		"cmd/orqlsp packages/go/orqcontract packages/go/orqlsp go.mod go.sum",
+		"contract.gateway.yaml",
+	} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("Taskfile.yml missing generation guard fragment %q", want)
+		}
+	}
+}
+
 func TestValidateCommandRejectsInvalidPayload(t *testing.T) {
 	dir := t.TempDir()
 	workflowPath := filepath.Join(dir, "workflow.orq")
@@ -179,6 +243,25 @@ func TestValidateCommandRejectsInvalidPayload(t *testing.T) {
 	cmd.SetArgs([]string{"--workflow", workflowPath, "--payload-json", `{`})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "parse payload json") {
 		t.Fatalf("expected payload parse error, got %v", err)
+	}
+}
+
+func repoRootForTest(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		candidate := filepath.Join(dir, "Taskfile.yml")
+		if _, err := os.Stat(candidate); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("could not find repo root")
+		}
+		dir = parent
 	}
 }
 

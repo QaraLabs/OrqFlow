@@ -112,7 +112,7 @@ func TestGeneratorProtoRenderingHelpers(t *testing.T) {
 	if protoFieldName("customer-id") != "customer_id" || protoGoFieldName("customer-id") != "CustomerId" {
 		t.Fatalf("unexpected proto field names")
 	}
-	if protoEnumPrefix("payment.status") != "PAYMENT_STATUS" || protoEnumValueName("partially-paid") != "PARTIALLY_PAID" {
+	if protoEnumPrefix("payment.status") != "PAYMENT_STATUS" || protoEnumPrefix("shared.ExternalStatus") != "SHARED_EXTERNAL_STATUS" || protoEnumValueName("partially-paid") != "PARTIALLY_PAID" {
 		t.Fatalf("unexpected enum names")
 	}
 }

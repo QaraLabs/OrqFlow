@@ -11,6 +11,7 @@ import (
 type Request struct {
 	RequestID               string           `json:"request_id"`
 	WorkflowName            string           `json:"workflow_name"`
+	WorkflowSnapshotID      string           `json:"workflow_snapshot_id"`
 	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
 	WorkflowShortCommitHash string           `json:"workflow_short_commit_hash"`
 	WorkflowSourceRef       string           `json:"workflow_source_ref"`
@@ -45,6 +46,7 @@ type SchemaMigration struct {
 type WorkflowDeployment struct {
 	DeploymentID       string           `json:"deployment_id"`
 	Status             string           `json:"status"`
+	SnapshotID         string           `json:"snapshot_id"`
 	Source             []byte           `json:"source"`
 	Ci                 []byte           `json:"ci"`
 	Actor              string           `json:"actor"`
@@ -56,11 +58,13 @@ type WorkflowDeployment struct {
 
 type WorkflowRuntime struct {
 	Name             string      `json:"name"`
+	ActiveSnapshotID pgtype.Text `json:"active_snapshot_id"`
 	ActiveCommitHash pgtype.Text `json:"active_commit_hash"`
 	Status           []byte      `json:"status"`
 }
 
 type WorkflowSnapshot struct {
+	SnapshotID        string           `json:"snapshot_id"`
 	CommitHash        string           `json:"commit_hash"`
 	ShortCommitHash   string           `json:"short_commit_hash"`
 	SourceRef         string           `json:"source_ref"`

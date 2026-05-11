@@ -11,9 +11,10 @@ type Repository interface {
 	ListEvents(ctx context.Context, requestID string, limit int) ([]RequestEvent, error)
 	ListRecentEvents(ctx context.Context, limit int) ([]RequestEvent, error)
 	PublishSnapshot(ctx context.Context, snapshot WorkflowSnapshot, status RuntimeStatus) error
-	CreateDeployment(ctx context.Context, deployment WorkflowDeployment) error
+	PublishDeployment(ctx context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, deployment WorkflowDeployment) error
 	ActiveSnapshot(ctx context.Context) (WorkflowSnapshot, error)
-	WorkflowSnapshot(ctx context.Context, commitHash string) (WorkflowSnapshot, error)
+	WorkflowSnapshot(ctx context.Context, snapshotID string) (WorkflowSnapshot, error)
+	WorkflowSnapshotByCommitHash(ctx context.Context, commitHash string) (WorkflowSnapshot, error)
 	LatestSnapshotRevision(ctx context.Context, sourceGraphHash string) (int, error)
 	UpdateRuntimeStatus(ctx context.Context, status RuntimeStatus) error
 	RuntimeStatus(ctx context.Context) (RuntimeStatus, error)

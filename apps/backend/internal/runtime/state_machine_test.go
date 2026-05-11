@@ -98,6 +98,21 @@ func TestDeployWorkflowLocalSourceSuccessAndError(t *testing.T) {
 	if len(repo.deployments) != 1 || repo.deployments[0].Actor != "tester" {
 		t.Fatalf("deployment was not recorded: %+v", repo.deployments)
 	}
+	repo.activeErr = nil
+	activeAfterFirstDeploy, err := service.ActiveWorkflow(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := service.DeployWorkflow(ctx, CreateDeploymentInput{
+		Source: workflow.DeploymentSource{Type: "local", Path: workflowPath, Content: content},
+		Actor:  "tester",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.Status != WorkflowDeploymentStatusUnchanged || unchanged.Snapshot.Revision != activeAfterFirstDeploy.Revision {
+		t.Fatalf("unchanged deploy should reuse active snapshot, deployment=%+v active=%+v", unchanged, activeAfterFirstDeploy)
+	}
 
 	_, err = service.DeployWorkflow(ctx, CreateDeploymentInput{
 		Source: workflow.DeploymentSource{Type: "local", Path: "broken.txt", Content: content},
@@ -114,15 +129,18 @@ func TestDeployWorkflowReturnsCreateDeploymentError(t *testing.T) {
 	ctx := context.Background()
 	repo := newRuntimeTestRepo(t, nil)
 	repo.activeErr = ErrNoActiveWorkflow
-	repo.createDeploymentErr = errString("deployment insert failed")
+	repo.publishDeploymentErr = errString("deployment insert failed")
 	service := NewService(repo, noopExecutor{})
 	content := deployWorkflowTestContent()
 
 	_, err := service.DeployWorkflow(ctx, CreateDeploymentInput{
 		Source: workflow.DeploymentSource{Type: "local", Path: "workflow.orq", Content: content},
 	})
-	if !errors.Is(err, repo.createDeploymentErr) {
+	if !errors.Is(err, repo.publishDeploymentErr) {
 		t.Fatalf("expected create deployment error, got %v", err)
+	}
+	if _, activeErr := repo.ActiveSnapshot(ctx); !errors.Is(activeErr, ErrNoActiveWorkflow) {
+		t.Fatalf("failed deployment should not switch active workflow, got %v", activeErr)
 	}
 }
 
@@ -156,6 +174,9 @@ func TestExclusiveGatewayDefaultNoMatchAndConditionError(t *testing.T) {
 		request := runUntilGatewayRoutes(t, ctx, definition, map[string]any{"customer_id": "regular"})
 		if got := request.ActiveExecutions[0].BlockID; got != "fallback" {
 			t.Fatalf("expected default route, got %s", got)
+		}
+		if !hasEvent(request.Events, workflow.EventTypeGatewayRouted) {
+			t.Fatalf("expected gateway routed event, got %+v", request.Events)
 		}
 	})
 	t.Run("no_match", func(t *testing.T) {
@@ -194,7 +215,7 @@ func TestLoopGatewayRoutesRepeatAndExit(t *testing.T) {
 	if got := repeat.ActiveExecutions[0].BlockID; got != "work" {
 		t.Fatalf("expected repeat route to work, got %s", got)
 	}
-	if !hasEvent(repeat.Events, "loop_routed") {
+	if !hasEvent(repeat.Events, workflow.EventTypeLoopRouted) {
 		t.Fatalf("expected loop_routed event, got %+v", repeat.Events)
 	}
 
@@ -221,6 +242,9 @@ func TestUnsupportedDocumentedKindCreatesIncident(t *testing.T) {
 	}
 	if incident.Status != RequestStatusIncidentRestartable || incident.Incident == nil || incident.Incident.BlockID != "subprocess" {
 		t.Fatalf("expected unsupported kind incident, got %+v", incident)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeIncidentCreated) {
+		t.Fatalf("expected incident event, got %+v", repo.events)
 	}
 }
 
@@ -258,10 +282,11 @@ func TestFinishCancelsSiblingExecutionAndKillCompletesRequest(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	snapshot := repo.snapshots[repo.activeCommit]
+	snapshot := repo.snapshots[repo.activeSnapshotID]
 	request := Request{
 		RequestID:          "req-siblings",
 		WorkflowName:       snapshot.Definition.Name,
+		WorkflowSnapshotID: snapshot.SnapshotID,
 		WorkflowCommitHash: snapshot.CommitHash,
 		Status:             RequestStatusActive,
 		Context:            map[string]any{},
@@ -291,7 +316,7 @@ func TestFinishCancelsSiblingExecutionAndKillCompletesRequest(t *testing.T) {
 	if completed.Status != RequestStatusCompleted || len(completed.ActiveExecutions) != 0 {
 		t.Fatalf("finish should complete request and filter sibling executions, got %+v", completed)
 	}
-	if !hasEvent(repo.events, "execution_cancelled_by_finish") {
+	if !hasEvent(repo.events, workflow.EventTypeExecutionCancelledByFinish) {
 		t.Fatalf("expected sibling cancellation event, got %+v", repo.events)
 	}
 
@@ -312,8 +337,44 @@ func TestFinishCancelsSiblingExecutionAndKillCompletesRequest(t *testing.T) {
 	if killed.Status != RequestStatusCompleted || len(killed.ActiveExecutions) != 0 {
 		t.Fatalf("kill terminal should complete request after filtering killed token, got %+v", killed)
 	}
-	if !hasEvent(repo.events, "token_killed") {
+	if !hasEvent(repo.events, workflow.EventTypeTokenKilled) {
 		t.Fatalf("expected kill event, got %+v", repo.events)
+	}
+}
+
+func TestAdvanceRequestUsesSingleTimestampForTransitionEvents(t *testing.T) {
+	ctx := context.Background()
+	definition := linearDefinition("TimestampFlow", BlockSpec{ID: "work", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("work", "done")}})
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	firstTransitionEvent := len(repo.events)
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	events := repo.events[firstTransitionEvent:]
+	if len(events) != 2 || events[0].Type != string(workflow.EventTypeStepCompleted) || events[1].Type != string(workflow.EventTypeStepActivated) {
+		t.Fatalf("unexpected transition events: %+v", events)
+	}
+	if !events[0].OccurredAt.Equal(events[1].OccurredAt) {
+		t.Fatalf("transition events should share timestamp: %+v", events)
+	}
+
+	advanced, err := repo.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completedAt := advanced.Blocks["start"].CompletedAt
+	activatedAt := advanced.Blocks["work"].ActivatedAt
+	if completedAt == nil || activatedAt == nil {
+		t.Fatalf("expected transition block timestamps: %+v", advanced.Blocks)
+	}
+	if !events[0].OccurredAt.Equal(*completedAt) || !events[0].OccurredAt.Equal(*activatedAt) {
+		t.Fatalf("event timestamp should match transition state: events=%+v blocks=%+v", events, advanced.Blocks)
 	}
 }
 
@@ -343,11 +404,11 @@ func TestFailErrorHelpers(t *testing.T) {
 
 type runtimeTestRepo struct {
 	*benchmarkRepo
-	activeErr           error
-	listErr             error
-	createDeploymentErr error
-	bootstrapStatus     *RuntimeStatus
-	deployments         []WorkflowDeployment
+	activeErr            error
+	listErr              error
+	publishDeploymentErr error
+	bootstrapStatus      *RuntimeStatus
+	deployments          []WorkflowDeployment
 }
 
 func newRuntimeTestRepo(tb testing.TB, definition *WorkflowDefinition) *runtimeTestRepo {
@@ -381,12 +442,12 @@ func (r *runtimeTestRepo) ListRequests(ctx context.Context, includeCompleted boo
 	return r.benchmarkRepo.ListRequests(ctx, includeCompleted)
 }
 
-func (r *runtimeTestRepo) CreateDeployment(_ context.Context, deployment WorkflowDeployment) error {
-	if r.createDeploymentErr != nil {
-		return r.createDeploymentErr
+func (r *runtimeTestRepo) PublishDeployment(ctx context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, deployment WorkflowDeployment) error {
+	if r.publishDeploymentErr != nil {
+		return r.publishDeploymentErr
 	}
 	r.deployments = append(r.deployments, deployment)
-	return nil
+	return r.benchmarkRepo.PublishDeployment(ctx, snapshot, status, deployment)
 }
 
 func linearDefinition(name string, middle BlockSpec) WorkflowDefinition {
@@ -440,9 +501,9 @@ func advanceRequestTimes(t *testing.T, service *Service, requestID string, times
 	}
 }
 
-func hasEvent(events []RequestEvent, eventType string) bool {
+func hasEvent(events []RequestEvent, eventType workflow.EventType) bool {
 	for _, event := range events {
-		if event.Type == eventType {
+		if event.Type == string(eventType) {
 			return true
 		}
 	}

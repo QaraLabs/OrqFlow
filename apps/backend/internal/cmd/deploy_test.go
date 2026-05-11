@@ -33,12 +33,35 @@ func TestDeploymentRequestFromLocal(t *testing.T) {
 	if request.Source.Type != "local" || request.Source.Path != filepath.ToSlash(workflowPath) || !strings.Contains(request.Source.Content, "orq/v1") {
 		t.Fatalf("unexpected local source: %+v", request.Source)
 	}
-	if got := deploymentSourceLabel(request.Source); got != "local:"+filepath.ToSlash(workflowPath) {
+	if got := deploymentSourceLabel(request.Source); got != workflow.SourcePrefixLocal+filepath.ToSlash(workflowPath) {
 		t.Fatalf("unexpected local label %q", got)
 	}
 
 	if _, err := deploymentRequestFromLocal(context.Background(), []string{filepath.Join(dir, "workflow.txt")}); err == nil {
 		t.Fatal("expected non-.orq local deployment to fail")
+	}
+}
+
+func TestDeploymentRequestFromLocalDiscoversWorkflowFromSubdirectory(t *testing.T) {
+	dir := initGitRepo(t)
+	workflowRel := filepath.Join("examples", "orders-mini", "workflow.orq")
+	workflowPath := filepath.Join(dir, workflowRel)
+	if err := os.MkdirAll(filepath.Dir(workflowPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workflowPath, []byte("syntax = \"orq/v1\";\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", filepath.ToSlash(workflowRel))
+	runGit(t, dir, "commit", "-m", "add workflow")
+	chdir(t, filepath.Join(dir, "examples"))
+
+	request, err := deploymentRequestFromLocal(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.Source.Path != filepath.ToSlash(workflowRel) || !strings.Contains(request.Source.Content, "orq/v1") {
+		t.Fatalf("unexpected discovered local source: %+v", request.Source)
 	}
 }
 
@@ -160,8 +183,8 @@ func TestDeploymentCIAndActorHelpers(t *testing.T) {
 	if got := deployActor(); got != "romanv" {
 		t.Fatalf("unexpected deploy actor %q", got)
 	}
-	if got := shortCommit("1234567890abcdef"); got != "12345678" {
-		t.Fatalf("unexpected short commit %q", got)
+	if got := workflow.ShortCommit(workflow.SourcePrefixGraph + "1234567890abcdef"); got != workflow.SourcePrefixGraph+"12345678" {
+		t.Fatalf("unexpected graph short commit %q", got)
 	}
 	if got := firstNonEmpty("", "fallback", "later"); got != "fallback" {
 		t.Fatalf("unexpected first non-empty %q", got)

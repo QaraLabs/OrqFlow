@@ -23,7 +23,7 @@ task example
 `task setup` installs only the JS workspace dependencies for `apps/web`. Backend commands use Go directly through the root `Taskfile.yml`.
 `task generate` refreshes sqlc and example contract outputs needed by local builds and tests.
 
-`task example` asks before overwriting local `.env`, `workflow.yaml`, or `workflow.yml`. Use `task example APPROVE=y` when you intentionally want to overwrite local runtime files without a prompt.
+`task example` asks before overwriting local `.env`. Use `task example APPROVE=y` when you intentionally want to overwrite local runtime files without a prompt.
 Use `task clean APPROVE=y` first when you want to remove local Postgres data and recreate the example from scratch.
 
 ## Local Runtime

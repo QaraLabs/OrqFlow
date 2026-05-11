@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-api_url="${ORQFLOW_API:-${ORQFLOW_URL:-http://127.0.0.1:17400}}"
+api_url="${ORQFLOW_URL:-${ORQFLOW_API:-http://127.0.0.1:17400}}"
 workflow="${ORQFLOW_EXAMPLE_WORKFLOW:-examples/orders-mini/workflow.orq}"
 attempts="${ORQFLOW_EXAMPLE_DEPLOY_ATTEMPTS:-150}"
 sleep_seconds="${ORQFLOW_EXAMPLE_DEPLOY_SLEEP_SECONDS:-0.2}"

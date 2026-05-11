@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
@@ -124,67 +125,119 @@ func (s *Server) notify(method string, params any) error {
 }
 
 func Analyze(text string) []Diagnostic {
-	diagnostics := typoDiagnostics(text)
-	diagnostics = append(diagnostics, deprecatedDiagnostics(text)...)
+	index := newDocumentIndex(text)
+	diagnostics := typoDiagnostics(index)
+	diagnostics = append(diagnostics, deprecatedDiagnostics(index)...)
 	doc, err := orqcontract.ParseBytes([]byte(text))
 	if err == nil {
 		err = orqcontract.Validate(doc)
 	}
 	if err != nil {
-		diagnostics = append(diagnostics, diagnosticFromError(text, err))
+		diagnostics = append(diagnostics, diagnosticFromError(index, err))
 	}
 	return diagnostics
 }
 
 func Definition(uri string, text string, position Position) *Location {
-	word, ok := wordAtPosition(text, position)
+	index := newDocumentIndex(text)
+	word, ok := index.wordAtPosition(position)
 	if !ok {
 		return nil
 	}
-	cube, ok := cubeAtPosition(text, position.Line)
-	if !ok {
-		if location, ok := topLevelDefinition(text, word); ok {
-			return location.withURI(uri)
-		}
-		if location, ok := flowBlockDefinition(text, word); ok {
-			return location.withURI(uri)
-		}
-		return nil
-	}
-	for line := cube.StartLine; line <= cube.EndLine; line++ {
-		raw := lineAt(text, line)
-		name, start, ok := cubeErrorDeclaration(raw)
-		if !ok || name != word {
-			continue
-		}
-		return &Location{
-			URI: uri,
-			Range: Range{
-				Start: Position{Line: line, Character: start},
-				End:   Position{Line: line, Character: start + len(name)},
-			},
+
+	if cube := index.cubeAt(position.Line); cube != nil {
+		if declaration, ok := cube.Errors[word]; ok {
+			return declaration.location(uri)
 		}
 	}
-	if location, ok := topLevelDefinition(text, word); ok {
-		return location.withURI(uri)
+	if flow := index.flowAt(position.Line); flow != nil {
+		if declaration, ok := flow.Blocks[word]; ok {
+			return declaration.location(uri)
+		}
 	}
-	if location, ok := flowBlockDefinition(text, word); ok {
-		return location.withURI(uri)
+	if declaration, ok := index.TopLevel[word]; ok {
+		return declaration.location(uri)
+	}
+	if declaration, ok := index.FlowBlocks[word]; ok {
+		return declaration.location(uri)
 	}
 	return nil
 }
 
-type locationRange struct {
+type indexedDeclaration struct {
+	Name  string
 	Range Range
 }
 
-func (l locationRange) withURI(uri string) *Location {
-	return &Location{URI: uri, Range: l.Range}
+func (d indexedDeclaration) location(uri string) *Location {
+	return &Location{URI: uri, Range: d.Range}
 }
 
-type cubeRange struct {
+type indexedLine struct {
+	Raw      string
+	Stripped string
+}
+
+func (l indexedLine) byteOffset(character int) (int, bool) {
+	if character < 0 {
+		return 0, false
+	}
+	units := 0
+	for offset, r := range l.Raw {
+		if units >= character {
+			return offset, true
+		}
+		size := utf16.RuneLen(r)
+		if size < 0 {
+			size = 1
+		}
+		if units+size > character {
+			return offset, true
+		}
+		units += size
+	}
+	if units == character {
+		return len(l.Raw), true
+	}
+	return 0, false
+}
+
+func (l indexedLine) utf16Offset(byteOffset int) int {
+	if byteOffset <= 0 {
+		return 0
+	}
+	units := 0
+	for offset, r := range l.Raw {
+		if offset >= byteOffset {
+			break
+		}
+		size := utf16.RuneLen(r)
+		if size < 0 {
+			size = 1
+		}
+		units += size
+	}
+	return units
+}
+
+type indexedCube struct {
 	StartLine int
 	EndLine   int
+	Errors    map[string]indexedDeclaration
+}
+
+type indexedFlow struct {
+	StartLine int
+	EndLine   int
+	Blocks    map[string]indexedDeclaration
+}
+
+type documentIndex struct {
+	Lines      []indexedLine
+	TopLevel   map[string]indexedDeclaration
+	FlowBlocks map[string]indexedDeclaration
+	Cubes      []indexedCube
+	Flows      []indexedFlow
 }
 
 var (
@@ -201,71 +254,126 @@ var (
 		regexp.MustCompile(`^\s*if\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 		regexp.MustCompile(`^\s*loop\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
 	}
-	cubeHeaderPattern     = regexp.MustCompile(`^\s*cube\s+[A-Za-z_][A-Za-z0-9_]*\s*\{`)
-	cubeErrorPattern      = regexp.MustCompile(`^\s*error\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$`)
-	identifierCharPattern = regexp.MustCompile(`[A-Za-z0-9_]`)
+	cubeErrorPattern = regexp.MustCompile(`^\s*error\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$`)
 )
 
-func topLevelDefinition(text string, word string) (locationRange, bool) {
-	for lineNumber, raw := range strings.Split(text, "\n") {
-		line := stripLineComment(raw)
-		if location, ok := declarationLocation(lineNumber, line, word, topLevelDeclarationPattern); ok {
-			return location, true
-		}
-		if location, ok := declarationLocation(lineNumber, line, word, typeDeclarationPattern); ok {
-			return location, true
-		}
+func newDocumentIndex(text string) documentIndex {
+	rawLines := strings.Split(text, "\n")
+	index := documentIndex{
+		Lines:      make([]indexedLine, len(rawLines)),
+		TopLevel:   map[string]indexedDeclaration{},
+		FlowBlocks: map[string]indexedDeclaration{},
 	}
-	return locationRange{}, false
-}
-
-func flowBlockDefinition(text string, word string) (locationRange, bool) {
-	for lineNumber, raw := range strings.Split(text, "\n") {
-		line := stripLineComment(raw)
-		for _, pattern := range flowBlockPatterns {
-			if location, ok := declarationLocation(lineNumber, line, word, pattern); ok {
-				return location, true
+	for lineNumber, raw := range rawLines {
+		index.Lines[lineNumber] = indexedLine{Raw: raw, Stripped: stripLineComment(raw)}
+	}
+	for lineNumber := 0; lineNumber < len(index.Lines); lineNumber++ {
+		line := index.Lines[lineNumber].Stripped
+		if declaration, ok := index.declaration(lineNumber, line, topLevelDeclarationPattern); ok {
+			if _, exists := index.TopLevel[declaration.Name]; !exists {
+				index.TopLevel[declaration.Name] = declaration
 			}
 		}
-	}
-	return locationRange{}, false
-}
-
-func declarationLocation(lineNumber int, line string, word string, pattern *regexp.Regexp) (locationRange, bool) {
-	match := pattern.FindStringSubmatchIndex(line)
-	if len(match) != 4 {
-		return locationRange{}, false
-	}
-	if line[match[2]:match[3]] != word {
-		return locationRange{}, false
-	}
-	return locationRange{Range: Range{
-		Start: Position{Line: lineNumber, Character: match[2]},
-		End:   Position{Line: lineNumber, Character: match[3]},
-	}}, true
-}
-
-func cubeAtPosition(text string, line int) (cubeRange, bool) {
-	lines := strings.Split(text, "\n")
-	for index := 0; index < len(lines); index++ {
-		if !cubeHeaderPattern.MatchString(lines[index]) {
+		if declaration, ok := index.declaration(lineNumber, line, typeDeclarationPattern); ok {
+			if _, exists := index.TopLevel[declaration.Name]; !exists {
+				index.TopLevel[declaration.Name] = declaration
+			}
+		}
+		kind, _, ok := blockHeader(line)
+		if !ok {
 			continue
 		}
-		depth := braceDelta(lines[index])
-		for end := index; end < len(lines); end++ {
-			if end > index {
-				depth += braceDelta(lines[end])
-			}
-			if depth <= 0 {
-				if line >= index && line <= end {
-					return cubeRange{StartLine: index, EndLine: end}, true
+		switch kind {
+		case orqcontract.KeywordCube:
+			cube := indexedCube{StartLine: lineNumber, EndLine: index.blockEndLine(lineNumber), Errors: map[string]indexedDeclaration{}}
+			for cubeLine := cube.StartLine; cubeLine <= cube.EndLine; cubeLine++ {
+				name, start, ok := cubeErrorDeclaration(index.Lines[cubeLine].Stripped)
+				if !ok {
+					continue
 				}
-				index = end
-				break
+				cube.Errors[name] = indexedDeclaration{Name: name, Range: index.rangeForBytes(cubeLine, start, start+len(name))}
 			}
+			index.Cubes = append(index.Cubes, cube)
+		case orqcontract.KeywordFlow:
+			flow := indexedFlow{StartLine: lineNumber, EndLine: index.blockEndLine(lineNumber), Blocks: map[string]indexedDeclaration{}}
+			for flowLine := flow.StartLine; flowLine <= flow.EndLine; flowLine++ {
+				for _, pattern := range flowBlockPatterns {
+					declaration, ok := index.declaration(flowLine, index.Lines[flowLine].Stripped, pattern)
+					if !ok {
+						continue
+					}
+					flow.Blocks[declaration.Name] = declaration
+					index.FlowBlocks[declaration.Name] = declaration
+					break
+				}
+			}
+			index.Flows = append(index.Flows, flow)
 		}
 	}
-	return cubeRange{}, false
+	return index
+}
+
+func (d documentIndex) declaration(lineNumber int, line string, pattern *regexp.Regexp) (indexedDeclaration, bool) {
+	match := pattern.FindStringSubmatchIndex(line)
+	if len(match) != 4 {
+		return indexedDeclaration{}, false
+	}
+	name := line[match[2]:match[3]]
+	return indexedDeclaration{Name: name, Range: d.rangeForBytes(lineNumber, match[2], match[3])}, true
+}
+
+func (d documentIndex) rangeForBytes(lineNumber int, startByte int, endByte int) Range {
+	line := d.Lines[lineNumber]
+	return Range{
+		Start: Position{Line: lineNumber, Character: line.utf16Offset(startByte)},
+		End:   Position{Line: lineNumber, Character: line.utf16Offset(endByte)},
+	}
+}
+
+func (d documentIndex) blockEndLine(startLine int) int {
+	depth := braceDelta(d.Lines[startLine].Stripped)
+	if depth <= 0 {
+		return startLine
+	}
+	for end := startLine + 1; end < len(d.Lines); end++ {
+		depth += braceDelta(d.Lines[end].Stripped)
+		if depth <= 0 {
+			return end
+		}
+	}
+	return startLine
+}
+
+func (d documentIndex) cubeAt(line int) *indexedCube {
+	for index := range d.Cubes {
+		cube := &d.Cubes[index]
+		if line >= cube.StartLine && line <= cube.EndLine {
+			return cube
+		}
+	}
+	return nil
+}
+
+func (d documentIndex) flowAt(line int) *indexedFlow {
+	for index := range d.Flows {
+		flow := &d.Flows[index]
+		if line >= flow.StartLine && line <= flow.EndLine {
+			return flow
+		}
+	}
+	return nil
+}
+
+func blockHeader(line string) (string, string, bool) {
+	match := topLevelDeclarationPattern.FindStringSubmatchIndex(line)
+	if len(match) != 4 || !strings.Contains(line[match[3]:], "{") {
+		return "", "", false
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return "", "", false
+	}
+	return fields[0], line[match[2]:match[3]], true
 }
 
 func braceDelta(line string) int {
@@ -307,20 +415,29 @@ func cubeErrorDeclaration(line string) (string, int, bool) {
 	return line[match[2]:match[3]], match[2], true
 }
 
-func wordAtPosition(text string, position Position) (string, bool) {
-	line := lineAt(text, position.Line)
-	if line == "" || position.Character < 0 || position.Character > len(line) {
+func (d documentIndex) wordAtPosition(position Position) (string, bool) {
+	if position.Line < 0 || position.Line >= len(d.Lines) {
 		return "", false
 	}
-	start := position.Character
+	line := d.Lines[position.Line].Raw
+	if line == "" {
+		return "", false
+	}
+	start, ok := d.Lines[position.Line].byteOffset(position.Character)
+	if !ok {
+		return "", false
+	}
 	if start == len(line) {
 		start--
 	}
-	for start > 0 && identifierCharPattern.MatchString(line[start-1:start]) {
+	for start > 0 && isIdentifierByte(line[start-1]) {
 		start--
 	}
-	end := position.Character
-	for end < len(line) && identifierCharPattern.MatchString(line[end:end+1]) {
+	end, ok := d.Lines[position.Line].byteOffset(position.Character)
+	if !ok {
+		return "", false
+	}
+	for end < len(line) && isIdentifierByte(line[end]) {
 		end++
 	}
 	if start >= end {
@@ -329,19 +446,16 @@ func wordAtPosition(text string, position Position) (string, bool) {
 	return line[start:end], true
 }
 
-func lineAt(text string, line int) string {
-	lines := strings.Split(text, "\n")
-	if line < 0 || line >= len(lines) {
-		return ""
-	}
-	return lines[line]
+func isIdentifierByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
 }
 
-func deprecatedDiagnostics(text string) []Diagnostic {
+func deprecatedDiagnostics(index documentIndex) []Diagnostic {
 	var diagnostics []Diagnostic
-	for index, raw := range strings.Split(text, "\n") {
+	for lineNumber, line := range index.Lines {
+		raw := line.Raw
 		start := strings.Index(raw, "@deprecated")
-		if start < 0 || strings.HasPrefix(strings.TrimSpace(raw), "//") {
+		if start < 0 || strings.HasPrefix(strings.TrimSpace(raw), "//") || start >= len(line.Stripped) {
 			continue
 		}
 		message := "deprecated declaration"
@@ -349,7 +463,7 @@ func deprecatedDiagnostics(text string) []Diagnostic {
 			message += ": " + reason
 		}
 		diagnostics = append(diagnostics, Diagnostic{
-			Range:    Range{Start: Position{Line: index, Character: start}, End: Position{Line: index, Character: start + len("@deprecated")}},
+			Range:    index.rangeForBytes(lineNumber, start, start+len("@deprecated")),
 			Severity: 2,
 			Source:   "orqlsp",
 			Message:  message,
@@ -415,7 +529,7 @@ func writeMessage(out io.Writer, msg any) error {
 
 var parserLinePattern = regexp.MustCompile(`line (\d+): (.+)`)
 
-func diagnosticFromError(text string, err error) Diagnostic {
+func diagnosticFromError(index documentIndex, err error) Diagnostic {
 	line := 0
 	message := err.Error()
 	if match := parserLinePattern.FindStringSubmatch(message); len(match) == 3 {
@@ -424,18 +538,19 @@ func diagnosticFromError(text string, err error) Diagnostic {
 		}
 		message = match[2]
 	}
-	return Diagnostic{Range: fullLineRange(text, line), Severity: 1, Source: "orqlsp", Message: message}
+	return Diagnostic{Range: index.fullLineRange(line), Severity: 1, Source: "orqlsp", Message: message}
 }
 
-func typoDiagnostics(text string) []Diagnostic {
+func typoDiagnostics(index documentIndex) []Diagnostic {
 	known := orqcontract.DSLKeywords()
 	knownSet := map[string]struct{}{}
 	for _, word := range known {
 		knownSet[word] = struct{}{}
 	}
 	var diagnostics []Diagnostic
-	for index, raw := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(stripLineComment(raw))
+	for lineNumber, indexed := range index.Lines {
+		raw := indexed.Raw
+		line := strings.TrimSpace(indexed.Stripped)
 		if line == "" || strings.HasPrefix(line, "@") || strings.HasPrefix(line, "->") || line == "}" {
 			continue
 		}
@@ -446,7 +561,7 @@ func typoDiagnostics(text string) []Diagnostic {
 		if suggestion := orqcontract.ClosestDSLKeyword(word); suggestion != "" {
 			start := strings.Index(raw, word)
 			diagnostics = append(diagnostics, Diagnostic{
-				Range:    Range{Start: Position{Line: index, Character: max(start, 0)}, End: Position{Line: index, Character: max(start, 0) + len(word)}},
+				Range:    index.rangeForBytes(lineNumber, max(start, 0), max(start, 0)+len(word)),
 				Severity: 2,
 				Source:   "orqlsp",
 				Message:  fmt.Sprintf("possible typo %q; did you mean %q?", word, suggestion),
@@ -491,12 +606,11 @@ func isLikelyIdentifier(word string) bool {
 	return word[0] >= 'A' && word[0] <= 'Z'
 }
 
-func fullLineRange(text string, line int) Range {
-	lines := strings.Split(text, "\n")
-	if line < 0 || line >= len(lines) {
+func (d documentIndex) fullLineRange(line int) Range {
+	if line < 0 || line >= len(d.Lines) {
 		line = 0
 	}
-	return Range{Start: Position{Line: line, Character: 0}, End: Position{Line: line, Character: len(lines[line])}}
+	return Range{Start: Position{Line: line, Character: 0}, End: Position{Line: line, Character: d.Lines[line].utf16Offset(len(d.Lines[line].Raw))}}
 }
 
 func FileURI(path string) string {

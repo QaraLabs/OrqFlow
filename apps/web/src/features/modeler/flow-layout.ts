@@ -1,4 +1,5 @@
 import type { WorkflowBlock } from "./types";
+import { isEventBlockKind, isGatewayBlockKind } from "./block-metadata";
 
 export type CanvasNode = {
   block: WorkflowBlock;
@@ -214,7 +215,9 @@ function loopBackEdgeRoute(
   const laneY = Math.min(source.y, target.y) - LOOP_BACK_LANE_GAP;
   const labelX = Math.round((sourcePoint.x + targetPoint.x) / HALF);
   const minAnnotationX =
-    Math.min(source.x, target.x) + target.width + LOOP_BACK_ANNOTATION_X_PADDING;
+    Math.min(source.x, target.x) +
+    target.width +
+    LOOP_BACK_ANNOTATION_X_PADDING;
   const maxAnnotationX =
     Math.max(source.x, target.x) -
     LOOP_BACK_ANNOTATION_WIDTH -
@@ -442,18 +445,11 @@ function defaultMarker(point: Port) {
 }
 
 function isGateway(kind: string) {
-  return (
-    kind === "exclusive_gateway" ||
-    kind === "loop_gateway" ||
-    kind === "parallel_gateway" ||
-    kind === "inclusive_gateway"
-  );
+  return isGatewayBlockKind(kind);
 }
 
 function isEvent(kind: string) {
-  return (
-    kind === "start" || kind === "finish" || kind === "kill" || kind === "timer"
-  );
+  return isEventBlockKind(kind);
 }
 
 export function snap(value: number) {

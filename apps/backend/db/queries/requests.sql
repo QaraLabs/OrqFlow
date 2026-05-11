@@ -1,6 +1,7 @@
 -- name: ListRequests :many
 SELECT request_id,
        workflow_name,
+       workflow_snapshot_id,
        workflow_commit_hash,
        workflow_short_commit_hash,
        workflow_source_ref,
@@ -19,6 +20,7 @@ ORDER BY updated_at DESC;
 -- name: ListActiveRequests :many
 SELECT request_id,
        workflow_name,
+       workflow_snapshot_id,
        workflow_commit_hash,
        workflow_short_commit_hash,
        workflow_source_ref,
@@ -38,6 +40,7 @@ ORDER BY updated_at DESC;
 -- name: GetRequest :one
 SELECT request_id,
        workflow_name,
+       workflow_snapshot_id,
        workflow_commit_hash,
        workflow_short_commit_hash,
        workflow_source_ref,
@@ -57,6 +60,7 @@ WHERE request_id = sqlc.arg(request_id);
 INSERT INTO requests (
   request_id,
   workflow_name,
+  workflow_snapshot_id,
   workflow_commit_hash,
   workflow_short_commit_hash,
   workflow_source_ref,
@@ -72,6 +76,7 @@ INSERT INTO requests (
 ) VALUES (
   sqlc.arg(request_id),
   sqlc.arg(workflow_name),
+  sqlc.arg(workflow_snapshot_id),
   sqlc.arg(workflow_commit_hash),
   sqlc.arg(workflow_short_commit_hash),
   sqlc.arg(workflow_source_ref),
@@ -89,6 +94,7 @@ INSERT INTO requests (
 -- name: UpdateRequest :execrows
 UPDATE requests
 SET workflow_name = sqlc.arg(workflow_name),
+    workflow_snapshot_id = sqlc.arg(workflow_snapshot_id),
     workflow_commit_hash = sqlc.arg(workflow_commit_hash),
     workflow_short_commit_hash = sqlc.arg(workflow_short_commit_hash),
     workflow_source_ref = sqlc.arg(workflow_source_ref),

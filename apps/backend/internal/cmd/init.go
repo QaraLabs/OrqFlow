@@ -22,6 +22,7 @@ func newInitCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "init",
 		Short: "Create local OrqFlow runtime files",
+		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			if err := ensureGitIgnore(); err != nil {
 				return err

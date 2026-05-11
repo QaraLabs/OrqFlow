@@ -126,7 +126,7 @@ func Validate(doc *Document) error {
 			return fmt.Errorf("cube %s retry max_attempts must be at least 1", cube.Name)
 		}
 	}
-	if err := validateFlows(doc, types, imports); err != nil {
+	if err := validateFlows(doc, imports); err != nil {
 		return err
 	}
 	flows := map[string]struct{}{}
@@ -201,7 +201,7 @@ func isIdentifier(value string) bool {
 	return true
 }
 
-func validateFlows(doc *Document, types map[string]string, imports map[string]struct{}) error {
+func validateFlows(doc *Document, imports map[string]struct{}) error {
 	receivers := map[string]Receiver{}
 	for _, receiver := range doc.Receivers {
 		receivers[receiver.Name] = receiver
@@ -251,7 +251,6 @@ func validateFlows(doc *Document, types map[string]string, imports map[string]st
 			}
 		}
 	}
-	_ = types
 	return nil
 }
 
@@ -326,24 +325,12 @@ func validateNamedType(name string, types map[string]string, imports map[string]
 }
 
 func isQualifiedWithKnownImport(name string, imports map[string]struct{}) bool {
-	alias, _, ok := splitQualifiedName(name)
+	alias, _, ok := SplitQualifiedName(name)
 	if !ok {
 		return false
 	}
 	_, known := imports[alias]
 	return known
-}
-
-func splitQualifiedName(name string) (string, string, bool) {
-	for index, r := range name {
-		if r == '.' {
-			if index == 0 || index == len(name)-1 {
-				return "", "", false
-			}
-			return name[:index], name[index+1:], true
-		}
-	}
-	return "", "", false
 }
 
 func isScalarType(name string) bool {

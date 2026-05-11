@@ -74,10 +74,19 @@ func main() {
 
 func loadConfigFromEnv() config {
 	return config{
-		API:     getenv("ORQFLOW_API", "http://127.0.0.1:17400"),
+		API:     firstEnv("http://127.0.0.1:17400", "ORQFLOW_URL", "ORQFLOW_API"),
 		Poll:    secondsEnv("ORQFLOW_DEMO_POLL_SECONDS", 0.5),
 		Timeout: secondsEnv("ORQFLOW_DEMO_TIMEOUT_SECONDS", 30),
 	}
+}
+
+func firstEnv(fallback string, keys ...string) string {
+	for _, key := range keys {
+		if value := os.Getenv(key); value != "" {
+			return value
+		}
+	}
+	return fallback
 }
 
 func getenv(key, fallback string) string {

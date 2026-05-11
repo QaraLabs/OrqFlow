@@ -23,6 +23,7 @@ func newServeCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
 		Short: "Run the backend runtime",
+		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg, err := config.Load()
 			if err != nil {
@@ -66,10 +67,7 @@ func waitForRuntime(ctx context.Context, build func(context.Context) (*app.Runti
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			if lastErr != nil {
-				return nil, fmt.Errorf("wait for local postgres readiness: %w", lastErr)
-			}
-			return nil, ctx.Err()
+			return nil, fmt.Errorf("wait for local postgres readiness: %w", lastErr)
 		case <-timer.C:
 		}
 	}
