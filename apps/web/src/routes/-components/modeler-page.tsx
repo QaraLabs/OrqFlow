@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useEffect, useReducer } from "react";
 
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -121,6 +122,7 @@ export function ModelerPage() {
           <Badge variant={draft.dirty ? "outline" : "secondary"}>
             {draft.dirty ? "Unsaved local layout" : "Synced"}
           </Badge>
+          <ThemeToggle />
         </Card>
         <Card className="absolute right-5 bottom-5 z-20 w-[22rem] rounded-md border-border bg-card/95 p-4 text-sm shadow-xl backdrop-blur">
           {selectedBlock ? (

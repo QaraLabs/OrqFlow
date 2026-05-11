@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -557,6 +558,7 @@ function ConsoleHeader(props: {
             Syncing
           </Badge>
         ) : null}
+        <ThemeToggle />
       </div>
     </header>
   );

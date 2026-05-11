@@ -8,6 +8,7 @@ import type {
   ReactFlowInstance,
   Viewport,
 } from "@xyflow/react";
+import type { CSSProperties } from "react";
 
 import {
   Background,
@@ -33,6 +34,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import type { RoutedHandle } from "./flow-layout";
 import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
 import type { WorkflowBlock } from "./types";
 
@@ -72,7 +74,8 @@ export type FlowToken = {
 
 type WorkflowNodeData = {
   block: WorkflowBlock;
-  hasIncoming: boolean;
+  sourceHandles: RoutedHandle[];
+  targetHandles: RoutedHandle[];
   tokens: FlowToken[];
   mode: "readonly" | "modeler";
   now?: string;
@@ -120,15 +123,29 @@ export function FlowCanvas(props: {
     [props.tokens],
   );
   const canvasNodes = useMemo(() => layoutBlocks(props.blocks), [props.blocks]);
-  const incomingBlockIds = useMemo(
-    () =>
-      new Set(
-        props.blocks.flatMap((block) =>
-          (block.outgoing ?? []).map((edge) => edge.to),
-        ),
-      ),
-    [props.blocks],
-  );
+  const routedEdges = useMemo(() => routeEdges(canvasNodes), [canvasNodes]);
+  const handlesByNode = useMemo(() => {
+    const handles = new Map<
+      string,
+      { sourceHandles: RoutedHandle[]; targetHandles: RoutedHandle[] }
+    >();
+    for (const edge of routedEdges) {
+      const source = handles.get(edge.from) ?? {
+        sourceHandles: [],
+        targetHandles: [],
+      };
+      source.sourceHandles.push(edge.sourceHandle);
+      handles.set(edge.from, source);
+
+      const target = handles.get(edge.to) ?? {
+        sourceHandles: [],
+        targetHandles: [],
+      };
+      target.targetHandles.push(edge.targetHandle);
+      handles.set(edge.to, target);
+    }
+    return handles;
+  }, [routedEdges]);
   const nodes = useMemo<WorkflowNode[]>(
     () =>
       canvasNodes.map(({ block, x, y, width, height }) => ({
@@ -137,7 +154,8 @@ export function FlowCanvas(props: {
         position: { x, y },
         data: {
           block,
-          hasIncoming: incomingBlockIds.has(block.id),
+          sourceHandles: handlesByNode.get(block.id)?.sourceHandles ?? [],
+          targetHandles: handlesByNode.get(block.id)?.targetHandles ?? [],
           tokens: tokensByBlock.get(block.id) ?? [],
           mode,
           now: props.now,
@@ -148,17 +166,17 @@ export function FlowCanvas(props: {
         style: { width, height },
         ariaLabel: `${block.title} ${block.kind} block`,
       })),
-    [canvasNodes, incomingBlockIds, mode, props.now, tokensByBlock],
+    [canvasNodes, handlesByNode, mode, props.now, tokensByBlock],
   );
   const edges = useMemo<WorkflowEdge[]>(
     () =>
-      routeEdges(canvasNodes).map((edge) => ({
+      routedEdges.map((edge) => ({
         id: edge.id,
         type: "workflow",
         source: edge.from,
         target: edge.to,
-        sourceHandle: "out",
-        targetHandle: "in",
+        sourceHandle: edge.sourceHandle.id,
+        targetHandle: edge.targetHandle.id,
         selectable: true,
         data: {
           label: edge.label,
@@ -179,7 +197,7 @@ export function FlowCanvas(props: {
           height: 16,
         },
       })),
-    [canvasNodes],
+    [routedEdges],
   );
 
   function centerFlow() {
@@ -311,31 +329,52 @@ const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
           "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
       )}
     >
-      {data.hasIncoming ? (
-        <WorkflowHandle type="target" position={Position.Left} id="in" />
-      ) : null}
+      {data.targetHandles.map((handle) => (
+        <WorkflowHandle key={handle.id} type="target" handle={handle} />
+      ))}
       <BlockContent block={data.block} tokens={data.tokens} now={data.now} />
-      {(data.block.outgoing?.length ?? 0) > 0 ? (
-        <WorkflowHandle type="source" position={Position.Right} id="out" />
-      ) : null}
+      {data.sourceHandles.map((handle) => (
+        <WorkflowHandle key={handle.id} type="source" handle={handle} />
+      ))}
     </BaseNode>
   );
 });
 
 function WorkflowHandle(props: {
-  id: string;
   type: "source" | "target";
-  position: Position;
+  handle: RoutedHandle;
 }) {
   return (
     <Handle
-      id={props.id}
+      id={props.handle.id}
       type={props.type}
-      position={props.position}
+      position={handlePosition(props.handle.side)}
       isConnectable={false}
+      style={handleStyle(props.handle)}
       className="size-3 rounded-full border-2 border-background bg-foreground opacity-75 shadow-sm transition-[opacity,transform] group-hover:scale-125 group-hover:opacity-100"
     />
   );
+}
+
+function handlePosition(side: RoutedHandle["side"]) {
+  switch (side) {
+    case "left":
+      return Position.Left;
+    case "top":
+      return Position.Top;
+    case "bottom":
+      return Position.Bottom;
+    default:
+      return Position.Right;
+  }
+}
+
+function handleStyle(handle: RoutedHandle): CSSProperties {
+  const offset = `calc(50% + ${handle.offset}px)`;
+  if (handle.side === "left" || handle.side === "right") {
+    return { top: offset };
+  }
+  return { left: offset };
 }
 
 function WorkflowEdgeComponent({

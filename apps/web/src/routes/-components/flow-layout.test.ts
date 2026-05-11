@@ -102,4 +102,63 @@ describe("flow layout", () => {
     expect(repeat?.annotationX).toBeLessThan(loop?.x ?? 0);
     expect(repeat?.path).toContain(" -72");
   });
+
+  it("fans outgoing branch handles across different node sides", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "route",
+        title: "Route Order",
+        kind: "exclusive_gateway",
+        layout: { x: 0, y: 100 },
+        outgoing: [
+          {
+            id: "route-to-timer",
+            from: "route",
+            to: "timer",
+          },
+          {
+            id: "route-to-auto",
+            from: "route",
+            to: "auto",
+          },
+          {
+            id: "route-to-skip",
+            from: "route",
+            to: "skip",
+          },
+        ],
+      },
+      {
+        id: "timer",
+        title: "Timer",
+        kind: "timer",
+        layout: { x: 360, y: -40 },
+      },
+      {
+        id: "auto",
+        title: "Auto Approve",
+        kind: "task",
+        layout: { x: 360, y: 100 },
+      },
+      {
+        id: "skip",
+        title: "Skip Notify",
+        kind: "exclusive_gateway",
+        layout: { x: 360, y: 260 },
+      },
+    ];
+
+    const edges = routeEdges(layoutBlocks(blocks));
+
+    expect(edges.map((edge) => [edge.id, edge.sourceHandle.side])).toEqual([
+      ["route-to-timer", "top"],
+      ["route-to-auto", "right"],
+      ["route-to-skip", "bottom"],
+    ]);
+    expect(edges.map((edge) => [edge.id, edge.targetHandle.side])).toEqual([
+      ["route-to-timer", "left"],
+      ["route-to-auto", "left"],
+      ["route-to-skip", "left"],
+    ]);
+  });
 });

@@ -14,6 +14,8 @@ export type RoutedEdge = {
   id: string;
   from: string;
   to: string;
+  sourceHandle: RoutedHandle;
+  targetHandle: RoutedHandle;
   path: string;
   label?: string;
   condition?: string;
@@ -30,6 +32,12 @@ export type RoutedEdge = {
     x2: number;
     y2: number;
   };
+};
+
+export type RoutedHandle = {
+  id: string;
+  side: PortSide;
+  offset: number;
 };
 
 const CARD_WIDTH = 256;
@@ -151,16 +159,37 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
       if (!target) {
         return [];
       }
+      const edgeId = outgoing.id || `${source.block.id}->${target.block.id}`;
       const index = incomingIndex.get(target.block.id) ?? 0;
       incomingIndex.set(target.block.id, index + COUNT_INCREMENT);
       const total = incomingCount.get(target.block.id) ?? COUNT_INCREMENT;
-      const sourcePoint = sourcePort(
+      const sourceTotal = source.block.outgoing?.length ?? COUNT_INCREMENT;
+      const sourceHandle = sourceHandleFor(
+        edgeId,
         source,
         target,
+        outgoing,
         outgoingIndex,
-        source.block.outgoing?.length ?? COUNT_INCREMENT,
+        sourceTotal,
       );
-      const targetPoint = targetPort(target, source, index, total);
+      const targetHandle = targetHandleFor(
+        edgeId,
+        target,
+        source,
+        outgoing,
+        index,
+        total,
+      );
+      const sourcePoint = portOnSide(
+        source,
+        sourceHandle.side,
+        sourceHandle.offset,
+      );
+      const targetPoint = portOnSide(
+        target,
+        targetHandle.side,
+        targetHandle.offset,
+      );
       const loopBackRoute = loopBackEdgeRoute(source, target, outgoing);
       const gap = targetPoint.x - sourcePoint.x;
       const midX = Math.round((sourcePoint.x + targetPoint.x) / HALF);
@@ -177,9 +206,11 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
             ));
       return [
         {
-          id: outgoing.id || `${source.block.id}->${target.block.id}`,
+          id: edgeId,
           from: source.block.id,
           to: target.block.id,
+          sourceHandle,
+          targetHandle,
           label: outgoing.label,
           condition: outgoing.condition,
           default: outgoing.default,
@@ -337,33 +368,55 @@ function outgoingOffset(index: number, total: number) {
   return (index - (total - COUNT_INCREMENT) / HALF) * OUTGOING_PORT_GAP;
 }
 
+function incomingOffset(index: number, total: number) {
+  return (index - (total - COUNT_INCREMENT) / HALF) * INCOMING_PORT_GAP;
+}
+
+type PortSide = "left" | "right" | "top" | "bottom";
 type Port = { x: number; y: number; dx: number; dy: number };
 
-function sourcePort(
+function sourceHandleFor(
+  edgeId: string,
   source: CanvasNode,
   target: CanvasNode,
+  edge: NonNullable<WorkflowBlock["outgoing"]>[number],
   index: number,
   total: number,
-): Port {
+): RoutedHandle {
+  if (edge.loopRole === "repeat" && centerOf(target).x <= centerOf(source).x) {
+    return { id: `source-${edgeId}`, side: "top", offset: 0 };
+  }
+  if (total > COUNT_INCREMENT) {
+    const sourceCenter = centerOf(source);
+    const targetCenter = centerOf(target);
+    const verticalTolerance = Math.max(source.height, target.height) / 3;
+    if (targetCenter.y < sourceCenter.y - verticalTolerance) {
+      return { id: `source-${edgeId}`, side: "top", offset: 0 };
+    }
+    if (targetCenter.y > sourceCenter.y + verticalTolerance) {
+      return { id: `source-${edgeId}`, side: "bottom", offset: 0 };
+    }
+  }
   const side = sideToward(source, target);
-  return portOnSide(source, side, outgoingOffset(index, total));
+  return { id: `source-${edgeId}`, side, offset: outgoingOffset(index, total) };
 }
 
-function targetPort(
+function targetHandleFor(
+  edgeId: string,
   target: CanvasNode,
   source: CanvasNode,
+  edge: NonNullable<WorkflowBlock["outgoing"]>[number],
   index: number,
   total: number,
-): Port {
+): RoutedHandle {
+  if (edge.loopRole === "repeat" && centerOf(target).x <= centerOf(source).x) {
+    return { id: `target-${edgeId}`, side: "top", offset: 0 };
+  }
   const side = sideToward(target, source);
-  return portOnSide(
-    target,
-    side,
-    (index - (total - COUNT_INCREMENT) / HALF) * INCOMING_PORT_GAP,
-  );
+  return { id: `target-${edgeId}`, side, offset: incomingOffset(index, total) };
 }
 
-function sideToward(from: CanvasNode, to: CanvasNode) {
+function sideToward(from: CanvasNode, to: CanvasNode): PortSide {
   const fromCenter = centerOf(from);
   const toCenter = centerOf(to);
   const dx = toCenter.x - fromCenter.x;
