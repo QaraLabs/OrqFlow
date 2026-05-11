@@ -286,11 +286,12 @@ func TestCommandErrorPaths(t *testing.T) {
 	}
 
 	chdir(t, t.TempDir())
-	modelerCmd := newModelerCommand()
-	modelerCmd.SilenceUsage = true
-	modelerCmd.SetArgs([]string{"--no-open"})
-	if err := modelerCmd.Execute(); err == nil || !strings.Contains(err.Error(), "workflow file is required") {
-		t.Fatalf("expected modeler workflow error, got %v", err)
+	modelerRoot, err := resolveModelerRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if modelerRoot == "" {
+		t.Fatal("expected modeler root fallback")
 	}
 
 	serveCmd := newServeCommand()

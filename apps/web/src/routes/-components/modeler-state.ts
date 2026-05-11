@@ -9,6 +9,8 @@ export type ModelerState = {
   valid: boolean;
   issues?: ValidationIssue[];
   definition: WorkflowDoc;
+  sourceContent?: string;
+  browserManaged?: boolean;
 };
 
 export type ModelerDraftState = {
@@ -16,6 +18,7 @@ export type ModelerDraftState = {
   dirty: boolean;
   baseHash: string;
   selectedBlockId: string;
+  selectedEdgeId: string;
   conflict: string;
 };
 
@@ -23,9 +26,12 @@ export type ModelerDraftAction =
   | { type: "remote"; state?: ModelerState }
   | { type: "saved"; state: ModelerState }
   | { type: "move-block"; blockId: string; position: { x: number; y: number } }
+  | { type: "begin-local-edit" }
   | { type: "auto-layout" }
   | { type: "reload"; state?: ModelerState }
   | { type: "select-block"; blockId: string }
+  | { type: "select-edge"; edgeId: string }
+  | { type: "update-edge-annotation"; edgeId: string; annotation: string }
   | { type: "save-failed"; message: string };
 
 export const MODEL_SOURCE_CONFLICT_MESSAGE =
@@ -36,6 +42,7 @@ export const initialModelerDraftState: ModelerDraftState = {
   dirty: false,
   baseHash: "",
   selectedBlockId: "",
+  selectedEdgeId: "",
   conflict: "",
 };
 
@@ -49,7 +56,11 @@ export function modelerDraftReducer(
         return current;
       }
       if (!current.dirty) {
-        return stateFromRemote(action.state, current.selectedBlockId);
+        return stateFromRemote(
+          action.state,
+          current.selectedBlockId,
+          current.selectedEdgeId,
+        );
       }
       if (
         action.state.sourceHash &&
@@ -60,7 +71,11 @@ export function modelerDraftReducer(
       }
       return current;
     case "saved":
-      return stateFromRemote(action.state, current.selectedBlockId);
+      return stateFromRemote(
+        action.state,
+        current.selectedBlockId,
+        current.selectedEdgeId,
+      );
     case "move-block":
       return {
         ...current,
@@ -74,6 +89,8 @@ export function modelerDraftReducer(
             : block,
         ),
       };
+    case "begin-local-edit":
+      return { ...current, dirty: true };
     case "auto-layout": {
       const positions = autoLayout(current.blocks);
       return {
@@ -93,10 +110,41 @@ export function modelerDraftReducer(
     }
     case "reload":
       return action.state
-        ? stateFromRemote(action.state, current.selectedBlockId)
+        ? stateFromRemote(
+            action.state,
+            current.selectedBlockId,
+            current.selectedEdgeId,
+          )
         : initialModelerDraftState;
     case "select-block":
-      return { ...current, selectedBlockId: action.blockId };
+      return {
+        ...current,
+        selectedBlockId: action.blockId,
+        selectedEdgeId: "",
+      };
+    case "select-edge":
+      return { ...current, selectedBlockId: "", selectedEdgeId: action.edgeId };
+    case "update-edge-annotation":
+      return {
+        ...current,
+        dirty: true,
+        blocks: current.blocks.map((block) => {
+          if (!block.outgoing?.some((edge) => edge.id === action.edgeId)) {
+            return block;
+          }
+          return {
+            ...block,
+            outgoing: block.outgoing.map((edge) =>
+              edge.id === action.edgeId
+                ? {
+                    ...edge,
+                    annotation: action.annotation.trim() || undefined,
+                  }
+                : edge,
+            ),
+          };
+        }),
+      };
     case "save-failed":
       return { ...current, conflict: action.message };
   }
@@ -105,12 +153,14 @@ export function modelerDraftReducer(
 function stateFromRemote(
   state: ModelerState,
   selectedBlockId: string,
+  selectedEdgeId = "",
 ): ModelerDraftState {
   return {
     blocks: state.definition.blocks,
     dirty: false,
     baseHash: state.sourceHash,
     selectedBlockId,
+    selectedEdgeId,
     conflict: "",
   };
 }

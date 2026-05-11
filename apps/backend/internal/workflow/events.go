@@ -50,6 +50,78 @@ const (
 	EventPayloadKind                     = "kind"
 )
 
+type EventPayloadField struct {
+	key   string
+	value any
+}
+
+func NewEventPayload(fields ...EventPayloadField) map[string]any {
+	if len(fields) == 0 {
+		return nil
+	}
+	payload := make(map[string]any, len(fields))
+	for _, field := range fields {
+		payload[field.key] = field.value
+	}
+	return payload
+}
+
+func PayloadBlockID(blockID string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadBlockID, value: blockID}
+}
+
+func PayloadEdgeID(edgeID string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadEdgeID, value: edgeID}
+}
+
+func PayloadTopic(topic string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadTopic, value: topic}
+}
+
+func PayloadError(err string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadError, value: err}
+}
+
+func PayloadTo(to string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadTo, value: to}
+}
+
+func PayloadAttempt(attempt int) EventPayloadField {
+	return EventPayloadField{key: EventPayloadAttempt, value: attempt}
+}
+
+func PayloadRetryAt(retryAt time.Time) EventPayloadField {
+	return EventPayloadField{key: EventPayloadRetryAt, value: retryAt}
+}
+
+func PayloadWakeUpAt(wakeUpAt time.Time) EventPayloadField {
+	return EventPayloadField{key: EventPayloadWakeUpAt, value: wakeUpAt}
+}
+
+func PayloadLoopRole(loopRole LoopRole) EventPayloadField {
+	return EventPayloadField{key: EventPayloadLoopRole, value: loopRole}
+}
+
+func PayloadFinishBlockID(blockID string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadFinishBlockID, value: blockID}
+}
+
+func PayloadWorkflowCommitHash(commitHash string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadWorkflowCommitHash, value: commitHash}
+}
+
+func PayloadTargetWorkflowCommitHash(commitHash string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadTargetWorkflowCommitHash, value: commitHash}
+}
+
+func PayloadTargetBlockID(blockID string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadTargetBlockID, value: blockID}
+}
+
+func PayloadKind(kind string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadKind, value: kind}
+}
+
 func NewEvent(requestID, executionID string, eventType EventType, message string, payload map[string]any, correlationID string) RequestEvent {
 	return NewEventAt(requestID, executionID, eventType, message, payload, correlationID, time.Now().UTC())
 }

@@ -21,6 +21,7 @@ type (
 	RuntimeQueueSummary       = workflow.RuntimeQueueSummary
 	RuntimeQueueStatus        = workflow.RuntimeQueueStatus
 	RuntimeSummary            = workflow.RuntimeSummary
+	RuntimeSystem             = workflow.RuntimeSystem
 	RuntimeWorkerSummary      = workflow.RuntimeWorkerSummary
 	ServiceCallResult         = workflow.ServiceCallResult
 	ServiceCallStatus         = workflow.ServiceCallStatus
@@ -90,8 +91,12 @@ var (
 	MatchBlockError                = workflow.MatchBlockError
 	NewEvent                       = workflow.NewEvent
 	ErrorRouteTarget               = workflow.ErrorRouteTarget
+	IsReservedTopLevelKey          = workflow.IsReservedTopLevelKey
 	Set                            = workflow.Set
+	SetRequestSystemMetadata       = workflow.SetRequestSystemMetadata
 	SetSystemValue                 = workflow.SetSystemValue
+	SetWorkflowSystemMetadata      = workflow.SetWorkflowSystemMetadata
 	SourceMetadataForContent       = workflow.SourceMetadataForContent
 	ValidatePayload                = workflow.ValidatePayload
+	ValidateUserContextMutations   = workflow.ValidateUserContextMutations
 )

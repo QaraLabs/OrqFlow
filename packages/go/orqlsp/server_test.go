@@ -294,6 +294,50 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestDocumentSymbolsUseContractMetadataKinds(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate = ValidateOrder -> done;
+  finish done;
+}
+`
+	symbols := DocumentSymbols(text)
+	flowSymbol := findDocumentSymbol(symbols, "CreateOrderFlow")
+	if flowSymbol == nil {
+		t.Fatalf("expected flow document symbol, got %+v", symbols)
+	}
+	if flowSymbol.Kind != int(symbolKindForTopLevel(t, orqcontract.KeywordFlow)) {
+		t.Fatalf("flow symbol kind = %d, want %d", flowSymbol.Kind, symbolKindForTopLevel(t, orqcontract.KeywordFlow))
+	}
+	validateSymbol := findDocumentSymbol(flowSymbol.Children, "validate")
+	if validateSymbol == nil {
+		t.Fatalf("expected validate child symbol, got %+v", flowSymbol.Children)
+	}
+	serviceMetadata, ok := orqcontract.FlowStepMetadata(orqcontract.FlowStepKindService)
+	if !ok {
+		t.Fatal("expected service step metadata")
+	}
+	if validateSymbol.Kind != int(serviceMetadata.LSPSymbolKind) {
+		t.Fatalf("validate symbol kind = %d, want %d", validateSymbol.Kind, serviceMetadata.LSPSymbolKind)
+	}
+}
+
 func TestDefinitionIgnoresBracesInCommentsWhenIndexingCubeErrors(t *testing.T) {
 	text := `syntax = "orq/v1";
 package demo.orders.v1;
@@ -453,6 +497,26 @@ func TestServerRespondsToDefinitionRequest(t *testing.T) {
 		}
 	}
 	t.Fatalf("expected definition response in %s", output.String())
+}
+
+func findDocumentSymbol(symbols []DocumentSymbol, name string) *DocumentSymbol {
+	for index := range symbols {
+		if symbols[index].Name == name {
+			return &symbols[index]
+		}
+	}
+	return nil
+}
+
+func symbolKindForTopLevel(t *testing.T, keyword string) orqcontract.DSLSymbolKind {
+	t.Helper()
+	for _, metadata := range orqcontract.TopLevelBlockMetadata() {
+		if metadata.Keyword == keyword {
+			return metadata.LSPSymbolKind
+		}
+	}
+	t.Fatalf("missing metadata for top-level keyword %s", keyword)
+	return 0
 }
 
 func lspMessage(payload string) string {

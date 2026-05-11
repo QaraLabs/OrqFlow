@@ -68,54 +68,6 @@ const (
 	KeywordNote           = "note"
 )
 
-var dslKeywords = []string{
-	KeywordSyntax,
-	KeywordPackage,
-	KeywordOption,
-	KeywordImport,
-	KeywordType,
-	KeywordEntity,
-	KeywordEvent,
-	KeywordCommand,
-	KeywordEnum,
-	KeywordReceiver,
-	KeywordCube,
-	KeywordFlow,
-	KeywordLayout,
-	KeywordRelation,
-	KeywordAccepts,
-	KeywordReturns,
-	KeywordEmits,
-	KeywordIdempotencyKey,
-	KeywordTimeout,
-	KeywordInput,
-	KeywordOutput,
-	KeywordError,
-	KeywordRetry,
-	KeywordMaxAttempts,
-	KeywordBackoff,
-	KeywordOnFail,
-	KeywordOnError,
-	KeywordReceive,
-	KeywordStep,
-	KeywordTask,
-	KeywordTimer,
-	KeywordKill,
-	KeywordFinish,
-	KeywordExclusive,
-	KeywordLoop,
-	KeywordIf,
-	KeywordRepeat,
-	KeywordExit,
-	KeywordWhen,
-	KeywordDefault,
-	KeywordBlock,
-	KeywordAt,
-	KeywordBy,
-	KeywordColor,
-	KeywordNote,
-}
-
 func DSLKeywords() []string {
 	return append([]string(nil), dslKeywords...)
 }
@@ -158,19 +110,8 @@ func levenshtein(a, b string) int {
 }
 
 func IsBuiltInFlowStepKind(kind FlowStepKind) bool {
-	switch kind {
-	case FlowStepKindService,
-		FlowStepKindReceive,
-		FlowStepKindTask,
-		FlowStepKindTimer,
-		FlowStepKindKill,
-		FlowStepKindFinish,
-		FlowStepKindExclusiveGateway,
-		FlowStepKindLoopGateway:
-		return true
-	default:
-		return false
-	}
+	_, ok := FlowStepMetadata(kind)
+	return ok
 }
 
 func LoopRouteRoles() []FlowRouteRole {

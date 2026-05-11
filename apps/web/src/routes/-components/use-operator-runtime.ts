@@ -1,0 +1,324 @@
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+
+import {
+  REQUEST_PAGE_SIZE,
+  useCreateOperatorRequestMutation,
+  useOperatorActionMutation,
+  useRequestDetailsQuery,
+  useRequestMessageMutation,
+  useRequestsPageQuery,
+  useRequestsQuery,
+  useRuntimeQuery,
+} from "@/lib/api/operator";
+
+import type { Request } from "./types";
+
+import {
+  randomPayloadText,
+  validatePayloadText,
+} from "./create-request-payload";
+import {
+  buildFlowTokens,
+  buildRequestCounts,
+  buildWorkflowCommitOptions,
+  filterRequestsByWorkflowCommitHash,
+} from "./operator-state";
+
+export type SyncErrorNotice = {
+  id: string;
+  title: string;
+  message: string;
+};
+
+export function useOperatorRuntime(props: {
+  detailRequestId: string;
+  isCreateRequestOpen: boolean;
+  onRequestCreated: (requestId: string) => void;
+}) {
+  const [requestFilter, setRequestFilter] = useState("");
+  const [executionFilter, setExecutionFilter] = useState("");
+  const [requestTab, setRequestTab] = useState<
+    "active" | "incidents" | "history"
+  >("active");
+  const [workflowCommitHashFilter, setWorkflowCommitHashFilter] = useState("");
+  const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(true);
+  const [requestPage, setRequestPage] = useState(1);
+  const [createRequestBody, setCreateRequestBody] = useState("{}");
+  const [createRequestError, setCreateRequestError] = useState("");
+  const requestFilterDeferred = useDeferredValue(requestFilter);
+  const executionFilterDeferred = useDeferredValue(executionFilter);
+
+  const runtime = useRuntimeQuery();
+  const requests = useRequestsQuery();
+  const allRequests = useMemo(() => requests.data ?? [], [requests.data]);
+  const commitOptions = useMemo(
+    () => buildWorkflowCommitOptions(allRequests, runtime.data),
+    [allRequests, runtime.data],
+  );
+
+  useEffect(() => {
+    if (workflowCommitHashFilter === "" && commitOptions.length > 0) {
+      setWorkflowCommitHashFilter(commitOptions[0]);
+    }
+  }, [commitOptions, workflowCommitHashFilter]);
+
+  const effectiveWorkflowCommitHashFilter =
+    workflowCommitHashFilter || commitOptions[0] || "all";
+  const pagedRequests = useRequestsPageQuery({
+    tab: requestTab,
+    workflowCommitHash: effectiveWorkflowCommitHashFilter,
+    requestSearch: requestFilterDeferred,
+    executionSearch: executionFilterDeferred,
+    page: requestPage,
+    pageSize: REQUEST_PAGE_SIZE,
+  });
+  const requestDetails = useRequestDetailsQuery(props.detailRequestId);
+
+  const scopedRequests = useMemo(
+    () =>
+      filterRequestsByWorkflowCommitHash(
+        allRequests,
+        effectiveWorkflowCommitHashFilter,
+      ),
+    [allRequests, effectiveWorkflowCommitHashFilter],
+  );
+  const workflow = runtime.data?.workflowDefinition;
+  const entrySchema = workflow?.entry?.schema;
+  const entryExample = workflow?.entry?.example ?? {};
+  const randomRequestExample = useMemo(
+    () => randomPayloadText(entrySchema, entryExample),
+    [entryExample, entrySchema],
+  );
+  const detailRequest =
+    requestDetails.data ??
+    allRequests.find((request) => request.requestId === props.detailRequestId);
+  const tokens = useMemo(
+    () => buildFlowTokens(scopedRequests),
+    [scopedRequests],
+  );
+  const counts = useMemo(
+    () => buildRequestCounts(scopedRequests),
+    [scopedRequests],
+  );
+  const visibleRequests = pagedRequests.data?.items ?? [];
+  const createRequestValidation = useMemo(
+    () => validatePayloadText(createRequestBody, entrySchema),
+    [createRequestBody, entrySchema],
+  );
+  const syncErrorNotice = useMemo(
+    () =>
+      buildSyncErrorNotice([
+        {
+          label: "Runtime",
+          error: runtime.error,
+          errorUpdatedAt: runtime.errorUpdatedAt,
+        },
+        {
+          label: "Requests",
+          error: requests.error,
+          errorUpdatedAt: requests.errorUpdatedAt,
+        },
+        {
+          label: "Request page",
+          error: pagedRequests.error,
+          errorUpdatedAt: pagedRequests.errorUpdatedAt,
+        },
+        {
+          label: "Request details",
+          error: props.detailRequestId ? requestDetails.error : null,
+          errorUpdatedAt: requestDetails.errorUpdatedAt,
+        },
+      ]),
+    [
+      pagedRequests.error,
+      pagedRequests.errorUpdatedAt,
+      props.detailRequestId,
+      requestDetails.error,
+      requestDetails.errorUpdatedAt,
+      requests.error,
+      requests.errorUpdatedAt,
+      runtime.error,
+      runtime.errorUpdatedAt,
+    ],
+  );
+
+  useEffect(() => {
+    if (!props.isCreateRequestOpen) {
+      setCreateRequestBody(randomRequestExample);
+      setCreateRequestError("");
+    }
+  }, [props.isCreateRequestOpen, randomRequestExample]);
+
+  const operatorAction = useOperatorActionMutation(props.detailRequestId);
+  const receiveMessage = useRequestMessageMutation(props.detailRequestId);
+  const createRequest = useCreateOperatorRequestMutation({
+    onSuccess: (request) => {
+      setRequestTab("active");
+      setRequestPage(1);
+      setCreateRequestError("");
+      props.onRequestCreated(request.requestId);
+    },
+    onError: (error) => {
+      setCreateRequestError(
+        error instanceof Error ? error.message : "failed to create request",
+      );
+    },
+  });
+
+  function changeWorkflowCommitHash(commitHash: string) {
+    setWorkflowCommitHashFilter(commitHash);
+    setRequestPage(1);
+  }
+
+  function changeRequestTab(tab: "active" | "incidents" | "history") {
+    setRequestTab(tab);
+    setRequestPage(1);
+  }
+
+  function changeRequestFilter(value: string) {
+    setRequestFilter(value);
+    setRequestPage(1);
+  }
+
+  function changeExecutionFilter(value: string) {
+    setExecutionFilter(value);
+    setRequestPage(1);
+  }
+
+  function prepareCreateRequest() {
+    setCreateRequestBody(randomPayloadText(entrySchema, entryExample));
+    setCreateRequestError("");
+  }
+
+  function useRandomCreateRequest() {
+    setCreateRequestBody(randomPayloadText(entrySchema, entryExample));
+    setCreateRequestError("");
+  }
+
+  function submitCreateRequest() {
+    setCreateRequestError("");
+    let payload: unknown;
+    try {
+      payload = JSON.parse(createRequestBody);
+    } catch (error) {
+      setCreateRequestError(
+        error instanceof Error ? error.message : "invalid JSON payload",
+      );
+      return;
+    }
+    const validation = validatePayloadText(createRequestBody, entrySchema);
+    if (!validation.valid) {
+      setCreateRequestError(validation.issues.slice(0, 4).join(" "));
+      return;
+    }
+    createRequest.mutate(payload);
+  }
+
+  function restartRequest(request: Request) {
+    if (!request.incident) {
+      return;
+    }
+    operatorAction.mutate({
+      requestId: request.requestId,
+      payload: {
+        action: "restart",
+        expectedRevision: request.revision,
+        executionId: request.incident.executionId,
+        blockId: request.incident.blockId,
+      },
+    });
+  }
+
+  function cancelRequest(request: Request) {
+    operatorAction.mutate({
+      requestId: request.requestId,
+      payload: {
+        action: "cancel",
+        expectedRevision: request.revision,
+      },
+    });
+  }
+
+  function sendRequestMessage(
+    request: Request,
+    executionId: string,
+    topic: string,
+  ) {
+    receiveMessage.mutate({
+      requestId: request.requestId,
+      executionId,
+      topic,
+    });
+  }
+
+  return {
+    allRequests,
+    changeExecutionFilter,
+    changeRequestFilter,
+    changeRequestTab,
+    changeWorkflowCommitHash,
+    commitOptions,
+    counts,
+    createRequest,
+    createRequestBody,
+    createRequestError,
+    createRequestValidation,
+    detailRequest,
+    effectiveWorkflowCommitHashFilter,
+    executionFilter,
+    isRequestActionPending:
+      operatorAction.isPending || receiveMessage.isPending,
+    isWorkbenchOpen,
+    pagedRequests,
+    prepareCreateRequest,
+    randomRequestExample,
+    requestFilter,
+    requestPage,
+    requestTab,
+    runtime,
+    scopedRequests,
+    setCreateRequestBody,
+    setCreateRequestError,
+    setIsWorkbenchOpen,
+    setRequestPage,
+    submitCreateRequest,
+    useRandomCreateRequest,
+    cancelRequest,
+    restartRequest,
+    sendRequestMessage,
+    syncErrorNotice,
+    tokens,
+    visibleRequests,
+    workflow,
+  };
+}
+
+function buildSyncErrorNotice(
+  queries: Array<{
+    label: string;
+    error: unknown;
+    errorUpdatedAt: number;
+  }>,
+): SyncErrorNotice | null {
+  const failedQuery = queries.find((query) => query.error);
+  if (!failedQuery) {
+    return null;
+  }
+
+  const message = errorMessage(failedQuery.error);
+  return {
+    id: `${failedQuery.label}:${failedQuery.errorUpdatedAt}:${message}`,
+    title: "Sync timeout",
+    message: `${failedQuery.label} refresh failed. ${message}`,
+  };
+}
+
+function errorMessage(error: unknown) {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  if (typeof error === "string" && error) {
+    return error;
+  }
+  return "The operator API did not respond before the refresh deadline.";
+}

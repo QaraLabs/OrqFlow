@@ -51,8 +51,9 @@ func (s *Server) handle(msg requestMessage) error {
 	case "initialize":
 		return s.respond(msg.ID, initializeResult{
 			Capabilities: serverCapabilities{
-				TextDocumentSync:   1,
-				DefinitionProvider: true,
+				TextDocumentSync:       1,
+				DefinitionProvider:     true,
+				DocumentSymbolProvider: true,
 			},
 		})
 	case "shutdown":
@@ -99,6 +100,12 @@ func (s *Server) handle(msg requestMessage) error {
 			return s.respond(msg.ID, nil)
 		}
 		return s.respond(msg.ID, location)
+	case "textDocument/documentSymbol":
+		var params documentSymbolParams
+		if err := json.Unmarshal(msg.Params, &params); err != nil {
+			return s.respond(msg.ID, nil)
+		}
+		return s.respond(msg.ID, DocumentSymbols(s.docs[params.TextDocument.URI]))
 	default:
 		if msg.ID != nil {
 			return s.respondError(msg.ID, -32601, "method not found")
@@ -164,9 +171,42 @@ func Definition(uri string, text string, position Position) *Location {
 	return nil
 }
 
+func DocumentSymbols(text string) []DocumentSymbol {
+	index := newDocumentIndex(text)
+	symbols := make([]DocumentSymbol, 0, len(index.TopLevelDeclarations))
+	for _, declaration := range index.TopLevelDeclarations {
+		symbol := DocumentSymbol{
+			Name:           declaration.Name,
+			Kind:           int(symbolKindOrDefault(declaration.SymbolKind)),
+			Range:          declaration.Range,
+			SelectionRange: declaration.Range,
+		}
+		if flow := index.flowStartingAt(declaration.Range.Start.Line); flow != nil {
+			for _, child := range flow.Declarations {
+				symbol.Children = append(symbol.Children, DocumentSymbol{
+					Name:           child.Name,
+					Kind:           int(symbolKindOrDefault(child.SymbolKind)),
+					Range:          child.Range,
+					SelectionRange: child.Range,
+				})
+			}
+		}
+		symbols = append(symbols, symbol)
+	}
+	return symbols
+}
+
+func symbolKindOrDefault(kind orqcontract.DSLSymbolKind) orqcontract.DSLSymbolKind {
+	if kind == 0 {
+		return orqcontract.DSLSymbolKindObject
+	}
+	return kind
+}
+
 type indexedDeclaration struct {
-	Name  string
-	Range Range
+	Name       string
+	Range      Range
+	SymbolKind orqcontract.DSLSymbolKind
 }
 
 func (d indexedDeclaration) location(uri string) *Location {
@@ -227,35 +267,31 @@ type indexedCube struct {
 }
 
 type indexedFlow struct {
-	StartLine int
-	EndLine   int
-	Blocks    map[string]indexedDeclaration
+	StartLine    int
+	EndLine      int
+	Blocks       map[string]indexedDeclaration
+	Declarations []indexedDeclaration
 }
 
 type documentIndex struct {
-	Lines      []indexedLine
-	TopLevel   map[string]indexedDeclaration
-	FlowBlocks map[string]indexedDeclaration
-	Cubes      []indexedCube
-	Flows      []indexedFlow
+	Lines                []indexedLine
+	TopLevel             map[string]indexedDeclaration
+	TopLevelDeclarations []indexedDeclaration
+	FlowBlocks           map[string]indexedDeclaration
+	Cubes                []indexedCube
+	Flows                []indexedFlow
 }
 
 var (
-	topLevelDeclarationPattern = regexp.MustCompile(`^\s*(?:entity|event|command|enum|receiver|cube|flow|layout)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	typeDeclarationPattern     = regexp.MustCompile(`^\s*type\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	flowBlockPatterns          = []*regexp.Regexp{
-		regexp.MustCompile(`^\s*step\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-		regexp.MustCompile(`^\s*receive\s+([A-Za-z_][A-Za-z0-9_]*)\s*=`),
-		regexp.MustCompile(`^\s*timer\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-		regexp.MustCompile(`^\s*task\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-		regexp.MustCompile(`^\s*kill\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-		regexp.MustCompile(`^\s*finish\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-		regexp.MustCompile(`^\s*exclusive\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-		regexp.MustCompile(`^\s*if\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-		regexp.MustCompile(`^\s*loop\s+([A-Za-z_][A-Za-z0-9_]*)\b`),
-	}
-	cubeErrorPattern = regexp.MustCompile(`^\s*error\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$`)
+	topLevelDeclarationPattern = regexp.MustCompile(`^\s*(?:` + keywordAlternation(orqcontract.TopLevelBlockKeywords()) + `)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	flowBlockPatterns          = compileFlowBlockPatterns()
+	cubeErrorPattern           = regexp.MustCompile(`^\s*error\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$`)
 )
+
+type flowBlockDeclarationPattern struct {
+	Pattern    *regexp.Regexp
+	SymbolKind orqcontract.DSLSymbolKind
+}
 
 func newDocumentIndex(text string) documentIndex {
 	rawLines := strings.Split(text, "\n")
@@ -271,12 +307,9 @@ func newDocumentIndex(text string) documentIndex {
 		line := index.Lines[lineNumber].Stripped
 		if declaration, ok := index.declaration(lineNumber, line, topLevelDeclarationPattern); ok {
 			if _, exists := index.TopLevel[declaration.Name]; !exists {
+				declaration.SymbolKind = topLevelSymbolKind(line)
 				index.TopLevel[declaration.Name] = declaration
-			}
-		}
-		if declaration, ok := index.declaration(lineNumber, line, typeDeclarationPattern); ok {
-			if _, exists := index.TopLevel[declaration.Name]; !exists {
-				index.TopLevel[declaration.Name] = declaration
+				index.TopLevelDeclarations = append(index.TopLevelDeclarations, declaration)
 			}
 		}
 		kind, _, ok := blockHeader(line)
@@ -298,11 +331,13 @@ func newDocumentIndex(text string) documentIndex {
 			flow := indexedFlow{StartLine: lineNumber, EndLine: index.blockEndLine(lineNumber), Blocks: map[string]indexedDeclaration{}}
 			for flowLine := flow.StartLine; flowLine <= flow.EndLine; flowLine++ {
 				for _, pattern := range flowBlockPatterns {
-					declaration, ok := index.declaration(flowLine, index.Lines[flowLine].Stripped, pattern)
+					declaration, ok := index.declaration(flowLine, index.Lines[flowLine].Stripped, pattern.Pattern)
 					if !ok {
 						continue
 					}
+					declaration.SymbolKind = pattern.SymbolKind
 					flow.Blocks[declaration.Name] = declaration
+					flow.Declarations = append(flow.Declarations, declaration)
 					index.FlowBlocks[declaration.Name] = declaration
 					break
 				}
@@ -311,6 +346,40 @@ func newDocumentIndex(text string) documentIndex {
 		}
 	}
 	return index
+}
+
+func keywordAlternation(keywords []string) string {
+	quoted := make([]string, 0, len(keywords))
+	for _, keyword := range keywords {
+		quoted = append(quoted, regexp.QuoteMeta(keyword))
+	}
+	return strings.Join(quoted, "|")
+}
+
+func compileFlowBlockPatterns() []flowBlockDeclarationPattern {
+	metadata := orqcontract.FlowBlockMetadata()
+	patterns := make([]flowBlockDeclarationPattern, 0, len(metadata))
+	for _, construct := range metadata {
+		pattern := `^\s*` + regexp.QuoteMeta(construct.Keyword) + `\s+([A-Za-z_][A-Za-z0-9_]*)\b`
+		if construct.Keyword == orqcontract.KeywordReceive {
+			pattern = `^\s*` + regexp.QuoteMeta(construct.Keyword) + `\s+([A-Za-z_][A-Za-z0-9_]*)\s*=`
+		}
+		patterns = append(patterns, flowBlockDeclarationPattern{
+			Pattern:    regexp.MustCompile(pattern),
+			SymbolKind: construct.LSPSymbolKind,
+		})
+	}
+	return patterns
+}
+
+func topLevelSymbolKind(line string) orqcontract.DSLSymbolKind {
+	keyword := firstWord(line)
+	for _, metadata := range orqcontract.TopLevelBlockMetadata() {
+		if metadata.Keyword == keyword {
+			return metadata.LSPSymbolKind
+		}
+	}
+	return orqcontract.DSLSymbolKindObject
 }
 
 func (d documentIndex) declaration(lineNumber int, line string, pattern *regexp.Regexp) (indexedDeclaration, bool) {
@@ -358,6 +427,16 @@ func (d documentIndex) flowAt(line int) *indexedFlow {
 	for index := range d.Flows {
 		flow := &d.Flows[index]
 		if line >= flow.StartLine && line <= flow.EndLine {
+			return flow
+		}
+	}
+	return nil
+}
+
+func (d documentIndex) flowStartingAt(line int) *indexedFlow {
+	for index := range d.Flows {
+		flow := &d.Flows[index]
+		if flow.StartLine == line {
 			return flow
 		}
 	}
@@ -647,8 +726,9 @@ type initializeResult struct {
 }
 
 type serverCapabilities struct {
-	TextDocumentSync   int  `json:"textDocumentSync"`
-	DefinitionProvider bool `json:"definitionProvider"`
+	TextDocumentSync       int  `json:"textDocumentSync"`
+	DefinitionProvider     bool `json:"definitionProvider"`
+	DocumentSymbolProvider bool `json:"documentSymbolProvider"`
 }
 
 type didOpenParams struct {
@@ -683,6 +763,10 @@ type definitionParams struct {
 	Position     Position               `json:"position"`
 }
 
+type documentSymbolParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+}
+
 type textDocumentIdentifier struct {
 	URI string `json:"uri"`
 }
@@ -707,6 +791,14 @@ type Range struct {
 type Location struct {
 	URI   string `json:"uri"`
 	Range Range  `json:"range"`
+}
+
+type DocumentSymbol struct {
+	Name           string           `json:"name"`
+	Kind           int              `json:"kind"`
+	Range          Range            `json:"range"`
+	SelectionRange Range            `json:"selectionRange"`
+	Children       []DocumentSymbol `json:"children,omitempty"`
 }
 
 type Position struct {

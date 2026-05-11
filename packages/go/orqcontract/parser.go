@@ -135,18 +135,18 @@ func parseBlockHeader(line string) (string, string, error) {
 		return "alias", strings.TrimSpace(strings.TrimPrefix(line, "type")), nil
 	}
 	if !strings.HasSuffix(line, "{") {
-		return "", "", statementError("top-level", line, topLevelKeywords(), "use '<kind> <Name> {' for declarations such as receiver, cube, flow, or layout")
+		return "", "", statementError("top-level", line, TopLevelKeywords(), "use '<kind> <Name> {' for declarations such as receiver, cube, flow, or layout")
 	}
 	line = strings.TrimSpace(strings.TrimSuffix(line, "{"))
 	parts := strings.Fields(line)
 	if len(parts) != 2 {
 		return "", "", fmt.Errorf("invalid block header %q; use '<kind> <Name> {'", line)
 	}
-	switch parts[0] {
-	case "entity", "type", "event", "command", "enum", "receiver", "cube", "flow", "layout":
+	switch {
+	case IsTopLevelBlockKeyword(parts[0]):
 		return parts[0], parts[1], nil
 	default:
-		return "", "", statementError("top-level", parts[0], topLevelKeywords(), "use one of entity, type, event, command, enum, receiver, cube, flow, or layout")
+		return "", "", statementError("top-level", parts[0], TopLevelKeywords(), "use one of entity, type, event, command, enum, receiver, cube, flow, or layout")
 	}
 }
 
@@ -356,7 +356,7 @@ func parseReceiver(name string, body []string) (Receiver, error) {
 			}
 			receiver.Timeout = value
 		default:
-			return Receiver{}, statementError("receiver", line, receiverKeywords(), "receiver blocks support accepts, returns, emits, idempotency_key, timeout, and @deprecated")
+			return Receiver{}, statementError("receiver", line, ReceiverFieldKeywords(), "receiver blocks support accepts, returns, emits, idempotency_key, timeout, and @deprecated")
 		}
 	}
 	return receiver, nil
@@ -401,7 +401,7 @@ func parseCube(name string, body []string) (Cube, error) {
 			cube.Retry = retry
 			index = nextIndex
 		default:
-			return Cube{}, statementError("cube", line, cubeKeywords(), "cube blocks support input, output, error, on_error, on_fail, retry, and @deprecated")
+			return Cube{}, statementError("cube", line, CubeFieldKeywords(), "cube blocks support input, output, error, on_error, on_fail, retry, and @deprecated")
 		}
 	}
 	return cube, nil
@@ -441,7 +441,7 @@ func parseRetryPolicy(body []string, index int) (*RetryPolicy, int, error) {
 			}
 			policy.Backoff = value
 		default:
-			return statementError("retry", line, retryKeywords(), "retry blocks support max_attempts and backoff")
+			return statementError("retry", line, RetryFieldKeywords(), "retry blocks support max_attempts and backoff")
 		}
 		return nil
 	})
@@ -521,14 +521,14 @@ func parseFlow(name string, body []string) (Flow, error) {
 		case strings.HasPrefix(line, "returns "):
 			flow.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
 		default:
-			return Flow{}, statementError("flow", line, flowKeywords(), "flow blocks support receive, step, task, timer, kill, finish, exclusive, if, loop, returns, and @deprecated")
+			return Flow{}, statementError("flow", line, FlowFieldKeywords(), "flow blocks support receive, step, task, timer, kill, finish, exclusive, if, loop, returns, and @deprecated")
 		}
 	}
 	return flow, nil
 }
 
 func parseLinearFlowStep(kind FlowStepKind, line string) (FlowStep, string, error) {
-	raw := strings.TrimSpace(strings.TrimPrefix(line, flowStepKeyword(kind)+" "))
+	raw := strings.TrimSpace(strings.TrimPrefix(line, FlowStepKeyword(kind)+" "))
 	raw, color := parseFlowColor(raw)
 	raw, next, note, err := parseFlowTarget(raw)
 	if err != nil {
@@ -563,21 +563,6 @@ func parseLinearFlowStep(kind FlowStepKind, line string) (FlowStep, string, erro
 		return FlowStep{}, "", fmt.Errorf("unsupported linear flow step kind %s", kind)
 	}
 	return step, "", nil
-}
-
-func flowStepKeyword(kind FlowStepKind) string {
-	switch kind {
-	case FlowStepKindReceive:
-		return KeywordReceive
-	case FlowStepKindService:
-		return KeywordStep
-	case FlowStepKindTask:
-		return KeywordTask
-	case FlowStepKindTimer:
-		return KeywordTimer
-	default:
-		return string(kind)
-	}
 }
 
 func parseExclusiveFlowStep(body []string, index int) (FlowStep, int, error) {
@@ -699,7 +684,7 @@ func parseRouteLine(line string) (FlowRoute, error) {
 	if strings.HasPrefix(line, "-> ") {
 		return parseArrowRoute(line)
 	}
-	return FlowRoute{}, statementError("exclusive route", line, routeKeywords(), "exclusive routes use 'when <condition> -> <target>', 'default -> <target>', or '-> <target>'")
+	return FlowRoute{}, statementError("exclusive route", line, RouteKeywords(), "exclusive routes use 'when <condition> -> <target>', 'default -> <target>', or '-> <target>'")
 }
 
 func parseLoopRouteLine(line string) (FlowRoute, error) {
@@ -729,7 +714,7 @@ func parseLoopRouteLine(line string) (FlowRoute, error) {
 			return route, nil
 		}
 	}
-	return FlowRoute{}, statementError("loop route", line, loopRouteKeywords(), "loop routes use 'repeat when <condition> -> <target>' or 'exit default -> <target>'")
+	return FlowRoute{}, statementError("loop route", line, LoopRouteKeywords(), "loop routes use 'repeat when <condition> -> <target>' or 'exit default -> <target>'")
 }
 
 func parseArrowRoute(line string) (FlowRoute, error) {
@@ -781,7 +766,7 @@ func parseLayout(name string, body []string) (Layout, error) {
 	for _, line := range body {
 		line = strings.TrimSuffix(line, ";")
 		if !strings.HasPrefix(line, "block ") {
-			return Layout{}, statementError("layout", line, []string{KeywordBlock}, "layout entries use 'block <id> at <x>,<y>'")
+			return Layout{}, statementError("layout", line, LayoutFieldKeywords(), "layout entries use 'block <id> at <x>,<y>'")
 		}
 		parts := strings.SplitN(strings.TrimSpace(strings.TrimPrefix(line, "block ")), " at ", 2)
 		if len(parts) != 2 {
@@ -821,34 +806,6 @@ func firstWord(line string) string {
 		return ""
 	}
 	return fields[0]
-}
-
-func topLevelKeywords() []string {
-	return []string{KeywordSyntax, KeywordPackage, KeywordOption, KeywordImport, KeywordType, KeywordEntity, KeywordEvent, KeywordCommand, KeywordEnum, KeywordReceiver, KeywordCube, KeywordFlow, KeywordLayout}
-}
-
-func receiverKeywords() []string {
-	return []string{KeywordAccepts, KeywordReturns, KeywordEmits, KeywordIdempotencyKey, KeywordTimeout}
-}
-
-func cubeKeywords() []string {
-	return []string{KeywordInput, KeywordOutput, KeywordError, KeywordOnError, KeywordOnFail, KeywordRetry}
-}
-
-func retryKeywords() []string {
-	return []string{KeywordMaxAttempts, KeywordBackoff}
-}
-
-func flowKeywords() []string {
-	return []string{KeywordReceive, KeywordStep, KeywordTask, KeywordTimer, KeywordKill, KeywordFinish, KeywordExclusive, KeywordIf, KeywordLoop, KeywordReturns}
-}
-
-func routeKeywords() []string {
-	return []string{KeywordWhen, KeywordDefault}
-}
-
-func loopRouteKeywords() []string {
-	return []string{KeywordRepeat, KeywordExit}
 }
 
 func parseTypeRef(raw string) TypeRef {

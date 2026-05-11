@@ -56,6 +56,56 @@ describe("modeler draft reducer", () => {
     expect(conflicted.conflict).toBe(MODEL_SOURCE_CONFLICT_MESSAGE);
   });
 
+  it("marks the draft dirty before drag commits so polling cannot reset it", () => {
+    const loaded = modelerDraftReducer(initialModelerDraftState, {
+      type: "remote",
+      state: remote("hash_a"),
+    });
+    const editing = modelerDraftReducer(loaded, { type: "begin-local-edit" });
+    const polled = modelerDraftReducer(editing, {
+      type: "remote",
+      state: remote("hash_a"),
+    });
+
+    expect(polled.dirty).toBe(true);
+    expect(polled.baseHash).toBe("hash_a");
+  });
+
+  it("edits an edge annotation without selecting a block", () => {
+    const loaded = modelerDraftReducer(initialModelerDraftState, {
+      type: "remote",
+      state: {
+        ...remote("hash_a"),
+        definition: {
+          name: "orders",
+          blocks: [
+            {
+              id: "start",
+              title: "Start",
+              kind: "start",
+              outgoing: [{ id: "start->finish", from: "start", to: "finish" }],
+            },
+            { id: "finish", title: "Finish", kind: "finish" },
+          ],
+        },
+      },
+    });
+    const selected = modelerDraftReducer(loaded, {
+      type: "select-edge",
+      edgeId: "start->finish",
+    });
+    const edited = modelerDraftReducer(selected, {
+      type: "update-edge-annotation",
+      edgeId: "start->finish",
+      annotation: "Happy path",
+    });
+
+    expect(edited.selectedBlockId).toBe("");
+    expect(edited.selectedEdgeId).toBe("start->finish");
+    expect(edited.dirty).toBe(true);
+    expect(edited.blocks[0].outgoing?.[0].annotation).toBe("Happy path");
+  });
+
   it("reloads from remote after a conflict", () => {
     const dirty = {
       ...initialModelerDraftState,

@@ -25,6 +25,10 @@ type ErrorBody struct {
 	Message string       `json:"message"`
 }
 
+type healthResponse struct {
+	Status string `json:"status"`
+}
+
 type readinessResponse struct {
 	Status         string                  `json:"status"`
 	Store          readinessStore          `json:"store"`

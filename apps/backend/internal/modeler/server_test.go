@@ -58,6 +58,198 @@ func TestUpdateLayoutBlockAppendsLayout(t *testing.T) {
 	}
 }
 
+func TestModelerHomeAndOpenWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	source := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+option go_package = "github.com/acme/demo/ordersv1;ordersv1";
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+  returns CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  returns start.output;
+}
+`) + "\n"
+	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	server := New("", "")
+	server.recentPath = filepath.Join(dir, "recent.json")
+	handler := server.Handler()
+
+	rec := perform(handler, http.MethodGet, "/api/v1/modeler/home", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"recent":[]`) {
+		t.Fatalf("unexpected empty home: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = perform(handler, http.MethodGet, "/api/v1/modeler/workflow", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("workflow should require an open file, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	payload, _ := json.Marshal(OpenInput{Path: workflowPath})
+	rec = perform(handler, http.MethodPost, "/api/v1/modeler/open", payload)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"workflowPath"`) {
+		t.Fatalf("unexpected open response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = perform(handler, http.MethodGet, "/api/v1/modeler/home", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), workflowPath) || !strings.Contains(rec.Body.String(), `"activeWorkflowPath"`) {
+		t.Fatalf("expected recent and active workflow: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestModelerOpenContentAndSaveReturnsUpdatedSource(t *testing.T) {
+	source := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+option go_package = "github.com/acme/demo/ordersv1;ordersv1";
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+  returns CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  step validate_order = ValidateOrder -> done
+  finish done
+}
+`) + "\n"
+	server := New("", "")
+	handler := server.Handler()
+
+	payload, _ := json.Marshal(OpenContentInput{
+		Name:    "workflow.orq",
+		Content: source,
+	})
+	rec := perform(handler, http.MethodPost, "/api/v1/modeler/open-content", payload)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"browserManaged":true`) {
+		t.Fatalf("unexpected open-content response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var state State
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	savePayload, _ := json.Marshal(LayoutInput{
+		Flow:       "CreateOrderFlow",
+		SourceHash: state.SourceHash,
+		Edges: []LayoutEdge{
+			{EdgeID: "validate-order->done", From: "validate-order", To: "done", Annotation: "Browser saved"},
+		},
+	})
+	rec = perform(handler, http.MethodPut, "/api/v1/modeler/layout", savePayload)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected save response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"sourceContent"`) || !strings.Contains(rec.Body.String(), `Browser saved`) {
+		t.Fatalf("expected updated source content in response:\n%s", rec.Body.String())
+	}
+}
+
+func TestUpdateEdgeAnnotationsRewritesFlowEdgeNotes(t *testing.T) {
+	source := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+flow CreateOrderFlow {
+  step validate_v2 = ValidateOrder color blue -> route_order note "Old annotation";
+
+  exclusive route_order color purple {
+    when total > 100 -> manual_review;
+    default -> auto_approve note "Old default";
+  }
+
+  task manual_review -> done;
+  task auto_approve -> done note "Remove me";
+  finish done;
+}
+
+layout CreateOrderFlow {
+  block validate-v2 at 0,0;
+}
+`) + "\n"
+
+	updated, err := updateEdgeAnnotations(source, "CreateOrderFlow", []LayoutEdge{
+		{EdgeID: "validate-v2->route-order", From: "validate-v2", To: "route-order", Annotation: "Updated linear edge"},
+		{EdgeID: "route-order->manual-review-1", From: "route-order", To: "manual-review", Annotation: "Manual route"},
+		{From: "auto-approve", To: "done", Annotation: ""},
+		{EdgeID: "start->validate-v2", From: "start", To: "validate-v2", Annotation: ""},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`step validate_v2 = ValidateOrder color blue -> route_order note "Updated linear edge";`,
+		`when total > 100 -> manual_review note "Manual route";`,
+		`task auto_approve -> done;`,
+		`block validate-v2 at 0,0;`,
+	} {
+		if !strings.Contains(updated, want) {
+			t.Fatalf("expected %q in:\n%s", want, updated)
+		}
+	}
+	if strings.Contains(updated, "Old annotation") || strings.Contains(updated, "Remove me") {
+		t.Fatalf("expected old annotations to be removed:\n%s", updated)
+	}
+}
+
+func TestUpdateEdgeAnnotationsMatchesDSLUnderscoresFromRuntimeHyphenIDs(t *testing.T) {
+	source := strings.TrimSpace(`flow CreateOrderFlow {
+  loop retry_loop color purple {
+    repeat when status == "retry" -> validate_v2
+    exit default -> done
+  }
+}
+`) + "\n"
+
+	updated, err := updateEdgeAnnotations(source, "CreateOrderFlow", []LayoutEdge{
+		{EdgeID: "retry-loop->validate-v2-1", From: "retry-loop", To: "validate-v2", Annotation: "Try again"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(updated, `repeat when status == "retry" -> validate_v2 note "Try again"`) {
+		t.Fatalf("expected underscore DSL identifiers to match hyphen runtime ids:\n%s", updated)
+	}
+}
+
+func TestUpdateEdgeAnnotationsCanMaterializeImplicitSequentialEdges(t *testing.T) {
+	source := strings.TrimSpace(`flow CreateOrderFlow {
+  step price = PriceOrder color blue
+  task review_note color amber;
+  if finish_route when customer_id != "" {
+    -> done
+    default -> impossible
+  }
+}
+`) + "\n"
+
+	updated, err := updateEdgeAnnotations(source, "CreateOrderFlow", []LayoutEdge{
+		{EdgeID: "review-note->finish-route", From: "review-note", To: "finish-route", Annotation: "Ready to finish"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(updated, `task review_note color amber -> finish_route note "Ready to finish";`) {
+		t.Fatalf("expected implicit edge to become explicit with note:\n%s", updated)
+	}
+}
+
 func TestModelerHTTPWorkflowLayoutAndWebFallback(t *testing.T) {
 	dir := t.TempDir()
 	workflowPath := filepath.Join(dir, "workflow.orq")
@@ -137,6 +329,67 @@ layout CreateOrderFlow {
 	rec = perform(handler, http.MethodGet, "/api/v1/modeler/missing", nil)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unexpected api fallback status %d", rec.Code)
+	}
+}
+
+func TestModelerHTTPLayoutCanSaveEdgeAnnotationsWithoutBlocks(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	source := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+option go_package = "github.com/acme/demo/ordersv1;ordersv1";
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+  returns CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  step validate_order = ValidateOrder -> done note "Old note"
+  finish done
+}
+`) + "\n"
+	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := New(workflowPath, "").Handler()
+	rec := perform(handler, http.MethodGet, "/api/v1/modeler/workflow", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected workflow response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var state State
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+
+	payload, _ := json.Marshal(LayoutInput{
+		Flow:       "CreateOrderFlow",
+		SourceHash: state.SourceHash,
+		Edges: []LayoutEdge{
+			{EdgeID: "validate-order->done", From: "validate-order", To: "done", Annotation: "Saved from modeler"},
+		},
+	})
+	rec = perform(handler, http.MethodPut, "/api/v1/modeler/layout", payload)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected layout response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	updated, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(updated), `step validate_order = ValidateOrder -> done note "Saved from modeler"`) {
+		t.Fatalf("edge annotation was not written:\n%s", updated)
 	}
 }
 

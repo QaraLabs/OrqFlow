@@ -265,7 +265,7 @@ type WorkflowDeployment struct {
 }
 
 type RuntimeSummary struct {
-	System                        map[string]any     `json:"system"`
+	System                        RuntimeSystem      `json:"system"`
 	WorkflowStatus                RuntimeStatus      `json:"workflowStatus"`
 	ActiveRequests                int                `json:"activeRequests"`
 	CompletedRequests             int                `json:"completedRequests"`
@@ -277,6 +277,10 @@ type RuntimeSummary struct {
 	WorkflowValidation            []ValidationIssue  `json:"workflowValidation,omitempty"`
 	LatestRequestByID             map[string]Request `json:"latestRequestById,omitempty"`
 	OperatorCreateRequestsEnabled bool               `json:"operatorCreateRequestsEnabled"`
+}
+
+type RuntimeSystem struct {
+	Now time.Time `json:"now"`
 }
 
 type LogEntry struct {

@@ -24,9 +24,16 @@ func newModelerCommand() *cobra.Command {
 		Short: "Open the local workflow modeler for editing .orq layout",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			resolved, projectRoot, err := resolveModelerWorkflow(workflowPath)
+			resolved := ""
+			projectRoot, err := resolveModelerRoot()
 			if err != nil {
 				return err
+			}
+			if workflowPath != "" {
+				resolved, projectRoot, err = resolveModelerWorkflow(workflowPath)
+				if err != nil {
+					return err
+				}
 			}
 			webDir := filepath.Join(projectRoot, "apps", "web", "dist")
 			if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
@@ -37,7 +44,11 @@ func newModelerCommand() *cobra.Command {
 			if !noOpen {
 				_ = openBrowser(url)
 			}
-			fmt.Printf("OrqFlow modeler editing %s\n", resolved)
+			if resolved != "" {
+				fmt.Printf("OrqFlow modeler editing %s\n", resolved)
+			} else {
+				fmt.Println("OrqFlow modeler ready. Open a workflow from the browser.")
+			}
 			fmt.Printf("Modeler API listening on %s\n", url)
 			if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
@@ -59,6 +70,18 @@ func modelerURL(addr string) string {
 		return "http://" + addr + "/modeler"
 	}
 	return "http://localhost:" + addr + "/modeler"
+}
+
+func resolveModelerRoot() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	root, err := gitOutputContext(context.Background(), cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return cwd, nil
+	}
+	return root, nil
 }
 
 func resolveModelerWorkflow(explicit string) (string, string, error) {

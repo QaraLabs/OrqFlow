@@ -97,7 +97,7 @@ func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, cor
 		return Request{}, ValidationErrors{Issues: issues}
 	}
 	for key := range payload {
-		if len(key) > 0 && key[0] == '_' {
+		if IsReservedTopLevelKey(key) {
 			return Request{}, ValidationErrors{Issues: []ValidationIssue{issue("reserved_key", "payload", key, fmt.Sprintf("payload key %q is reserved", key), "remove top-level keys starting with underscore")}}
 		}
 	}
@@ -114,11 +114,8 @@ func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, cor
 		},
 	}
 	contextState := maps.Clone(payload)
-	SetSystemValue(contextState, "request.requestId", requestID)
-	SetSystemValue(contextState, "workflow.commitHash", snapshot.CommitHash)
-	SetSystemValue(contextState, "workflow.shortCommitHash", snapshot.ShortCommitHash)
-	SetSystemValue(contextState, "workflow.sourceRef", snapshot.SourceRef)
-	SetSystemValue(contextState, "workflow.snapshotId", snapshot.SnapshotID)
+	SetRequestSystemMetadata(contextState, requestID)
+	SetWorkflowSystemMetadata(contextState, snapshot)
 	request := Request{
 		RequestID:               requestID,
 		WorkflowName:            snapshot.Definition.Name,
@@ -140,8 +137,8 @@ func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, cor
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	events := []RequestEvent{newTransitionEvent(now, requestID, executionID, workflow.EventTypeRequestCreated, "request created on active workflow", map[string]any{workflow.EventPayloadWorkflowCommitHash: snapshot.CommitHash}, correlationID)}
-	events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeStepActivated, "start block activated", map[string]any{workflow.EventPayloadBlockID: start.ID}, correlationID))
+	events := []RequestEvent{newTransitionEvent(now, requestID, executionID, workflow.EventTypeRequestCreated, "request created on active workflow", workflow.NewEventPayload(workflow.PayloadWorkflowCommitHash(snapshot.CommitHash)), correlationID)}
+	events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeStepActivated, "start block activated", workflow.NewEventPayload(workflow.PayloadBlockID(start.ID)), correlationID))
 	if err := s.repo.CreateRequest(ctx, request, events); err != nil {
 		return Request{}, err
 	}
@@ -198,7 +195,7 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 		definition.Blocks = []BlockSpec{}
 	}
 	return RuntimeSummary{
-		System:             map[string]any{"now": time.Now().UTC()},
+		System:             RuntimeSystem{Now: time.Now().UTC()},
 		WorkflowStatus:     status,
 		ActiveRequests:     activeCount,
 		CompletedRequests:  completedCount,
@@ -239,6 +236,9 @@ func (s *Service) HandleReceive(ctx context.Context, requestID, executionID, top
 		if execution.Status != ExecutionStatusWaiting || block.Kind != BlockKindReceive || block.Topic != topic {
 			return Request{}, ErrInvalidReceiveState
 		}
+		if err := ValidateUserContextMutations(payload); err != nil {
+			return Request{}, ValidationErrors{Issues: []ValidationIssue{issue("invalid_context_mutation", "payload", "", err.Error(), "use only non-system top-level keys")}}
+		}
 		for key, value := range payload {
 			if err := Set(request.Context, key, value); err != nil {
 				return Request{}, ValidationErrors{Issues: []ValidationIssue{issue("invalid_context_mutation", key, key, err.Error(), "use only non-system top-level keys")}}
@@ -257,8 +257,8 @@ func (s *Service) HandleReceive(ctx context.Context, requestID, executionID, top
 			return Request{}, ErrInvalidReceiveState
 		}
 		activateExecution(&request, idx, next.To, executionID, now)
-		events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeReceiveMessageAccepted, "receive topic accepted", map[string]any{workflow.EventPayloadTopic: topic}, correlationID))
-		events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", next.To), map[string]any{workflow.EventPayloadBlockID: next.To, workflow.EventPayloadEdgeID: next.ID}, correlationID))
+		events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeReceiveMessageAccepted, "receive topic accepted", workflow.NewEventPayload(workflow.PayloadTopic(topic)), correlationID))
+		events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", next.To), workflow.NewEventPayload(workflow.PayloadBlockID(next.To), workflow.PayloadEdgeID(next.ID)), correlationID))
 		found = true
 		break
 	}
@@ -367,14 +367,11 @@ func (s *Service) TeleportRequest(ctx context.Context, requestID string, input T
 	request.WorkflowSourceRef = snapshot.SourceRef
 	request.Status = RequestStatusActive
 	request.Incident = nil
-	SetSystemValue(request.Context, "workflow.commitHash", snapshot.CommitHash)
-	SetSystemValue(request.Context, "workflow.shortCommitHash", snapshot.ShortCommitHash)
-	SetSystemValue(request.Context, "workflow.sourceRef", snapshot.SourceRef)
-	SetSystemValue(request.Context, "workflow.snapshotId", snapshot.SnapshotID)
+	SetWorkflowSystemMetadata(request.Context, snapshot)
 	request.Blocks[input.TargetBlockID] = BlockState{BlockID: input.TargetBlockID, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: ptr(now)}
 	request.Revision++
 	request.UpdatedAt = now
-	events := []RequestEvent{newTransitionEvent(now, requestID, executionID, workflow.EventTypeRequestTeleported, "operator teleported request", map[string]any{workflow.EventPayloadTargetWorkflowCommitHash: snapshot.CommitHash, workflow.EventPayloadTargetBlockID: input.TargetBlockID}, correlationID)}
+	events := []RequestEvent{newTransitionEvent(now, requestID, executionID, workflow.EventTypeRequestTeleported, "operator teleported request", workflow.NewEventPayload(workflow.PayloadTargetWorkflowCommitHash(snapshot.CommitHash), workflow.PayloadTargetBlockID(input.TargetBlockID)), correlationID)}
 	if err := s.repo.UpdateRequest(ctx, request, events, request.Revision-1); err != nil {
 		return Request{}, err
 	}
@@ -521,400 +518,6 @@ func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInpu
 	return deployment, nil
 }
 
-func (s *Service) AdvanceAll(ctx context.Context) error {
-	_, err := s.AdvanceAllWithCount(ctx)
-	return err
-}
-
-func (s *Service) AdvanceAllWithCount(ctx context.Context) (int, error) {
-	if _, err := s.repo.ActiveSnapshot(ctx); errors.Is(err, ErrNoActiveWorkflow) {
-		return 0, nil
-	} else if err != nil {
-		return 0, err
-	}
-	now := time.Now().UTC()
-	executions, err := s.repo.ClaimReadyExecutions(ctx, s.workerID, s.workerBatch, now.Add(s.leaseTTL), now)
-	if err != nil {
-		return 0, err
-	}
-	limit := s.workerConcurrency
-	if limit < 1 {
-		limit = 1
-	}
-	sem := make(chan struct{}, limit)
-	var wg sync.WaitGroup
-	for _, execution := range executions {
-		execution := execution
-		sem <- struct{}{}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			_ = s.AdvanceExecution(ctx, execution)
-		}()
-	}
-	wg.Wait()
-	return len(executions), nil
-}
-
-func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
-	return s.advanceRequest(ctx, requestID, "")
-}
-
-func (s *Service) AdvanceExecution(ctx context.Context, execution WorkflowExecution) error {
-	return s.advanceRequest(ctx, execution.RequestID, execution.ExecutionID)
-}
-
-func (s *Service) advanceRequest(ctx context.Context, requestID, onlyExecutionID string) error {
-	lock := s.lock(requestID)
-	lock.Lock()
-	defer lock.Unlock()
-
-	request, err := s.repo.GetRequest(ctx, requestID)
-	if err != nil {
-		return err
-	}
-	if request.Status != RequestStatusActive {
-		return nil
-	}
-	version, err := s.workflowForRequest(ctx, request)
-	if err != nil {
-		return err
-	}
-	blocks := version.Definition.BlockMap()
-	events := make([]RequestEvent, 0)
-	now := time.Now().UTC()
-	step := advanceStep{
-		service: s,
-		ctx:     ctx,
-		version: version,
-		request: &request,
-		events:  &events,
-		now:     now,
-	}
-	changed := false
-	for idx, execution := range request.ActiveExecutions {
-		if onlyExecutionID != "" && execution.ExecutionID != onlyExecutionID {
-			continue
-		}
-		block := blocks[execution.BlockID]
-		if execution.Status != ExecutionStatusActive && !isDueWaitingExecution(execution, block, now) {
-			continue
-		}
-		changed = true
-		step.handleExecution(idx, execution, block)
-		if request.Status != RequestStatusActive {
-			break
-		}
-	}
-	if !changed {
-		return nil
-	}
-	request.Revision++
-	request.UpdatedAt = now
-	request.ActiveExecutions = filterActiveExecutions(request.ActiveExecutions)
-	if len(request.ActiveExecutions) == 0 && request.Status == RequestStatusActive {
-		request.Status = RequestStatusCompleted
-	}
-	if err := s.repo.UpdateRequest(ctx, request, events, request.Revision-1); err != nil {
-		return err
-	}
-	return nil
-}
-
-type advanceStep struct {
-	service *Service
-	ctx     context.Context
-	version WorkflowSnapshot
-	request *Request
-	events  *[]RequestEvent
-	now     time.Time
-}
-
-func (step advanceStep) handleExecution(idx int, execution ExecutionState, block BlockSpec) {
-	switch block.Kind {
-	case BlockKindStart, BlockKindTask:
-		step.handleLinearBlock(idx, execution, block)
-	case BlockKindService:
-		step.handleServiceBlock(idx, execution, block)
-	case BlockKindExclusiveGateway, BlockKindLoopGateway:
-		step.handleGatewayBlock(idx, execution, block)
-	case BlockKindReceive:
-		step.handleReceiveBlock(idx, execution, block)
-	case BlockKindTimer:
-		step.handleTimerBlock(idx, execution, block)
-	case BlockKindFinish:
-		step.handleFinishBlock(execution, block)
-	case BlockKindKill:
-		step.handleKillBlock(idx, execution, block)
-	default:
-		step.handleUnsupportedBlock(idx, execution, block)
-	}
-}
-
-func (step advanceStep) handleLinearBlock(idx int, execution ExecutionState, block BlockSpec) {
-	step.completeAndActivateFirstOutgoing(idx, execution, block, workflow.EventTypeStepCompleted, fmt.Sprintf("block %s completed", block.ID), func(next FlowEdgeSpec) map[string]any {
-		return map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadEdgeID: next.ID, workflow.EventPayloadTo: next.To}
-	})
-}
-
-func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, block BlockSpec) {
-	step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicDispatch, "service topic dispatched", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic})
-	step.request.ActiveExecutions[idx].Status = ExecutionStatusActive
-	step.request.ActiveExecutions[idx].WakeUpAt = nil
-	step.request.ActiveExecutions[idx].Attempts++
-	mutations, execErr := step.executeService(execution, block)
-	if execErr != nil {
-		step.routeServiceFailure(idx, execution, block, execErr)
-		return
-	}
-	for path, value := range mutations {
-		if err := Set(step.request.Context, path, value); err != nil {
-			step.markIncident(idx, execution, block, err.Error(), "service mutations failed", map[string]any{workflow.EventPayloadBlockID: block.ID})
-			return
-		}
-	}
-	current := step.completeBlock(block.ID)
-	current.WakeUpAt = nil
-	current.LastError = ""
-	step.request.Blocks[block.ID] = current
-	step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, workflow.EventTypeServiceTopicResult, "service topic completed", func(FlowEdgeSpec) map[string]any {
-		return map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic}
-	})
-}
-
-func (step advanceStep) executeService(execution ExecutionState, block BlockSpec) (map[string]any, error) {
-	idempotencyKey := serviceCallID(step.request.RequestID, execution.ExecutionID, block.ID)
-	reserved, _, err := step.service.repo.ReserveServiceCall(step.ctx, ServiceCallResult{
-		IdempotencyKey: idempotencyKey,
-		RequestID:      step.request.RequestID,
-		ExecutionID:    execution.ExecutionID,
-		BlockID:        block.ID,
-		Status:         ServiceCallStatusInFlight,
-		Response:       map[string]any{},
-		CreatedAt:      step.now,
-		UpdatedAt:      step.now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if reserved.Status == ServiceCallStatusCompleted {
-		return reserved.Response, nil
-	}
-	mutations, execErr := step.service.executor.Execute(step.ctx, step.version, *step.request, execution, block)
-	result := ServiceCallResult{
-		IdempotencyKey: idempotencyKey,
-		RequestID:      step.request.RequestID,
-		ExecutionID:    execution.ExecutionID,
-		BlockID:        block.ID,
-		Status:         ServiceCallStatusCompleted,
-		Response:       mutations,
-		CreatedAt:      reserved.CreatedAt,
-		UpdatedAt:      step.now,
-	}
-	if execErr != nil {
-		result.Status = ServiceCallStatusFailed
-		result.Error = execErr.Error()
-	}
-	if err := step.service.repo.CompleteServiceCall(step.ctx, result); err != nil {
-		return nil, err
-	}
-	return mutations, execErr
-}
-
-func (step advanceStep) handleGatewayBlock(idx int, execution ExecutionState, block BlockSpec) {
-	step.completeBlock(block.ID)
-	next, err := selectConditionalOutgoing(block, step.request.Context)
-	if err != nil {
-		step.markIncident(idx, execution, block, err.Error(), "gateway condition failed", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadError: err.Error()})
-		return
-	}
-	step.activateNextBlock(idx, next.To, execution.ExecutionID)
-	eventType := workflow.EventTypeGatewayRouted
-	payload := map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadEdgeID: next.ID, workflow.EventPayloadTo: next.To}
-	if block.Kind == BlockKindLoopGateway {
-		eventType = workflow.EventTypeLoopRouted
-		payload[workflow.EventPayloadLoopRole] = next.LoopRole
-	}
-	step.addEvent(execution.ExecutionID, eventType, fmt.Sprintf("%s %s selected %s", block.Kind, block.ID, next.To), payload)
-	step.addActivatedEvent(execution.ExecutionID, next.To, next.ID)
-}
-
-func (step advanceStep) handleReceiveBlock(idx int, execution ExecutionState, block BlockSpec) {
-	current := step.request.Blocks[block.ID]
-	current.Status = BlockRuntimeStatusWaiting
-	current.WaitingTopic = block.Topic
-	step.request.Blocks[block.ID] = current
-	step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
-	step.request.ActiveExecutions[idx].WaitingTopic = block.Topic
-	step.request.ActiveExecutions[idx].UpdatedAt = step.now
-	step.addEvent(execution.ExecutionID, workflow.EventTypeStepWaiting, "execution is waiting on receive topic", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic})
-}
-
-func (step advanceStep) handleTimerBlock(idx int, execution ExecutionState, block BlockSpec) {
-	if execution.Status == ExecutionStatusWaiting {
-		current := step.completeBlock(block.ID)
-		current.WakeUpAt = nil
-		step.request.Blocks[block.ID] = current
-		step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, workflow.EventTypeTimerFired, "timer fired", func(FlowEdgeSpec) map[string]any {
-			return map[string]any{workflow.EventPayloadBlockID: block.ID}
-		})
-		return
-	}
-	duration, err := time.ParseDuration(block.Duration)
-	if err != nil {
-		current := step.request.Blocks[block.ID]
-		current.LastError = err.Error()
-		step.request.Blocks[block.ID] = current
-		step.markIncident(idx, execution, block, err.Error(), "timer duration is invalid", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadError: err.Error()})
-		return
-	}
-	wakeUpAt := step.now.Add(duration)
-	current := step.request.Blocks[block.ID]
-	current.Status = BlockRuntimeStatusWaiting
-	current.WakeUpAt = &wakeUpAt
-	step.request.Blocks[block.ID] = current
-	step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
-	step.request.ActiveExecutions[idx].WakeUpAt = &wakeUpAt
-	step.request.ActiveExecutions[idx].UpdatedAt = step.now
-	step.addEvent(execution.ExecutionID, workflow.EventTypeTimerScheduled, "timer scheduled", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadWakeUpAt: wakeUpAt})
-}
-
-func (step advanceStep) handleFinishBlock(execution ExecutionState, block BlockSpec) {
-	step.completeBlock(block.ID)
-	for executionIndex := range step.request.ActiveExecutions {
-		if step.request.ActiveExecutions[executionIndex].ExecutionID == execution.ExecutionID {
-			step.request.ActiveExecutions[executionIndex].Status = ExecutionStatusCompleted
-		} else {
-			step.request.ActiveExecutions[executionIndex].Status = ExecutionStatusCancelled
-			step.addEvent(step.request.ActiveExecutions[executionIndex].ExecutionID, workflow.EventTypeExecutionCancelledByFinish, "execution cancelled because request reached finish", map[string]any{workflow.EventPayloadFinishBlockID: block.ID})
-		}
-		step.request.ActiveExecutions[executionIndex].UpdatedAt = step.now
-	}
-	step.request.Status = RequestStatusCompleted
-	step.addEvent(execution.ExecutionID, workflow.EventTypeRequestCompleted, "request reached finish block", map[string]any{workflow.EventPayloadBlockID: block.ID})
-}
-
-func (step advanceStep) handleKillBlock(idx int, execution ExecutionState, block BlockSpec) {
-	step.completeBlock(block.ID)
-	step.request.ActiveExecutions[idx].Status = ExecutionStatusKilled
-	step.request.ActiveExecutions[idx].UpdatedAt = step.now
-	step.addEvent(execution.ExecutionID, workflow.EventTypeTokenKilled, "execution token reached kill block", map[string]any{workflow.EventPayloadBlockID: block.ID})
-}
-
-func (step advanceStep) handleUnsupportedBlock(idx int, execution ExecutionState, block BlockSpec) {
-	reason := fmt.Sprintf("block kind %s has no runtime implementation", block.Kind)
-	current := step.request.Blocks[block.ID]
-	current.LastError = reason
-	step.request.Blocks[block.ID] = current
-	step.markIncident(idx, execution, block, reason, "block kind is not executable", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadKind: block.Kind})
-}
-
-func (step advanceStep) routeServiceFailure(idx int, execution ExecutionState, block BlockSpec, execErr error) {
-	current := step.request.Blocks[block.ID]
-	failMessage, isFail := failReason(execErr)
-	if declared, ok := MatchBlockError(block, execErr.Error()); ok {
-		errorName := declared.Name
-		current.LastError = block.Title + "." + errorName
-		step.request.Blocks[block.ID] = current
-		if target := ErrorRouteTarget(block, errorName); target != "" {
-			step.completeBlock(block.ID)
-			step.activateNextBlock(idx, target, execution.ExecutionID)
-			step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicErrorRouted, "declared service error routed", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic, workflow.EventPayloadError: errorName, workflow.EventPayloadTo: target})
-			step.addEvent(execution.ExecutionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", target), map[string]any{workflow.EventPayloadBlockID: target})
-			return
-		}
-		if block.FailTarget != "" {
-			step.completeBlock(block.ID)
-			step.activateNextBlock(idx, block.FailTarget, execution.ExecutionID)
-			step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicFailed, "declared service error routed to on_fail target", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic, workflow.EventPayloadError: errorName, workflow.EventPayloadTo: block.FailTarget})
-			step.addEvent(execution.ExecutionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", block.FailTarget), map[string]any{workflow.EventPayloadBlockID: block.FailTarget})
-			return
-		}
-		step.failRequest(idx, execution.ExecutionID, workflow.EventTypeRequestFailed, "declared service error failed request", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic, workflow.EventPayloadError: errorName})
-		return
-	}
-	if retryAt, ok := nextRetryAt(block, step.request.ActiveExecutions[idx].Attempts, step.now); ok {
-		current.Status = BlockRuntimeStatusWaiting
-		current.LastError = execErr.Error()
-		current.WakeUpAt = &retryAt
-		step.request.Blocks[block.ID] = current
-		step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
-		step.request.ActiveExecutions[idx].WakeUpAt = &retryAt
-		step.request.ActiveExecutions[idx].UpdatedAt = step.now
-		step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicRetryScheduled, "service topic retry scheduled", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic, workflow.EventPayloadAttempt: step.request.ActiveExecutions[idx].Attempts, workflow.EventPayloadRetryAt: retryAt})
-		return
-	}
-	if isFail {
-		current.LastError = failMessage
-		step.request.Blocks[block.ID] = current
-		if block.FailTarget != "" {
-			step.completeBlock(block.ID)
-			step.activateNextBlock(idx, block.FailTarget, execution.ExecutionID)
-			step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicFailed, "service topic failed and routed to on_fail target", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic, workflow.EventPayloadError: failMessage, workflow.EventPayloadTo: block.FailTarget})
-			step.addEvent(execution.ExecutionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", block.FailTarget), map[string]any{workflow.EventPayloadBlockID: block.FailTarget})
-			return
-		}
-		step.failRequest(idx, execution.ExecutionID, workflow.EventTypeRequestFailed, "service topic failed", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic, workflow.EventPayloadError: failMessage})
-		return
-	}
-	current.LastError = execErr.Error()
-	step.request.Blocks[block.ID] = current
-	step.markIncident(idx, execution, block, execErr.Error(), "service topic execution failed", map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadError: execErr.Error()})
-}
-
-func (step advanceStep) markIncident(idx int, execution ExecutionState, block BlockSpec, reason, eventMessage string, payload map[string]any) {
-	step.request.ActiveExecutions[idx].Status = ExecutionStatusIncident
-	step.request.ActiveExecutions[idx].UpdatedAt = step.now
-	step.request.Status = RequestStatusIncidentRestartable
-	step.request.Incident = &Incident{ExecutionID: execution.ExecutionID, BlockID: block.ID, Reason: reason, CreatedAt: step.now}
-	if eventMessage != "" {
-		step.addEvent(execution.ExecutionID, workflow.EventTypeIncidentCreated, eventMessage, payload)
-	}
-}
-
-func (step advanceStep) failRequest(idx int, executionID string, eventType workflow.EventType, message string, payload map[string]any) {
-	step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
-	step.request.Status = RequestStatusFailed
-	step.addEvent(executionID, eventType, message, payload)
-}
-
-func (step advanceStep) completeBlock(blockID string) BlockState {
-	current := step.request.Blocks[blockID]
-	current.Status = BlockRuntimeStatusCompleted
-	current.CompletedAt = ptr(step.now)
-	step.request.Blocks[blockID] = current
-	return current
-}
-
-func (step advanceStep) activateNextBlock(idx int, blockID, executionID string) {
-	activateExecution(step.request, idx, blockID, executionID, step.now)
-}
-
-func (step advanceStep) completeAndActivateFirstOutgoing(idx int, execution ExecutionState, block BlockSpec, eventType workflow.EventType, message string, payload func(FlowEdgeSpec) map[string]any) {
-	step.completeBlock(block.ID)
-	step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, eventType, message, payload)
-}
-
-func (step advanceStep) completeAndActivateFirstOutgoingFromCompletedBlock(idx int, execution ExecutionState, block BlockSpec, eventType workflow.EventType, message string, payload func(FlowEdgeSpec) map[string]any) {
-	next, ok := firstOutgoing(block)
-	if !ok {
-		step.markIncident(idx, execution, block, "block has no outgoing edge", "", nil)
-		return
-	}
-	step.activateNextBlock(idx, next.To, execution.ExecutionID)
-	step.addEvent(execution.ExecutionID, eventType, message, payload(next))
-	step.addActivatedEvent(execution.ExecutionID, next.To, next.ID)
-}
-
-func (step advanceStep) addActivatedEvent(executionID, blockID, edgeID string) {
-	step.addEvent(executionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", blockID), map[string]any{workflow.EventPayloadBlockID: blockID, workflow.EventPayloadEdgeID: edgeID})
-}
-
-func (step advanceStep) addEvent(executionID string, eventType workflow.EventType, message string, payload map[string]any) {
-	*step.events = append(*step.events, newTransitionEvent(step.now, step.request.RequestID, executionID, eventType, message, payload, ""))
-}
-
 func buildSnapshot(definition WorkflowDefinition, sourceContract string, source SourceMetadata, revision int, lifecycle WorkflowSnapshotLifecycle) (WorkflowSnapshot, error) {
 	source = ensureSourceMetadata(source, sourceContract)
 	now := time.Now().UTC()
@@ -958,10 +561,6 @@ func ptr[T any](value T) *T {
 	return &value
 }
 
-func newTransitionEvent(occurredAt time.Time, requestID, executionID string, eventType workflow.EventType, message string, payload map[string]any, correlationID string) RequestEvent {
-	return workflow.NewEventAt(requestID, executionID, eventType, message, payload, correlationID, occurredAt)
-}
-
 func filterActiveExecutions(items []ExecutionState) []ExecutionState {
 	filtered := make([]ExecutionState, 0, len(items))
 	for _, item := range items {
@@ -970,30 +569,6 @@ func filterActiveExecutions(items []ExecutionState) []ExecutionState {
 		}
 	}
 	return filtered
-}
-
-func isDueWaitingExecution(execution ExecutionState, block BlockSpec, now time.Time) bool {
-	if execution.Status != ExecutionStatusWaiting || execution.WakeUpAt == nil {
-		return false
-	}
-	if block.Kind != BlockKindTimer && block.Kind != BlockKindService {
-		return false
-	}
-	return !now.Before(*execution.WakeUpAt)
-}
-
-func nextRetryAt(block BlockSpec, attempts int, now time.Time) (time.Time, bool) {
-	if block.Retry == nil || block.Retry.MaxAttempts < 2 || attempts >= block.Retry.MaxAttempts {
-		return time.Time{}, false
-	}
-	backoff := time.Duration(0)
-	if block.Retry.Backoff != "" {
-		parsed, err := time.ParseDuration(block.Retry.Backoff)
-		if err == nil {
-			backoff = parsed
-		}
-	}
-	return now.Add(backoff), true
 }
 
 func activateExecution(request *Request, index int, blockID, executionID string, now time.Time) {
@@ -1017,35 +592,6 @@ func cancelLiveBlockStates(blocks map[string]BlockState, now time.Time) {
 		block.WaitingTopic = ""
 		blocks[blockID] = block
 	}
-}
-
-func firstOutgoing(block BlockSpec) (FlowEdgeSpec, bool) {
-	if len(block.Outgoing) == 0 {
-		return FlowEdgeSpec{}, false
-	}
-	return block.Outgoing[0], true
-}
-
-func selectConditionalOutgoing(block BlockSpec, context map[string]any) (FlowEdgeSpec, error) {
-	defaultRoute, hasDefault := FlowEdgeSpec{}, false
-	for _, outgoing := range block.Outgoing {
-		if outgoing.IsDefault {
-			defaultRoute = outgoing
-			hasDefault = true
-			continue
-		}
-		matched, err := EvaluateCondition(outgoing.Condition, context)
-		if err != nil {
-			return FlowEdgeSpec{}, fmt.Errorf("%s %s route %s: %w", block.Kind, block.ID, outgoing.ID, err)
-		}
-		if matched {
-			return outgoing, nil
-		}
-	}
-	if hasDefault {
-		return defaultRoute, nil
-	}
-	return FlowEdgeSpec{}, fmt.Errorf("%s %s has no default route", block.Kind, block.ID)
 }
 
 func (s *Service) workflowForRequest(ctx context.Context, request Request) (WorkflowSnapshot, error) {

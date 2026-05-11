@@ -9,15 +9,35 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
 
 type Server struct {
+	mu           sync.RWMutex
 	workflowPath string
 	webDir       string
+	recentPath   string
+	source       []byte
+	sourceTime   time.Time
+}
+
+type HomeState struct {
+	ActiveWorkflowPath string           `json:"activeWorkflowPath,omitempty"`
+	Recent             []RecentWorkflow `json:"recent"`
+}
+
+type RecentWorkflow struct {
+	Path      string    `json:"path"`
+	Name      string    `json:"name"`
+	Directory string    `json:"directory"`
+	OpenedAt  time.Time `json:"openedAt"`
+	Exists    bool      `json:"exists"`
 }
 
 type State struct {
@@ -27,12 +47,15 @@ type State struct {
 	Valid           bool                        `json:"valid"`
 	Issues          []workflow.ValidationIssue  `json:"issues,omitempty"`
 	Definition      workflow.WorkflowDefinition `json:"definition"`
+	SourceContent   string                      `json:"sourceContent,omitempty"`
+	BrowserManaged  bool                        `json:"browserManaged,omitempty"`
 }
 
 type LayoutInput struct {
 	Flow       string        `json:"flow"`
 	SourceHash string        `json:"sourceHash"`
 	Blocks     []LayoutBlock `json:"blocks"`
+	Edges      []LayoutEdge  `json:"edges,omitempty"`
 }
 
 type LayoutBlock struct {
@@ -41,17 +64,90 @@ type LayoutBlock struct {
 	Y       int    `json:"y"`
 }
 
+type LayoutEdge struct {
+	EdgeID     string `json:"edgeId"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	Annotation string `json:"annotation"`
+}
+
+type OpenInput struct {
+	Path string `json:"path"`
+}
+
+type OpenContentInput struct {
+	Name         string `json:"name"`
+	Content      string `json:"content"`
+	LastModified string `json:"lastModified,omitempty"`
+}
+
+type recentFile struct {
+	Workflows []RecentWorkflow `json:"workflows"`
+}
+
+var errNoWorkflowOpen = errors.New("no workflow is open")
+
 func New(workflowPath, webDir string) *Server {
-	return &Server{workflowPath: workflowPath, webDir: webDir}
+	return &Server{workflowPath: workflowPath, webDir: webDir, recentPath: defaultRecentPath()}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/modeler/home", s.home)
+	mux.HandleFunc("/api/v1/modeler/open", s.open)
+	mux.HandleFunc("/api/v1/modeler/open-content", s.openContent)
 	mux.HandleFunc("/api/v1/modeler/workflow", s.workflow)
 	mux.HandleFunc("/api/v1/modeler/layout", s.layout)
 	mux.HandleFunc("/api/v1/modeler/events", s.events)
 	mux.HandleFunc("/", s.web)
 	return mux
+}
+
+func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, HomeState{
+		ActiveWorkflowPath: s.activeWorkflowPath(),
+		Recent:             s.recentWorkflows(),
+	})
+}
+
+func (s *Server) open(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var input OpenInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid open payload"})
+		return
+	}
+	state, status, err := s.openWorkflow(input.Path)
+	if err != nil {
+		writeJSON(w, status, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) openContent(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var input OpenContentInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid open content payload"})
+		return
+	}
+	state, status, err := s.openWorkflowContent(input)
+	if err != nil {
+		writeJSON(w, status, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
 }
 
 func (s *Server) workflow(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +157,10 @@ func (s *Server) workflow(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := s.state()
 	if err != nil {
+		if errors.Is(err, errNoWorkflowOpen) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
@@ -92,6 +192,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := s.state()
 	if err != nil {
+		if errors.Is(err, errNoWorkflowOpen) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
@@ -104,7 +208,7 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.webDir == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"message": "OrqFlow modeler API is running", "workflowPath": s.workflowPath})
+		writeJSON(w, http.StatusOK, map[string]any{"message": "OrqFlow modeler API is running", "workflowPath": s.activeWorkflowPath()})
 		return
 	}
 	path := filepath.Join(s.webDir, filepath.Clean(r.URL.Path))
@@ -116,46 +220,116 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) state() (State, error) {
-	raw, info, err := readSource(s.workflowPath)
+	workflowPath := s.activeWorkflowPath()
+	if workflowPath == "" {
+		return State{}, errNoWorkflowOpen
+	}
+	if path, raw, updatedAt, ok := s.activeBrowserSource(); ok {
+		definition, _, err := workflow.LoadDefinitionFromContractBytes(raw)
+		state := State{
+			WorkflowPath:    path,
+			SourceHash:      hash(raw),
+			SourceUpdatedAt: updatedAt,
+			Valid:           err == nil,
+			Definition:      definition,
+			SourceContent:   string(raw),
+			BrowserManaged:  true,
+		}
+		if err != nil {
+			state.Issues = []workflow.ValidationIssue{{Type: "invalid_workflow", Path: path, Message: err.Error(), Fix: "fix workflow.orq and save again"}}
+		}
+		return state, nil
+	}
+	raw, info, err := readSource(workflowPath)
 	if err != nil {
 		return State{}, err
 	}
-	definition, _, err := workflow.LoadDefinitionFile(s.workflowPath)
+	definition, _, err := workflow.LoadDefinitionFile(workflowPath)
 	state := State{
-		WorkflowPath:    s.workflowPath,
+		WorkflowPath:    workflowPath,
 		SourceHash:      hash(raw),
 		SourceUpdatedAt: info.ModTime().UTC(),
 		Valid:           err == nil,
 		Definition:      definition,
 	}
 	if err != nil {
-		state.Issues = []workflow.ValidationIssue{{Type: "invalid_workflow", Path: s.workflowPath, Message: err.Error(), Fix: "fix workflow.orq and save again"}}
+		state.Issues = []workflow.ValidationIssue{{Type: "invalid_workflow", Path: workflowPath, Message: err.Error(), Fix: "fix workflow.orq and save again"}}
 	}
 	return state, nil
 }
 
 func (s *Server) saveLayout(input LayoutInput) (State, int, error) {
+	workflowPath := s.activeWorkflowPath()
+	if workflowPath == "" {
+		return State{}, http.StatusBadRequest, errNoWorkflowOpen
+	}
 	if input.Flow == "" {
 		return State{}, http.StatusBadRequest, errors.New("flow is required")
 	}
-	if len(input.Blocks) == 0 {
-		return State{}, http.StatusBadRequest, errors.New("layout blocks are required")
+	if len(input.Blocks) == 0 && len(input.Edges) == 0 {
+		return State{}, http.StatusBadRequest, errors.New("layout blocks or edges are required")
 	}
-	raw, _, err := readSource(s.workflowPath)
+	raw, browserManaged, err := s.readActiveSource(workflowPath)
 	if err != nil {
 		return State{}, http.StatusInternalServerError, err
 	}
 	if current := hash(raw); input.SourceHash != "" && input.SourceHash != current {
 		return State{}, http.StatusConflict, errors.New("workflow source changed on disk")
 	}
-	updated, err := updateLayoutBlock(string(raw), input.Flow, input.Blocks)
-	if err != nil {
-		return State{}, http.StatusBadRequest, err
+	updated := string(raw)
+	if len(input.Blocks) > 0 {
+		updated, err = updateLayoutBlock(updated, input.Flow, input.Blocks)
+		if err != nil {
+			return State{}, http.StatusBadRequest, err
+		}
+	}
+	if len(input.Edges) > 0 {
+		updated, err = updateEdgeAnnotations(updated, input.Flow, input.Edges)
+		if err != nil {
+			return State{}, http.StatusBadRequest, err
+		}
 	}
 	if _, _, err := workflow.LoadDefinitionFromContractBytes([]byte(updated)); err != nil {
 		return State{}, http.StatusUnprocessableEntity, err
 	}
-	if err := writeAtomic(s.workflowPath, []byte(updated)); err != nil {
+	if browserManaged {
+		s.mu.Lock()
+		s.source = []byte(updated)
+		s.sourceTime = time.Now().UTC()
+		s.mu.Unlock()
+	} else {
+		if err := writeAtomic(workflowPath, []byte(updated)); err != nil {
+			return State{}, http.StatusInternalServerError, err
+		}
+	}
+	state, err := s.state()
+	if err != nil {
+		return State{}, http.StatusInternalServerError, err
+	}
+	return state, http.StatusOK, nil
+}
+
+func (s *Server) openWorkflow(path string) (State, int, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return State{}, http.StatusBadRequest, errors.New("workflow path is required")
+	}
+	if !strings.HasSuffix(strings.ToLower(path), ".orq") {
+		return State{}, http.StatusBadRequest, errors.New("workflow path must point to a .orq file")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return State{}, http.StatusBadRequest, err
+	}
+	if err := ensureReadableFile(abs); err != nil {
+		return State{}, http.StatusBadRequest, err
+	}
+	s.mu.Lock()
+	s.workflowPath = abs
+	s.source = nil
+	s.sourceTime = time.Time{}
+	s.mu.Unlock()
+	if err := s.rememberWorkflow(abs); err != nil {
 		return State{}, http.StatusInternalServerError, err
 	}
 	state, err := s.state()
@@ -163,6 +337,404 @@ func (s *Server) saveLayout(input LayoutInput) (State, int, error) {
 		return State{}, http.StatusInternalServerError, err
 	}
 	return state, http.StatusOK, nil
+}
+
+func (s *Server) openWorkflowContent(input OpenContentInput) (State, int, error) {
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		name = "workflow.orq"
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".orq") {
+		return State{}, http.StatusBadRequest, errors.New("workflow file must have .orq extension")
+	}
+	if strings.TrimSpace(input.Content) == "" {
+		return State{}, http.StatusBadRequest, errors.New("workflow content is required")
+	}
+	updatedAt := time.Now().UTC()
+	if input.LastModified != "" {
+		if parsed, err := time.Parse(time.RFC3339, input.LastModified); err == nil {
+			updatedAt = parsed
+		}
+	}
+	s.mu.Lock()
+	s.workflowPath = name
+	s.source = []byte(input.Content)
+	s.sourceTime = updatedAt
+	s.mu.Unlock()
+	state, err := s.state()
+	if err != nil {
+		return State{}, http.StatusInternalServerError, err
+	}
+	return state, http.StatusOK, nil
+}
+
+func (s *Server) activeWorkflowPath() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.workflowPath
+}
+
+func (s *Server) activeBrowserSource() (string, []byte, time.Time, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.source == nil {
+		return "", nil, time.Time{}, false
+	}
+	raw := append([]byte(nil), s.source...)
+	return s.workflowPath, raw, s.sourceTime, true
+}
+
+func (s *Server) readActiveSource(path string) ([]byte, bool, error) {
+	if _, raw, _, ok := s.activeBrowserSource(); ok {
+		return raw, true, nil
+	}
+	raw, _, err := readSource(path)
+	return raw, false, err
+}
+
+func (s *Server) recentWorkflows() []RecentWorkflow {
+	recents := s.readRecent()
+	if recents == nil {
+		return []RecentWorkflow{}
+	}
+	for index := range recents {
+		recents[index].Exists = readableFile(recents[index].Path)
+	}
+	return recents
+}
+
+func (s *Server) rememberWorkflow(path string) error {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	next := []RecentWorkflow{{
+		Path:      abs,
+		Name:      filepath.Base(abs),
+		Directory: filepath.Dir(abs),
+		OpenedAt:  now,
+		Exists:    readableFile(abs),
+	}}
+	for _, recent := range s.readRecent() {
+		if filepath.Clean(recent.Path) == filepath.Clean(abs) {
+			continue
+		}
+		next = append(next, recent)
+		if len(next) >= 10 {
+			break
+		}
+	}
+	raw, err := json.MarshalIndent(recentFile{Workflows: next}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.recentPath), 0o755); err != nil {
+		return err
+	}
+	return writeAtomic(s.recentPath, append(raw, '\n'))
+}
+
+func (s *Server) readRecent() []RecentWorkflow {
+	raw, err := os.ReadFile(s.recentPath)
+	if err != nil {
+		return nil
+	}
+	var file recentFile
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil
+	}
+	return file.Workflows
+}
+
+func updateEdgeAnnotations(content, flow string, edges []LayoutEdge) (string, error) {
+	pending := make(map[string]LayoutEdge, len(edges))
+	for _, edge := range edges {
+		if strings.TrimSpace(edge.EdgeID) == "" && (strings.TrimSpace(edge.From) == "" || strings.TrimSpace(edge.To) == "") {
+			return "", errors.New("edge annotation requires edge id or from/to")
+		}
+		key := edgeKey(edge.EdgeID, edge.From, edge.To)
+		if _, ok := pending[key]; ok {
+			return "", fmt.Errorf("edge annotation repeats edge %s", key)
+		}
+		pending[key] = edge
+	}
+
+	lines := strings.Split(content, "\n")
+	header := "flow " + flow + " {"
+	for index, line := range lines {
+		if strings.TrimSpace(line) != header {
+			continue
+		}
+		end := -1
+		depth := 0
+		for cursor := index + 1; cursor < len(lines); cursor++ {
+			trimmed := strings.TrimSpace(lines[cursor])
+			if strings.HasSuffix(trimmed, "{") {
+				depth++
+				continue
+			}
+			if trimmed == "}" {
+				if depth == 0 {
+					end = cursor
+					break
+				}
+				depth--
+			}
+		}
+		if end == -1 {
+			return "", fmt.Errorf("flow %s is unterminated", flow)
+		}
+
+		routeIndexByFrom := map[string]int{}
+		var gatewayFrom string
+		for cursor := index + 1; cursor < end; cursor++ {
+			lineEdge, nextGatewayFrom, ok := sourceLineEdge(lines[cursor], gatewayFrom, routeIndexByFrom)
+			gatewayFrom = nextGatewayFrom
+			if ok {
+				edge, matched := matchEdge(pending, lineEdge)
+				if !matched {
+					continue
+				}
+				lines[cursor] = rewriteLineNote(lines[cursor], edge.Annotation)
+				delete(pending, edgeKey(edge.EdgeID, edge.From, edge.To))
+				continue
+			}
+			source, ok := linearSource(lines[cursor])
+			if !ok {
+				continue
+			}
+			edge, matched := matchImplicitLinearEdge(pending, source)
+			if !matched {
+				continue
+			}
+			if strings.TrimSpace(edge.Annotation) != "" {
+				lines[cursor] = appendLineNote(lines[cursor], edge.To, edge.Annotation)
+			}
+			delete(pending, edgeKey(edge.EdgeID, edge.From, edge.To))
+		}
+		if len(pending) > 0 {
+			for _, edge := range pending {
+				if strings.TrimSpace(edge.Annotation) == "" {
+					continue
+				}
+				return "", fmt.Errorf("edge %s was not found in flow %s", edgeDisplay(edge), flow)
+			}
+		}
+		return strings.Join(lines, "\n"), nil
+	}
+	return "", fmt.Errorf("flow %s was not found", flow)
+}
+
+type sourceEdge struct {
+	id   string
+	from string
+	to   string
+}
+
+func sourceLineEdge(line, gatewayFrom string, routeIndexByFrom map[string]int) (sourceEdge, string, bool) {
+	trimmed := strings.TrimSpace(strings.TrimSuffix(line, ";"))
+	if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+		return sourceEdge{}, gatewayFrom, false
+	}
+	if trimmed == "}" {
+		return sourceEdge{}, "", false
+	}
+	if from, ok := gatewayHeaderFrom(trimmed); ok {
+		return sourceEdge{}, from, false
+	}
+	if gatewayFrom != "" {
+		target, ok := targetAfterArrow(trimmed)
+		if !ok {
+			return sourceEdge{}, gatewayFrom, false
+		}
+		from := normalizeID(gatewayFrom)
+		to := normalizeID(target)
+		routeIndexByFrom[from]++
+		return sourceEdge{id: fmt.Sprintf("%s->%s-%d", from, to, routeIndexByFrom[from]), from: from, to: to}, gatewayFrom, true
+	}
+	from, target, ok := linearEdge(trimmed)
+	if !ok {
+		return sourceEdge{}, gatewayFrom, false
+	}
+	from = normalizeID(from)
+	to := normalizeID(target)
+	return sourceEdge{id: from + "->" + to, from: from, to: to}, gatewayFrom, true
+}
+
+func gatewayHeaderFrom(line string) (string, bool) {
+	switch {
+	case strings.HasPrefix(line, "exclusive ") && strings.HasSuffix(line, "{"):
+		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "exclusive "), "{"))), true
+	case strings.HasPrefix(line, "loop ") && strings.HasSuffix(line, "{"):
+		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "loop "), "{"))), true
+	case strings.HasPrefix(line, "if ") && strings.HasSuffix(line, "{"):
+		header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "if "), "{"))
+		name, _, ok := strings.Cut(header, " when ")
+		return strings.TrimSpace(name), ok
+	default:
+		return "", false
+	}
+}
+
+func linearEdge(line string) (string, string, bool) {
+	keyword, rest, ok := strings.Cut(line, " ")
+	if !ok {
+		return "", "", false
+	}
+	switch keyword {
+	case "receive", "step", "task", "timer":
+	default:
+		return "", "", false
+	}
+	left, _, ok := strings.Cut(rest, " -> ")
+	if !ok {
+		return "", "", false
+	}
+	name := strings.TrimSpace(left)
+	if beforeEquals, _, ok := strings.Cut(name, "="); ok {
+		name = strings.TrimSpace(beforeEquals)
+	}
+	name = stripColor(name)
+	target, ok := targetAfterArrow(line)
+	return name, target, ok
+}
+
+func linearSource(line string) (string, bool) {
+	trimmed := strings.TrimSpace(strings.TrimSuffix(line, ";"))
+	if trimmed == "" || strings.Contains(trimmed, "->") || strings.HasPrefix(trimmed, "//") {
+		return "", false
+	}
+	keyword, rest, ok := strings.Cut(trimmed, " ")
+	if !ok {
+		return "", false
+	}
+	switch keyword {
+	case "receive", "step", "task", "timer":
+	default:
+		return "", false
+	}
+	name := stripColor(strings.TrimSpace(rest))
+	if beforeEquals, _, ok := strings.Cut(name, "="); ok {
+		name = strings.TrimSpace(beforeEquals)
+	}
+	if keyword == "receive" && !strings.Contains(rest, "=") {
+		return "", false
+	}
+	return normalizeID(name), true
+}
+
+func stripColor(line string) string {
+	fields := strings.Fields(line)
+	for index := 0; index < len(fields)-1; index++ {
+		if fields[index] == "color" {
+			fields = append(append([]string{}, fields[:index]...), fields[index+2:]...)
+			return strings.Join(fields, " ")
+		}
+	}
+	return line
+}
+
+func targetAfterArrow(line string) (string, bool) {
+	_, right, ok := strings.Cut(line, "->")
+	if !ok {
+		return "", false
+	}
+	fields := strings.Fields(strings.TrimSpace(right))
+	if len(fields) == 0 {
+		return "", false
+	}
+	return fields[0], true
+}
+
+func matchEdge(pending map[string]LayoutEdge, lineEdge sourceEdge) (LayoutEdge, bool) {
+	keys := []string{
+		edgeKey(lineEdge.id, lineEdge.from, lineEdge.to),
+		edgeKey("", lineEdge.from, lineEdge.to),
+	}
+	for _, key := range keys {
+		if edge, ok := pending[key]; ok {
+			return edge, true
+		}
+	}
+	return LayoutEdge{}, false
+}
+
+func matchImplicitLinearEdge(pending map[string]LayoutEdge, from string) (LayoutEdge, bool) {
+	for _, edge := range pending {
+		if normalizeID(edge.From) == from {
+			return edge, true
+		}
+	}
+	return LayoutEdge{}, false
+}
+
+func rewriteLineNote(line, annotation string) string {
+	indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+	body := strings.TrimSpace(line)
+	hasSemicolon := strings.HasSuffix(body, ";")
+	body = strings.TrimSuffix(body, ";")
+	arrowIndex := strings.Index(body, "->")
+	if arrowIndex < 0 {
+		return line
+	}
+	target, ok := targetAfterArrow(body)
+	if !ok {
+		return line
+	}
+	rewritten := strings.TrimRight(body[:arrowIndex+2], " \t") + " " + target
+	if annotation = strings.TrimSpace(annotation); annotation != "" {
+		rewritten += " note " + strconv.Quote(annotation)
+	}
+	if hasSemicolon {
+		rewritten += ";"
+	}
+	return indent + rewritten
+}
+
+func appendLineNote(line, target, annotation string) string {
+	indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+	body := strings.TrimSpace(line)
+	hasSemicolon := strings.HasSuffix(body, ";")
+	body = strings.TrimSuffix(body, ";")
+	rewritten := body + " -> " + dslIdentifier(target)
+	if annotation = strings.TrimSpace(annotation); annotation != "" {
+		rewritten += " note " + strconv.Quote(annotation)
+	}
+	if hasSemicolon {
+		rewritten += ";"
+	}
+	return indent + rewritten
+}
+
+func edgeKey(edgeID, from, to string) string {
+	if edgeID = normalizeEdgeID(edgeID); edgeID != "" {
+		return edgeID
+	}
+	return normalizeID(from) + "->" + normalizeID(to)
+}
+
+func normalizeEdgeID(id string) string {
+	from, to, ok := strings.Cut(strings.TrimSpace(id), "->")
+	if !ok {
+		return normalizeID(id)
+	}
+	return normalizeID(from) + "->" + normalizeID(to)
+}
+
+func normalizeID(id string) string {
+	return orqcontract.KebabName(id)
+}
+
+func dslIdentifier(id string) string {
+	return strings.ReplaceAll(strings.TrimSpace(id), "-", "_")
+}
+
+func edgeDisplay(edge LayoutEdge) string {
+	if strings.TrimSpace(edge.EdgeID) != "" {
+		return edge.EdgeID
+	}
+	return edge.From + "->" + edge.To
 }
 
 func updateLayoutBlock(content, flow string, blocks []LayoutBlock) (string, error) {
@@ -252,6 +824,33 @@ func renderLayout(flow string, blocks []LayoutBlock) string {
 	}
 	builder.WriteString("}\n")
 	return builder.String()
+}
+
+func defaultRecentPath() string {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return filepath.Join(os.TempDir(), "orqflow", "modeler-recent.json")
+	}
+	return filepath.Join(configDir, "orqflow", "modeler-recent.json")
+}
+
+func ensureReadableFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory", path)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+func readableFile(path string) bool {
+	return ensureReadableFile(path) == nil
 }
 
 func readSource(path string) ([]byte, os.FileInfo, error) {

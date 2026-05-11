@@ -1,0 +1,128 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+func (s *Service) AdvanceAll(ctx context.Context) error {
+	_, err := s.AdvanceAllWithCount(ctx)
+	return err
+}
+
+func (s *Service) AdvanceAllWithCount(ctx context.Context) (int, error) {
+	if _, err := s.repo.ActiveSnapshot(ctx); errors.Is(err, ErrNoActiveWorkflow) {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+	executions, err := s.repo.ClaimReadyExecutions(ctx, s.workerID, s.workerBatch, now.Add(s.leaseTTL), now)
+	if err != nil {
+		return 0, err
+	}
+	limit := s.workerConcurrency
+	if limit < 1 {
+		limit = 1
+	}
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for _, execution := range executions {
+		execution := execution
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_ = s.AdvanceExecution(ctx, execution)
+		}()
+	}
+	wg.Wait()
+	return len(executions), nil
+}
+
+func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
+	return s.advanceRequest(ctx, requestID, "")
+}
+
+func (s *Service) AdvanceExecution(ctx context.Context, execution WorkflowExecution) error {
+	return s.advanceRequest(ctx, execution.RequestID, execution.ExecutionID)
+}
+
+func (s *Service) advanceRequest(ctx context.Context, requestID, onlyExecutionID string) error {
+	lock := s.lock(requestID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	request, err := s.repo.GetRequest(ctx, requestID)
+	if err != nil {
+		return err
+	}
+	if request.Status != RequestStatusActive {
+		return nil
+	}
+	version, err := s.workflowForRequest(ctx, request)
+	if err != nil {
+		return err
+	}
+	blocks := version.Definition.BlockMap()
+	events := make([]RequestEvent, 0)
+	now := time.Now().UTC()
+	step := advanceStep{
+		service: s,
+		ctx:     ctx,
+		version: version,
+		request: &request,
+		events:  &events,
+		now:     now,
+	}
+	changed := false
+	for idx, execution := range request.ActiveExecutions {
+		if onlyExecutionID != "" && execution.ExecutionID != onlyExecutionID {
+			continue
+		}
+		block := blocks[execution.BlockID]
+		if execution.Status != ExecutionStatusActive && !isDueWaitingExecution(execution, block, now) {
+			continue
+		}
+		changed = true
+		step.handleExecution(idx, execution, block)
+		if request.Status != RequestStatusActive {
+			break
+		}
+	}
+	if !changed {
+		return nil
+	}
+	request.Revision++
+	request.UpdatedAt = now
+	request.ActiveExecutions = filterActiveExecutions(request.ActiveExecutions)
+	if len(request.ActiveExecutions) == 0 && request.Status == RequestStatusActive {
+		request.Status = RequestStatusCompleted
+	}
+	if err := s.repo.UpdateRequest(ctx, request, events, request.Revision-1); err != nil {
+		return err
+	}
+	return nil
+}
+
+type advanceStep struct {
+	service *Service
+	ctx     context.Context
+	version WorkflowSnapshot
+	request *Request
+	events  *[]RequestEvent
+	now     time.Time
+}
+
+func isDueWaitingExecution(execution ExecutionState, block BlockSpec, now time.Time) bool {
+	if execution.Status != ExecutionStatusWaiting || execution.WakeUpAt == nil {
+		return false
+	}
+	if block.Kind != BlockKindTimer && block.Kind != BlockKindService {
+		return false
+	}
+	return !now.Before(*execution.WakeUpAt)
+}

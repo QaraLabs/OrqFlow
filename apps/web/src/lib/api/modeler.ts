@@ -73,6 +73,27 @@ type ModelerStateResponse = {
   valid: boolean;
   issues?: ValidationIssueResponse[];
   definition: WorkflowDocResponse;
+  sourceContent?: string;
+  browserManaged?: boolean;
+};
+
+type RecentWorkflowResponse = {
+  path: string;
+  name: string;
+  directory: string;
+  openedAt: string;
+  exists: boolean;
+};
+
+type ModelerHomeResponse = {
+  activeWorkflowPath?: string;
+  recent: RecentWorkflowResponse[];
+};
+
+export type OpenWorkflowContentPayload = {
+  name: string;
+  content: string;
+  lastModified?: string;
 };
 
 export type SaveLayoutPayload = {
@@ -83,11 +104,18 @@ export type SaveLayoutPayload = {
     x: number;
     y: number;
   }[];
+  edges?: {
+    edgeId: string;
+    from: string;
+    to: string;
+    annotation: string;
+  }[];
 };
 
 const modelerWorkflowQueryKey = ["modeler-workflow"] as const;
+const modelerHomeQueryKey = ["modeler-home"] as const;
 
-const modelerWorkflowQueryOptions = () =>
+const modelerWorkflowQueryOptions = (enabled = true) =>
   queryOptions({
     queryKey: modelerWorkflowQueryKey,
     queryFn: async ({ signal }) => {
@@ -95,6 +123,16 @@ const modelerWorkflowQueryOptions = () =>
       return response.data as ModelerStateResponse;
     },
     refetchInterval: 1500,
+    enabled,
+  });
+
+const modelerHomeQueryOptions = () =>
+  queryOptions({
+    queryKey: modelerHomeQueryKey,
+    queryFn: async ({ signal }) => {
+      const response = await api.get("/api/v1/modeler/home", { signal });
+      return response.data as ModelerHomeResponse;
+    },
   });
 
 async function saveModelerLayout(payload: SaveLayoutPayload) {
@@ -102,8 +140,22 @@ async function saveModelerLayout(payload: SaveLayoutPayload) {
   return response.data as ModelerStateResponse;
 }
 
-export function useModelerWorkflowQuery() {
-  return useQuery(modelerWorkflowQueryOptions());
+async function openModelerWorkflow(path: string) {
+  const response = await api.post("/api/v1/modeler/open", { path });
+  return response.data as ModelerStateResponse;
+}
+
+async function openModelerWorkflowContent(payload: OpenWorkflowContentPayload) {
+  const response = await api.post("/api/v1/modeler/open-content", payload);
+  return response.data as ModelerStateResponse;
+}
+
+export function useModelerHomeQuery() {
+  return useQuery(modelerHomeQueryOptions());
+}
+
+export function useModelerWorkflowQuery(enabled = true) {
+  return useQuery(modelerWorkflowQueryOptions(enabled));
 }
 
 export function useSaveModelerLayoutMutation(
@@ -116,6 +168,43 @@ export function useSaveModelerLayoutMutation(
     mutationFn: saveModelerLayout,
     onSuccess: (data, variables, onMutateResult, context) => {
       queryClient.setQueryData(modelerWorkflowQueryKey, data);
+      void queryClient.invalidateQueries({ queryKey: modelerHomeQueryKey });
+      options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
+}
+
+export function useOpenModelerWorkflowMutation(
+  options?: UseMutationOptions<ModelerStateResponse, Error, string>,
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    ...options,
+    mutationFn: openModelerWorkflow,
+    onSuccess: (data, variables, onMutateResult, context) => {
+      queryClient.setQueryData(modelerWorkflowQueryKey, data);
+      void queryClient.invalidateQueries({ queryKey: modelerHomeQueryKey });
+      options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
+}
+
+export function useOpenModelerWorkflowContentMutation(
+  options?: UseMutationOptions<
+    ModelerStateResponse,
+    Error,
+    OpenWorkflowContentPayload
+  >,
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    ...options,
+    mutationFn: openModelerWorkflowContent,
+    onSuccess: (data, variables, onMutateResult, context) => {
+      queryClient.setQueryData(modelerWorkflowQueryKey, data);
+      void queryClient.invalidateQueries({ queryKey: modelerHomeQueryKey });
       options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });

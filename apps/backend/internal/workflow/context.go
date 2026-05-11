@@ -5,6 +5,16 @@ import (
 	"strings"
 )
 
+const (
+	SystemContextKey = "_orqflow"
+
+	SystemPathRequestID               = "request.requestId"
+	SystemPathWorkflowCommitHash      = "workflow.commitHash"
+	SystemPathWorkflowShortCommitHash = "workflow.shortCommitHash"
+	SystemPathWorkflowSourceRef       = "workflow.sourceRef"
+	SystemPathWorkflowSnapshotID      = "workflow.snapshotId"
+)
+
 func Get(input map[string]any, path string) (any, bool) {
 	parts := strings.Split(path, ".")
 	current := any(input)
@@ -23,12 +33,9 @@ func Get(input map[string]any, path string) (any, bool) {
 }
 
 func Set(input map[string]any, path string, value any) error {
-	parts := strings.Split(path, ".")
-	if len(parts) == 0 || parts[0] == "" {
-		return fmt.Errorf("path is required")
-	}
-	if strings.HasPrefix(parts[0], "_") {
-		return fmt.Errorf("top-level keys starting with underscore are reserved")
+	parts, err := validateUserContextPath(path)
+	if err != nil {
+		return err
 	}
 	current := input
 	for idx, part := range parts {
@@ -53,12 +60,9 @@ func Set(input map[string]any, path string, value any) error {
 }
 
 func Delete(input map[string]any, path string) error {
-	parts := strings.Split(path, ".")
-	if len(parts) == 0 || parts[0] == "" {
-		return fmt.Errorf("path is required")
-	}
-	if strings.HasPrefix(parts[0], "_") {
-		return fmt.Errorf("top-level keys starting with underscore are reserved")
+	parts, err := validateUserContextPath(path)
+	if err != nil {
+		return err
 	}
 	current := input
 	for idx, part := range parts {
@@ -76,10 +80,10 @@ func Delete(input map[string]any, path string) error {
 }
 
 func SetSystemValue(input map[string]any, path string, value any) {
-	root, _ := input["_orqflow"].(map[string]any)
+	root, _ := input[SystemContextKey].(map[string]any)
 	if root == nil {
 		root = map[string]any{}
-		input["_orqflow"] = root
+		input[SystemContextKey] = root
 	}
 	current := root
 	parts := strings.Split(path, ".")
@@ -95,4 +99,39 @@ func SetSystemValue(input map[string]any, path string, value any) {
 		}
 		current = next
 	}
+}
+
+func SetRequestSystemMetadata(input map[string]any, requestID string) {
+	SetSystemValue(input, SystemPathRequestID, requestID)
+}
+
+func SetWorkflowSystemMetadata(input map[string]any, snapshot WorkflowSnapshot) {
+	SetSystemValue(input, SystemPathWorkflowCommitHash, snapshot.CommitHash)
+	SetSystemValue(input, SystemPathWorkflowShortCommitHash, snapshot.ShortCommitHash)
+	SetSystemValue(input, SystemPathWorkflowSourceRef, snapshot.SourceRef)
+	SetSystemValue(input, SystemPathWorkflowSnapshotID, snapshot.SnapshotID)
+}
+
+func ValidateUserContextMutations(mutations map[string]any) error {
+	for path := range mutations {
+		if _, err := validateUserContextPath(path); err != nil {
+			return fmt.Errorf("invalid mutation path %q: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func IsReservedTopLevelKey(key string) bool {
+	return strings.HasPrefix(key, "_")
+}
+
+func validateUserContextPath(path string) ([]string, error) {
+	parts := strings.Split(path, ".")
+	if len(parts) == 0 || parts[0] == "" {
+		return nil, fmt.Errorf("path is required")
+	}
+	if IsReservedTopLevelKey(parts[0]) {
+		return nil, fmt.Errorf("top-level keys starting with underscore are reserved")
+	}
+	return parts, nil
 }

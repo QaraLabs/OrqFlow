@@ -71,6 +71,7 @@ const DEFAULT_MARKER_DISTANCE = 28;
 const DEFAULT_MARKER_SLASH_X = 10;
 const DEFAULT_MARKER_SLASH_Y = 13;
 const SNAP_GRID_SIZE = 22;
+const STRAIGHT_EDGE_TOLERANCE = 3;
 
 export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
   const auto = autoLayout(blocks);
@@ -146,6 +147,10 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
   const incomingCount = new Map<string, number>();
   for (const node of nodes) {
     for (const outgoing of node.block.outgoing ?? []) {
+      const target = byId.get(outgoing.to);
+      if (!target || isBackwardLoopRepeat(node, target, outgoing)) {
+        continue;
+      }
       incomingCount.set(
         outgoing.to,
         (incomingCount.get(outgoing.to) ?? 0) + COUNT_INCREMENT,
@@ -160,9 +165,14 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
         return [];
       }
       const edgeId = outgoing.id || `${source.block.id}->${target.block.id}`;
-      const index = incomingIndex.get(target.block.id) ?? 0;
-      incomingIndex.set(target.block.id, index + COUNT_INCREMENT);
-      const total = incomingCount.get(target.block.id) ?? COUNT_INCREMENT;
+      const loopBack = isBackwardLoopRepeat(source, target, outgoing);
+      const index = loopBack ? 0 : (incomingIndex.get(target.block.id) ?? 0);
+      if (!loopBack) {
+        incomingIndex.set(target.block.id, index + COUNT_INCREMENT);
+      }
+      const total = loopBack
+        ? COUNT_INCREMENT
+        : (incomingCount.get(target.block.id) ?? COUNT_INCREMENT);
       const sourceTotal = source.block.outgoing?.length ?? COUNT_INCREMENT;
       const sourceHandle = sourceHandleFor(
         edgeId,
@@ -198,12 +208,7 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
       const annotationX =
         outgoing.layout?.annotationX ??
         loopBackRoute?.annotationX ??
-        (gap >= MIN_TEXT_EDGE_GAP
-          ? sourcePoint.x + ANNOTATION_FROM_SOURCE_X
-          : Math.min(
-              midX + ANNOTATION_FROM_MID_X,
-              target.x - ANNOTATION_TARGET_PADDING,
-            ));
+        annotationXForForwardEdge(source, target, sourcePoint, gap, midX);
       return [
         {
           id: edgeId,
@@ -231,6 +236,24 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
       ];
     });
   });
+}
+
+function annotationXForForwardEdge(
+  source: CanvasNode,
+  target: CanvasNode,
+  sourcePoint: Port,
+  gap: number,
+  midX: number,
+) {
+  const afterSource = Math.max(
+    sourcePoint.x + ANNOTATION_FROM_SOURCE_X,
+    source.x + source.width + ANNOTATION_FROM_SOURCE_X,
+  );
+  const beforeTarget = target.x - ANNOTATION_TARGET_PADDING;
+  if (gap >= MIN_TEXT_EDGE_GAP) {
+    return Math.min(afterSource, beforeTarget);
+  }
+  return Math.min(midX + ANNOTATION_FROM_MID_X, beforeTarget);
 }
 
 function loopBackEdgeRoute(
@@ -265,6 +288,14 @@ function loopBackEdgeRoute(
     annotationY: laneY + LOOP_BACK_ANNOTATION_Y_OFFSET,
     path: `M ${sourcePoint.x} ${sourcePoint.y} L ${sourcePoint.x} ${laneY} L ${targetPoint.x} ${laneY} L ${targetPoint.x} ${targetPoint.y}`,
   };
+}
+
+function isBackwardLoopRepeat(
+  source: CanvasNode,
+  target: CanvasNode,
+  edge: NonNullable<WorkflowBlock["outgoing"]>[number],
+) {
+  return edge.loopRole === "repeat" && centerOf(target).x <= centerOf(source).x;
 }
 
 function avoidNodeOverlaps(nodes: CanvasNode[]) {
@@ -465,6 +496,20 @@ function centerOf(node: CanvasNode) {
 }
 
 function orthogonalPath(source: Port, target: Port) {
+  if (
+    source.dy === 0 &&
+    target.dy === 0 &&
+    Math.abs(source.y - target.y) <= STRAIGHT_EDGE_TOLERANCE
+  ) {
+    return `M ${source.x} ${source.y} L ${target.x} ${target.y}`;
+  }
+  if (
+    source.dx === 0 &&
+    target.dx === 0 &&
+    Math.abs(source.x - target.x) <= STRAIGHT_EDGE_TOLERANCE
+  ) {
+    return `M ${source.x} ${source.y} L ${target.x} ${target.y}`;
+  }
   const sourceStub = {
     x: source.x + source.dx * PORT_STUB,
     y: source.y + source.dy * PORT_STUB,

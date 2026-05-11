@@ -26,6 +26,13 @@ func TestDefinitionHelpersEventsAndErrors(t *testing.T) {
 	if event.Type != string(EventTypeStepCompleted) || !event.OccurredAt.Equal(occurredAt) {
 		t.Fatalf("unexpected event contract: %+v", event)
 	}
+	payload := NewEventPayload(PayloadBlockID("validate"), PayloadEdgeID("validate->done"), PayloadTopic("validate-order"))
+	if payload[EventPayloadBlockID] != "validate" || payload[EventPayloadEdgeID] != "validate->done" || payload[EventPayloadTopic] != "validate-order" {
+		t.Fatalf("unexpected event payload: %+v", payload)
+	}
+	if empty := NewEventPayload(); empty != nil {
+		t.Fatalf("empty event payload should encode as omitted, got %+v", empty)
+	}
 
 	validation := ValidationErrors{Issues: []ValidationIssue{{Message: "bad payload"}}}
 	if validation.Error() != "bad payload" || (ValidationErrors{}).Error() != ErrValidation.Error() {

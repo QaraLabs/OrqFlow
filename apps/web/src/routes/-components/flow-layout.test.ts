@@ -103,6 +103,50 @@ describe("flow layout", () => {
     expect(repeat?.path).toContain(" -72");
   });
 
+  it("keeps simple same-lane transitions straight", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "validate-v2",
+        title: "ValidateOrderV2",
+        kind: "cube",
+        layout: { x: 520, y: 0 },
+        outgoing: [
+          {
+            id: "validate-v2-to-price",
+            from: "validate-v2",
+            to: "price",
+          },
+        ],
+      },
+      {
+        id: "price",
+        title: "PriceOrder",
+        kind: "cube",
+        layout: { x: 1040, y: 0 },
+      },
+      {
+        id: "reprice-loop",
+        title: "Reprice Loop",
+        kind: "loop_gateway",
+        layout: { x: 1560, y: 0 },
+        outgoing: [
+          {
+            id: "loop-repeat",
+            from: "reprice-loop",
+            to: "price",
+            loopRole: "repeat",
+          },
+        ],
+      },
+    ];
+
+    const edge = routeEdges(layoutBlocks(blocks)).find(
+      (item) => item.id === "validate-v2-to-price",
+    );
+
+    expect(edge?.path).toBe("M 776 91 L 1040 91");
+  });
+
   it("fans outgoing branch handles across different node sides", () => {
     const blocks: WorkflowBlock[] = [
       {
@@ -160,5 +204,58 @@ describe("flow layout", () => {
       ["route-to-auto", "left"],
       ["route-to-skip", "left"],
     ]);
+  });
+
+  it("keeps final branch annotations out of compact source and target nodes", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "finish-route",
+        title: "Finish Route",
+        kind: "exclusive_gateway",
+        layout: { x: 4160, y: -90 },
+        outgoing: [
+          {
+            id: "finish-route-to-done",
+            from: "finish-route",
+            to: "done",
+            annotation: "Valid customer reaches global finish",
+          },
+          {
+            id: "finish-route-to-impossible",
+            from: "finish-route",
+            to: "impossible",
+            annotation: "Defensive token-only terminal",
+            default: true,
+          },
+        ],
+      },
+      {
+        id: "done",
+        title: "Done",
+        kind: "finish",
+        layout: { x: 4680, y: -180 },
+      },
+      {
+        id: "impossible",
+        title: "Impossible",
+        kind: "kill",
+        layout: { x: 4680, y: 80 },
+      },
+    ];
+
+    const nodes = layoutBlocks(blocks);
+    const source = nodes.find((node) => node.block.id === "finish-route");
+    const targets = new Map(nodes.map((node) => [node.block.id, node]));
+    const edges = routeEdges(nodes);
+
+    expect(source).toBeDefined();
+    for (const edge of edges) {
+      const target = targets.get(edge.to);
+      expect(target).toBeDefined();
+      expect(edge.annotationX).toBeGreaterThan(
+        (source?.x ?? 0) + (source?.width ?? 0),
+      );
+      expect(edge.annotationX + 192).toBeLessThan(target?.x ?? 0);
+    }
   });
 });

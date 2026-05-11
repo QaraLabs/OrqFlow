@@ -20,9 +20,8 @@ import {
   Panel,
   Position,
   ReactFlow,
-  getSmoothStepPath,
 } from "@xyflow/react";
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import {
   BaseNode,
@@ -39,6 +38,7 @@ import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
 import type { WorkflowBlock } from "./types";
 
 import {
+  blockKindLabel,
   blockMarker,
   blockTopicLabel,
   isCompactBlockKind,
@@ -89,6 +89,7 @@ type WorkflowEdgeData = {
   default?: boolean;
   annotation?: string;
   loopRole?: "repeat" | "exit";
+  path: string;
   labelX: number;
   labelY: number;
   annotationX: number;
@@ -99,9 +100,18 @@ type WorkflowEdgeData = {
     x2: number;
     y2: number;
   };
+  editable: boolean;
+  onSelect?: () => void;
 };
 
 type WorkflowEdge = Edge<WorkflowEdgeData, "workflow">;
+type DragPosition = { x: number; y: number };
+type EdgeSelection = {
+  edgeId: string;
+  from: string;
+  to: string;
+  annotation: string;
+};
 
 export function FlowCanvas(props: {
   blocks: WorkflowBlock[];
@@ -110,6 +120,8 @@ export function FlowCanvas(props: {
   framed?: boolean;
   now?: string;
   onSelectBlock?: (blockId: string) => void;
+  onSelectEdge?: (edge: EdgeSelection) => void;
+  onBeginBlockMove?: () => void;
   onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
 }) {
   const mode = props.mode ?? "readonly";
@@ -118,11 +130,25 @@ export function FlowCanvas(props: {
     WorkflowNode,
     WorkflowEdge
   > | null>(null);
+  const [dragPositions, setDragPositions] = useState<
+    Record<string, DragPosition | undefined>
+  >({});
   const tokensByBlock = useMemo(
     () => groupTokensByBlock(props.tokens ?? []),
     [props.tokens],
   );
-  const canvasNodes = useMemo(() => layoutBlocks(props.blocks), [props.blocks]);
+  const baseCanvasNodes = useMemo(
+    () => layoutBlocks(props.blocks),
+    [props.blocks],
+  );
+  const canvasNodes = useMemo(
+    () =>
+      baseCanvasNodes.map((node) => {
+        const position = dragPositions[node.block.id];
+        return position ? { ...node, x: position.x, y: position.y } : node;
+      }),
+    [baseCanvasNodes, dragPositions],
+  );
   const routedEdges = useMemo(() => routeEdges(canvasNodes), [canvasNodes]);
   const handlesByNode = useMemo(() => {
     const handles = new Map<
@@ -164,40 +190,55 @@ export function FlowCanvas(props: {
         selectable: true,
         focusable: true,
         style: { width, height },
-        ariaLabel: `${block.title} ${block.kind} block`,
+        ariaLabel: `${block.title} ${blockKindLabel(block.kind)} block`,
       })),
     [canvasNodes, handlesByNode, mode, props.now, tokensByBlock],
   );
   const edges = useMemo<WorkflowEdge[]>(
     () =>
-      routedEdges.map((edge) => ({
-        id: edge.id,
-        type: "workflow",
-        source: edge.from,
-        target: edge.to,
-        sourceHandle: edge.sourceHandle.id,
-        targetHandle: edge.targetHandle.id,
-        selectable: true,
-        data: {
-          label: edge.label,
-          condition: edge.condition,
-          default: edge.default,
-          annotation: edge.annotation,
-          loopRole: edge.loopRole,
-          labelX: edge.labelX,
-          labelY: edge.labelY,
-          annotationX: edge.annotationX,
-          annotationY: edge.annotationY,
-          defaultMarker: edge.defaultMarker,
-        },
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          color: "hsl(var(--foreground))",
-          width: 16,
-          height: 16,
-        },
-      })),
-    [routedEdges],
+      routedEdges.map((edge) => {
+        const editable = mode === "modeler" && edge.from !== "start";
+        return {
+          id: edge.id,
+          type: "workflow",
+          source: edge.from,
+          target: edge.to,
+          sourceHandle: edge.sourceHandle.id,
+          targetHandle: edge.targetHandle.id,
+          selectable: true,
+          data: {
+            label: edge.label,
+            condition: edge.condition,
+            default: edge.default,
+            annotation: edge.annotation,
+            loopRole: edge.loopRole,
+            path: edge.path,
+            labelX: edge.labelX,
+            labelY: edge.labelY,
+            annotationX: edge.annotationX,
+            annotationY: edge.annotationY,
+            defaultMarker: edge.defaultMarker,
+            editable,
+            onSelect:
+              editable && props.onSelectEdge
+                ? () =>
+                    props.onSelectEdge?.({
+                      edgeId: edge.id,
+                      from: edge.from,
+                      to: edge.to,
+                      annotation: edge.annotation ?? "",
+                    })
+                : undefined,
+          },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: "hsl(var(--foreground))",
+            width: 16,
+            height: 16,
+          },
+        };
+      }),
+    [mode, props.onSelectEdge, routedEdges],
   );
 
   function centerFlow() {
@@ -214,6 +255,50 @@ export function FlowCanvas(props: {
   function updateZoom(viewport: Viewport) {
     setZoom(viewport.zoom);
   }
+
+  function updateDragPosition(blockId: string, position: DragPosition) {
+    setDragPositions((current) => ({
+      ...current,
+      [blockId]: position,
+    }));
+  }
+
+  function commitDragPosition(blockId: string, position: DragPosition) {
+    const snapped = {
+      x: snap(position.x),
+      y: snap(position.y),
+    };
+    setDragPositions((current) => ({
+      ...current,
+      [blockId]: snapped,
+    }));
+    props.onMoveBlock?.(blockId, snapped);
+  }
+
+  useEffect(() => {
+    setDragPositions((current) => {
+      const next = { ...current };
+      let changed = false;
+      const basePositions = new Map(
+        baseCanvasNodes.map((node) => [
+          node.block.id,
+          { x: node.x, y: node.y },
+        ]),
+      );
+      for (const [blockId, position] of Object.entries(current)) {
+        const basePosition = basePositions.get(blockId);
+        if (
+          !position ||
+          !basePosition ||
+          (basePosition.x === position.x && basePosition.y === position.y)
+        ) {
+          delete next[blockId];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [baseCanvasNodes]);
 
   return (
     <section
@@ -255,20 +340,28 @@ export function FlowCanvas(props: {
         nodesConnectable={false}
         nodesDraggable={mode === "modeler"}
         elementsSelectable
+        proOptions={{ hideAttribution: true }}
         onInit={setInstance}
         onMove={(_, viewport) => updateZoom(viewport)}
         onNodeClick={(_, node) => props.onSelectBlock?.(node.id)}
+        onEdgeClick={(_, edge) =>
+          edge.data?.editable
+            ? props.onSelectEdge?.({
+                edgeId: edge.id,
+                from: edge.source,
+                to: edge.target,
+                annotation: edge.data.annotation ?? "",
+              })
+            : undefined
+        }
+        onNodeDragStart={() => {
+          props.onBeginBlockMove?.();
+        }}
         onNodeDrag={(_, node) => {
-          props.onMoveBlock?.(node.id, {
-            x: snap(node.position.x),
-            y: snap(node.position.y),
-          });
+          updateDragPosition(node.id, node.position);
         }}
         onNodeDragStop={(_, node) => {
-          props.onMoveBlock?.(node.id, {
-            x: snap(node.position.x),
-            y: snap(node.position.y),
-          });
+          commitDragPosition(node.id, node.position);
         }}
       >
         <Background
@@ -278,7 +371,7 @@ export function FlowCanvas(props: {
         />
         <Controls showInteractive={false} position="bottom-right" />
         <Panel
-          position="top-left"
+          position={mode === "modeler" ? "bottom-left" : "top-left"}
           className="flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur"
         >
           <span className="size-2.5 rounded-full bg-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]" />
@@ -315,7 +408,7 @@ const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
   const selectableReadonly = data.mode !== "modeler";
   return (
     <BaseNode
-      aria-label={`${data.block.title} ${data.block.kind} block with ${data.tokens.length} tokens`}
+      aria-label={`${data.block.title} ${blockKindLabel(data.block.kind)} block with ${data.tokens.length} tokens`}
       className={cn(
         "group h-full w-full border text-left shadow-sm shadow-background/10 transition-[box-shadow,border-color,background-color,color]",
         "hover:border-primary/45 hover:shadow-md",
@@ -383,28 +476,17 @@ function WorkflowEdgeComponent({
   selected,
   sourceX,
   sourceY,
-  sourcePosition,
   targetX,
   targetY,
-  targetPosition,
 }: EdgeProps<WorkflowEdge>) {
   if (!data) {
     return null;
   }
   const active = Boolean(selected);
-  const [path, labelX, labelY] = getSmoothStepPath({
-    sourceX,
-    sourceY,
-    sourcePosition,
-    targetX,
-    targetY,
-    targetPosition,
-    borderRadius: 16,
-  });
   return (
     <>
       <BaseEdge
-        path={path}
+        path={data.path}
         markerEnd={markerEnd}
         interactionWidth={24}
         style={{
@@ -415,7 +497,11 @@ function WorkflowEdgeComponent({
       />
       {data.default ? (
         <path
-          d={defaultMarkerPath(sourceX, sourceY, targetX, targetY)}
+          d={
+            data.defaultMarker
+              ? defaultMarkerPathFromLayout(data.defaultMarker)
+              : defaultMarkerPath(sourceX, sourceY, targetX, targetY)
+          }
           fill="none"
           stroke="hsl(var(--foreground))"
           strokeLinecap="round"
@@ -429,8 +515,8 @@ function WorkflowEdgeComponent({
       ) : null}
       <EdgeLabels
         data={data}
-        labelX={labelX}
-        labelY={labelY}
+        labelX={data.labelX}
+        labelY={data.labelY}
         selected={active}
       />
     </>
@@ -476,8 +562,30 @@ function EdgeLabels(props: {
       ) : null}
       {props.data.annotation ? (
         <div
+          role={props.data.editable ? "button" : undefined}
+          tabIndex={props.data.editable ? 0 : undefined}
+          onClick={(event) => {
+            if (!props.data.editable) {
+              return;
+            }
+            event.stopPropagation();
+            props.data.onSelect?.();
+          }}
+          onKeyDown={(event) => {
+            if (!props.data.editable) {
+              return;
+            }
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              props.data.onSelect?.();
+            }
+          }}
           className={cn(
-            "nodrag nopan pointer-events-none absolute max-w-48 rounded-r-md border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
+            "nodrag nopan absolute max-w-48 rounded-r-md border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
+            props.data.editable
+              ? "pointer-events-auto cursor-text focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              : "pointer-events-none",
             props.selected
               ? "border-primary text-card-foreground shadow-lg ring-4 ring-primary/10"
               : "border-muted-foreground/40",
@@ -518,6 +626,12 @@ function defaultMarkerPath(
   const perpX = -unitY * slashHalf;
   const perpY = unitX * slashHalf;
   return `M ${centerX - perpX} ${centerY - perpY} L ${centerX + perpX} ${centerY + perpY}`;
+}
+
+function defaultMarkerPathFromLayout(
+  marker: NonNullable<WorkflowEdgeData["defaultMarker"]>,
+) {
+  return `M ${marker.x1} ${marker.y1} L ${marker.x2} ${marker.y2}`;
 }
 
 function BlockContent(props: {

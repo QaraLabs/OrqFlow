@@ -71,7 +71,7 @@ func New(service workflowService, options ...Options) http.Handler {
 }
 
 func (h *Handler) healthz(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	writeJSON(w, http.StatusOK, healthResponse{Status: "ok"})
 }
 
 func (h *Handler) readyz(w http.ResponseWriter, r *http.Request) {

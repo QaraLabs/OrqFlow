@@ -245,6 +245,67 @@ func TestServiceMutationFailureCreatesIncident(t *testing.T) {
 	if incident.Status != RequestStatusIncidentRestartable || incident.Incident == nil || incident.Incident.BlockID != "mutate" {
 		t.Fatalf("expected mutation incident, got %+v", incident)
 	}
+	if got, _ := workflow.Get(incident.Context, "_orqflow.workflow.commitHash"); got != incident.WorkflowCommitHash {
+		t.Fatalf("system metadata should keep original commit hash, got %v want %s", got, incident.WorkflowCommitHash)
+	}
+	for _, call := range repo.serviceCalls {
+		if call.Status != ServiceCallStatusFailed {
+			t.Fatalf("invalid mutations must not be cached as completed response: %+v", call)
+		}
+		if len(call.Response) != 0 {
+			t.Fatalf("invalid mutation response leaked into service call cache: %+v", call.Response)
+		}
+	}
+}
+
+func TestCachedServiceMutationRejectsReservedSystemPath(t *testing.T) {
+	ctx := context.Background()
+	definition := linearDefinition("CachedMutationFlow", BlockSpec{ID: "mutate", Kind: BlockKindService, Topic: "mutate", Outgoing: []FlowEdgeSpec{edge("mutate", "done")}})
+	repo := newBenchmarkRepo(t, definition)
+	executor := &countingExecutor{mutations: map[string]any{"status": "executed"}}
+	service := NewService(repo, executor)
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 1)
+	request, err = service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := request.ActiveExecutions[0]
+	now := time.Now().UTC()
+	_, _, err = repo.ReserveServiceCall(ctx, ServiceCallResult{
+		IdempotencyKey: serviceCallID(request.RequestID, execution.ExecutionID, execution.BlockID),
+		RequestID:      request.RequestID,
+		ExecutionID:    execution.ExecutionID,
+		BlockID:        execution.BlockID,
+		Status:         ServiceCallStatusCompleted,
+		Response:       map[string]any{"_orqflow.workflow.commitHash": "bad"},
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 1)
+
+	incident, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executor.calls != 0 {
+		t.Fatalf("cached service result should suppress external call, got %d calls", executor.calls)
+	}
+	if incident.Status != RequestStatusIncidentRestartable || incident.Incident == nil || incident.Incident.BlockID != "mutate" {
+		t.Fatalf("expected cached mutation incident, got %+v", incident)
+	}
+	if got, _ := workflow.Get(incident.Context, "_orqflow.workflow.commitHash"); got != incident.WorkflowCommitHash {
+		t.Fatalf("cached system mutation should not overwrite metadata, got %v want %s", got, incident.WorkflowCommitHash)
+	}
+	if _, ok := incident.Context["status"]; ok {
+		t.Fatalf("cached reserved mutation should not apply user mutations either: %+v", incident.Context)
+	}
 }
 
 func TestExclusiveGatewayDefaultNoMatchAndConditionError(t *testing.T) {
