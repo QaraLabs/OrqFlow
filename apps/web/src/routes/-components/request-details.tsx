@@ -44,37 +44,35 @@ export function RequestDetails(props: {
   const waitingTopic = waitingExecution?.waitingTopic ?? "";
   return (
     <Stack>
-      <div
+      <section
         className={cn(
-          "overflow-hidden rounded-2xl border bg-muted/20",
-          request.incident ? "border-amber-500/40" : "border-border",
+          "space-y-4",
+          request.incident ? "border-t border-amber-500/40 pt-4" : "",
         )}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background/65 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <RequestStateBadge request={request} />
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
             Updated {formatDateTime(request.updatedAt)}
           </span>
         </div>
-        <div className="space-y-4 p-4">
-          <div>
-            <h3 className="text-xl font-semibold tracking-tight text-pretty">
-              Request <span translate="no">{shortId(request.requestId)}</span>
-            </h3>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-              {describeRequestState(request, step, key)}
-            </p>
-          </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            <SummaryMetric label="Current Step" value={step} />
-            <SummaryMetric label="Customer" value={key} />
-            <SummaryMetric
-              label="Started"
-              value={formatDateTime(request.createdAt)}
-            />
-          </div>
+        <div>
+          <h3 className="text-xl font-semibold tracking-tight text-pretty">
+            Request <span translate="no">{shortId(request.requestId)}</span>
+          </h3>
+          <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
+            {describeRequestState(request, step, key)}
+          </p>
         </div>
-      </div>
+        <div className="grid gap-x-6 md:grid-cols-3">
+          <SummaryMetric label="Current Step" value={step} />
+          <SummaryMetric label="Customer" value={key} />
+          <SummaryMetric
+            label="Started"
+            value={formatDateTime(request.createdAt)}
+          />
+        </div>
+      </section>
 
       {request.incident ? (
         <InfoCard
@@ -220,10 +218,10 @@ export function BlockDetails(props: {
   const nextWakeUpAt = props.tokens.find((token) => token.wakeUpAt)?.wakeUpAt;
   return (
     <Stack>
-      <div className="rounded-lg border border-border bg-muted/20 p-4">
+      <section className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-xs font-semibold tracking-[0.22em] text-muted-foreground uppercase">
+            <div className="text-sm text-muted-foreground">
               {blockKindLabel(props.block.kind)}
             </div>
             <h3 className="mt-1 text-xl font-semibold tracking-tight text-pretty">
@@ -247,10 +245,10 @@ export function BlockDetails(props: {
             ) : null}
           </div>
         </div>
-      </div>
+      </section>
 
       <InfoCard title="Block Summary" meta={props.block.id}>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-x-6 md:grid-cols-2">
           <SummaryMetric
             label="Type"
             value={blockKindLabel(props.block.kind)}
@@ -325,9 +323,12 @@ export function BlockDetails(props: {
 
 function RouteList(props: { routes: NonNullable<WorkflowBlock["outgoing"]> }) {
   return (
-    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-background/65">
+    <div className="grid gap-2">
       {props.routes.map((route) => (
-        <div key={route.id || route.to} className="space-y-2 px-3 py-2.5">
+        <div
+          key={route.id || route.to}
+          className="space-y-2 rounded-lg bg-muted/25 p-3"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium" translate="no">
               {route.to}
@@ -357,11 +358,11 @@ function RouteList(props: { routes: NonNullable<WorkflowBlock["outgoing"]> }) {
 
 function TokenList(props: { tokens: FlowToken[] }) {
   return (
-    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-background/65">
+    <div className="grid gap-2">
       {props.tokens.map((token) => (
         <div
           key={token.requestId}
-          className="flex items-center justify-between gap-3 px-3 py-2.5"
+          className="flex items-center justify-between gap-3 rounded-lg bg-muted/25 p-3"
         >
           <div className="min-w-0">
             <div className="font-medium" translate="no">

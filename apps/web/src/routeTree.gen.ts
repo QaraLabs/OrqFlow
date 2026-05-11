@@ -9,16 +9,10 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as ValidationRouteImport } from './routes/validation'
 import { Route as RuntimeRouteImport } from './routes/runtime'
 import { Route as ModelerRouteImport } from './routes/modeler'
 import { Route as IndexRouteImport } from './routes/index'
 
-const ValidationRoute = ValidationRouteImport.update({
-  id: '/validation',
-  path: '/validation',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const RuntimeRoute = RuntimeRouteImport.update({
   id: '/runtime',
   path: '/runtime',
@@ -39,45 +33,34 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/modeler': typeof ModelerRoute
   '/runtime': typeof RuntimeRoute
-  '/validation': typeof ValidationRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/modeler': typeof ModelerRoute
   '/runtime': typeof RuntimeRoute
-  '/validation': typeof ValidationRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/modeler': typeof ModelerRoute
   '/runtime': typeof RuntimeRoute
-  '/validation': typeof ValidationRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/modeler' | '/runtime' | '/validation'
+  fullPaths: '/' | '/modeler' | '/runtime'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/modeler' | '/runtime' | '/validation'
-  id: '__root__' | '/' | '/modeler' | '/runtime' | '/validation'
+  to: '/' | '/modeler' | '/runtime'
+  id: '__root__' | '/' | '/modeler' | '/runtime'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ModelerRoute: typeof ModelerRoute
   RuntimeRoute: typeof RuntimeRoute
-  ValidationRoute: typeof ValidationRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/validation': {
-      id: '/validation'
-      path: '/validation'
-      fullPath: '/validation'
-      preLoaderRoute: typeof ValidationRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/runtime': {
       id: '/runtime'
       path: '/runtime'
@@ -106,7 +89,6 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ModelerRoute: ModelerRoute,
   RuntimeRoute: RuntimeRoute,
-  ValidationRoute: ValidationRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

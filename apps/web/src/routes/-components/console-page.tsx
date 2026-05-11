@@ -3,7 +3,6 @@ import type { CSSProperties, ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
-  AlertTriangle,
   ClipboardList,
   EyeOff,
   FileJson,
@@ -29,6 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -94,7 +94,7 @@ import { FlowCanvas } from "./flow-canvas";
 
 type RequestTab = "active" | "incidents" | "history";
 type RequestCounts = Record<RequestTab, number>;
-type OperatorView = "instances" | "validation" | "runtime";
+type OperatorView = "instances" | "runtime";
 
 export function ConsolePage(props: { view?: OperatorView } = {}) {
   const view = props.view ?? "instances";
@@ -149,7 +149,6 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
     () => formatJSON(workflow?.entry?.example ?? {}),
     [workflow],
   );
-  const validationIssues = runtime.data?.workflowStatus.validationIssues ?? [];
   const selectedBlock = workflow?.blocks.find(
     (block) => block.id === selectedBlockId,
   );
@@ -237,7 +236,6 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
         activeCommitHash={effectiveWorkflowCommitHashFilter}
         commitOptions={commitOptions}
         canCreateRequest={Boolean(runtime.data?.operatorCreateRequestsEnabled)}
-        validationIssueCount={validationIssues.length}
         activeView={view}
         onChangeWorkflowCommitHash={(value) => {
           setWorkflowCommitHashFilter(value);
@@ -248,133 +246,31 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
       <SidebarInset className="h-svh overflow-hidden">
         <ConsoleHeader
           runtime={runtime.data}
-          counts={counts}
           activeCommitHash={effectiveWorkflowCommitHashFilter}
           isRefreshing={runtime.isFetching || pagedRequests.isFetching}
-          validationIssueCount={validationIssues.length}
         />
         <main className="@container/main min-h-0 flex-1 overflow-auto bg-muted/20">
-          <div className="flex flex-col gap-4 p-4 lg:p-6">
+          <div className="flex flex-col gap-3 p-3 lg:p-4">
             {view === "instances" ? (
               <>
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                  <Card className="gap-2 py-4">
-                    <CardHeader className="px-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <CardTitle className="text-sm text-muted-foreground">
-                          Active
-                        </CardTitle>
-                        <StatusDot />
-                      </div>
-                    </CardHeader>
-                    <CardContent className="px-4">
-                      <div className="truncate text-2xl font-semibold tracking-tight">
-                        {counts.active}
-                      </div>
-                      <div className="mt-1 truncate text-xs text-muted-foreground">
-                        non-terminal requests
-                      </div>
-                    </CardContent>
-                  </Card>
-                  <Card className="gap-2 py-4">
-                    <CardHeader className="px-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <CardTitle className="text-sm text-muted-foreground">
-                          Incidents
-                        </CardTitle>
-                        <StatusDot
-                          tone={counts.incidents > 0 ? "warning" : "default"}
-                        />
-                      </div>
-                    </CardHeader>
-                    <CardContent className="px-4">
-                      <div className="truncate text-2xl font-semibold tracking-tight">
-                        {counts.incidents}
-                      </div>
-                      <div className="mt-1 truncate text-xs text-muted-foreground">
-                        requests needing action
-                      </div>
-                    </CardContent>
-                  </Card>
-                  <Card className="gap-2 py-4">
-                    <CardHeader className="px-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <CardTitle className="text-sm text-muted-foreground">
-                          History
-                        </CardTitle>
-                        <StatusDot />
-                      </div>
-                    </CardHeader>
-                    <CardContent className="px-4">
-                      <div className="truncate text-2xl font-semibold tracking-tight">
-                        {counts.history}
-                      </div>
-                      <div className="mt-1 truncate text-xs text-muted-foreground">
-                        completed or stopped
-                      </div>
-                    </CardContent>
-                  </Card>
-                  <Card className="gap-2 py-4">
-                    <CardHeader className="px-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <CardTitle className="text-sm text-muted-foreground">
-                          Runtime
-                        </CardTitle>
-                        <StatusDot
-                          tone={
-                            runtime.data?.workflowStatus.healthy
-                              ? "success"
-                              : "warning"
-                          }
-                        />
-                      </div>
-                    </CardHeader>
-                    <CardContent className="px-4">
-                      <div className="truncate text-2xl font-semibold tracking-tight">
-                        {runtime.data?.workflowStatus.healthy
-                          ? "Healthy"
-                          : "Attention"}
-                      </div>
-                      <div className="mt-1 truncate text-xs text-muted-foreground">
-                        {runtime.data?.workflowStatus.shortCommitHash ??
-                          "no commit"}
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-
-                <section className="flex flex-col gap-4">
-                  <Card className="gap-0 overflow-hidden py-0">
-                    <CardHeader className="flex-row items-center justify-between border-b px-4 py-3">
-                      <div>
-                        <CardTitle>Live Token Map</CardTitle>
-                        <p className="text-sm text-muted-foreground">
-                          Workflow blocks, active executions, waits, and
-                          incidents.
-                        </p>
-                      </div>
-                      <Badge variant="outline" className="font-mono">
-                        {tokens.length} tokens
-                      </Badge>
-                    </CardHeader>
-                    <CardContent className="p-0">
-                      <div className="relative h-[min(58vh,38rem)] min-h-[26rem]">
-                        <FlowCanvas
-                          blocks={workflow?.blocks ?? []}
-                          tokens={tokens}
-                          now={runtime.data?.system.now}
-                          onSelectBlock={(blockId) => {
-                            setSelectedBlockId(blockId);
-                            setModal("block");
-                          }}
-                        />
-                      </div>
-                    </CardContent>
-                  </Card>
+                <Card className="gap-0 overflow-hidden py-0">
+                  <div className="relative h-[30rem]">
+                    <FlowCanvas
+                      framed={false}
+                      blocks={workflow?.blocks ?? []}
+                      tokens={tokens}
+                      now={runtime.data?.system.now}
+                      onSelectBlock={(blockId) => {
+                        setSelectedBlockId(blockId);
+                        setModal("block");
+                      }}
+                    />
+                  </div>
 
                   {isWorkbenchOpen ? (
                     <RequestWorkbench
-                      className="m-0 min-h-[28rem]"
+                      embedded
+                      className="m-0 h-[16rem] border-t"
                       activeTab={requestTab}
                       counts={counts}
                       requests={visibleRequests}
@@ -407,7 +303,7 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
                       onHide={() => setIsWorkbenchOpen(false)}
                     />
                   ) : (
-                    <Card className="items-center justify-center p-6 text-center">
+                    <div className="flex min-h-[12rem] flex-col items-center justify-center gap-3 border-t p-6 text-center">
                       <ClipboardList className="h-8 w-8 text-muted-foreground" />
                       <div className="text-sm font-medium">
                         Process instances hidden
@@ -419,14 +315,16 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
                       >
                         Show workbench
                       </Button>
-                    </Card>
+                    </div>
                   )}
-                </section>
+                </Card>
               </>
-            ) : view === "validation" ? (
-              <ValidationPageContent issues={validationIssues} />
             ) : (
-              <RuntimePageContent events={runtime.data?.recentEvents ?? []} />
+              <RuntimePageContent
+                runtime={runtime.data}
+                counts={counts}
+                events={runtime.data?.recentEvents ?? []}
+              />
             )}
           </div>
         </main>
@@ -499,6 +397,7 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
         <ModalFrame
           title={selectedBlock?.title ?? "Block"}
           open={modal === "block"}
+          wide
           onClose={() => setModal(null)}
         >
           {selectedBlock ? (
@@ -515,10 +414,6 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
   );
 }
 
-export function ValidationPage() {
-  return <ConsolePage view="validation" />;
-}
-
 export function RuntimePage() {
   return <ConsolePage view="runtime" />;
 }
@@ -529,7 +424,6 @@ function OperatorSidebar(props: {
   activeCommitHash: string;
   commitOptions: string[];
   canCreateRequest: boolean;
-  validationIssueCount: number;
   activeView: OperatorView;
   onChangeWorkflowCommitHash: (commitHash: string) => void;
   onOpenCreateRequest: () => void;
@@ -602,23 +496,11 @@ function OperatorSidebar(props: {
             <SidebarMenuItem>
               <SidebarMenuButton
                 asChild
-                isActive={props.activeView === "validation"}
-              >
-                <Link to="/validation">
-                  <AlertTriangle />
-                  <span>Validation</span>
-                </Link>
-              </SidebarMenuButton>
-              <SidebarMenuBadge>{props.validationIssueCount}</SidebarMenuBadge>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
                 isActive={props.activeView === "runtime"}
               >
                 <Link to="/runtime">
                   <History />
-                  <span>Runtime Stream</span>
+                  <span>Runtime</span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -644,9 +526,7 @@ function OperatorSidebar(props: {
 function ConsoleHeader(props: {
   runtime?: RuntimeSummary;
   activeCommitHash: string;
-  counts: RequestCounts;
   isRefreshing: boolean;
-  validationIssueCount: number;
 }) {
   return (
     <header className="flex h-(--header-height) shrink-0 items-center gap-2 border-b bg-background px-4">
@@ -657,11 +537,6 @@ function ConsoleHeader(props: {
       />
       <div className="min-w-0">
         <h1 className="truncate text-base font-medium">Operator Console</h1>
-        <div className="hidden truncate text-xs text-muted-foreground sm:block">
-          {props.runtime?.workflowDefinition.description ??
-            props.runtime?.workflowStatus.sourceRef ??
-            "Runtime workflow control plane"}
-        </div>
       </div>
       <div className="ml-auto flex items-center gap-2">
         <Badge
@@ -682,129 +557,244 @@ function ConsoleHeader(props: {
             Syncing
           </Badge>
         ) : null}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              asChild
-              size="icon"
-              variant={props.validationIssueCount > 0 ? "outline" : "ghost"}
-              aria-label="Open validation issues"
-            >
-              <Link to="/validation">
-                <AlertTriangle />
-              </Link>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            {props.validationIssueCount} validation issues
-          </TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              asChild
-              size="icon"
-              variant="ghost"
-              aria-label="Open runtime stream"
-            >
-              <Link to="/runtime">
-                <History />
-              </Link>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Runtime stream</TooltipContent>
-        </Tooltip>
       </div>
     </header>
   );
 }
 
-function StatusDot(props: { tone?: "default" | "success" | "warning" }) {
-  return (
-    <span
-      className={cn(
-        "h-2.5 w-2.5 rounded-full",
-        props.tone === "success"
-          ? "bg-emerald-500"
-          : props.tone === "warning"
-            ? "bg-amber-500"
-            : "bg-primary",
-      )}
-    />
-  );
-}
-
-function ValidationPageContent(props: {
-  issues: NonNullable<RuntimeSummary["workflowStatus"]["validationIssues"]>;
+function RuntimePageContent(props: {
+  runtime?: RuntimeSummary;
+  counts: RequestCounts;
+  events: RequestEvent[];
 }) {
+  const workflow = props.runtime?.workflowDefinition;
+  const status = props.runtime?.workflowStatus;
+  const validationIssues = status?.validationIssues ?? [];
+  const latestEventTitle =
+    props.events.length > 0 ? friendlyEventTitle(props.events[0].type) : "None";
+  const latestEventTime =
+    props.events.length > 0
+      ? formatDateTime(props.events[0].occurredAt)
+      : "n/a";
+  const eventCounts = summarizeEvents(props.events);
+  const activeBlocks =
+    workflow?.blocks.filter((block) =>
+      props.events.some((event) => event.message.includes(block.id)),
+    ) ?? [];
+
   return (
-    <Card className="gap-0 overflow-hidden py-0">
-      <CardHeader className="border-b px-6 py-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <CardTitle>Validation Issues</CardTitle>
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,0.85fr)_minmax(32rem,1.15fr)]">
+      <div className="space-y-3">
+        <Card>
+          <CardHeader>
+            <CardTitle>Runtime</CardTitle>
             <p className="text-sm text-muted-foreground">
-              Workflow validation results for the active deployment.
+              Current deployment, request pressure, and operator action items.
             </p>
-          </div>
-          <Badge
-            variant={props.issues.length > 0 ? "destructive" : "secondary"}
-          >
-            {props.issues.length} issues
-          </Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="p-6">
-        {props.issues.length === 0 ? (
-          <Empty text="No validation issues." />
-        ) : (
-          <div className="space-y-3">
-            {props.issues.map((issue) => (
-              <Alert
-                key={`${issue.path}:${issue.message}`}
-                variant="destructive"
-              >
-                <AlertTriangle />
-                <AlertTitle>{issue.type}</AlertTitle>
-                <AlertDescription>
-                  <div>{issue.message}</div>
-                  <div className="font-mono text-xs" translate="no">
-                    {issue.path}
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-x-6 md:grid-cols-2">
+              <SummaryMetric
+                label="Health"
+                value={
+                  status?.healthy
+                    ? "Healthy"
+                    : status
+                      ? "Needs attention"
+                      : "Loading"
+                }
+              />
+              <SummaryMetric
+                label="Workflow"
+                value={workflow?.name ?? "No active workflow"}
+              />
+              <SummaryMetric
+                label="Active requests"
+                value={String(props.counts.active)}
+              />
+              <SummaryMetric
+                label="Incidents"
+                value={String(props.counts.incidents)}
+              />
+              <SummaryMetric
+                label="Completed"
+                value={String(props.counts.history)}
+              />
+              <SummaryMetric
+                label="Recent events"
+                value={String(props.events.length)}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Deployment</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              What code and workflow contract the runtime is serving.
+            </p>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-x-6 md:grid-cols-2">
+              <SummaryMetric
+                label="Commit"
+                value={
+                  status?.commitHash
+                    ? shortCommitHash(status.commitHash)
+                    : "not reported"
+                }
+              />
+              <SummaryMetric
+                label="Source"
+                value={status?.sourceRef ?? "local deployment"}
+              />
+              <SummaryMetric
+                label="Contract updated"
+                value={
+                  status?.contractUpdatedAt
+                    ? formatDateTime(status.contractUpdatedAt)
+                    : "not reported"
+                }
+              />
+              <SummaryMetric
+                label="Blocks"
+                value={String(workflow?.blocks.length ?? 0)}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Needs attention</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Runtime errors, validation issues, and blocked process work.
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {status?.lastError ? (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
+                <div className="font-medium text-destructive">
+                  Runtime error
+                </div>
+                <p className="mt-1 text-muted-foreground">{status.lastError}</p>
+              </div>
+            ) : null}
+            {validationIssues.length > 0 ? (
+              <div className="space-y-3">
+                {validationIssues.slice(0, 3).map((issue) => (
+                  <div
+                    key={`${issue.path}:${issue.message}`}
+                    className="border-t border-border pt-3 first:border-t-0 first:pt-0"
+                  >
+                    <div className="font-medium">{issue.message}</div>
+                    <div className="mt-1 font-mono text-xs text-muted-foreground">
+                      {issue.path}
+                    </div>
+                    <div className="mt-1 text-sm text-muted-foreground">
+                      {issue.fix}
+                    </div>
                   </div>
-                  <div>{issue.fix}</div>
-                </AlertDescription>
-              </Alert>
-            ))}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+                ))}
+              </div>
+            ) : null}
+            {!status?.lastError &&
+            validationIssues.length === 0 &&
+            props.counts.incidents === 0 ? (
+              <Empty text="No runtime errors, validation issues, or incidents." />
+            ) : null}
+            {props.counts.incidents > 0 ? (
+              <Button asChild variant="secondary" size="sm">
+                <Link to="/">Review incidents</Link>
+              </Button>
+            ) : null}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="space-y-3">
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <CardTitle>Recent activity</CardTitle>
+                <p className="text-sm text-muted-foreground">
+                  The latest process events emitted by the runtime.
+                </p>
+              </div>
+              <Badge variant="outline">{props.events.length} events</Badge>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-x-6 md:grid-cols-3">
+              <SummaryMetric label="Latest event" value={latestEventTitle} />
+              <SummaryMetric label="Last seen" value={latestEventTime} />
+              <SummaryMetric
+                label="Active blocks"
+                value={
+                  activeBlocks.length > 0
+                    ? activeBlocks
+                        .slice(0, 2)
+                        .map((block) => block.title)
+                        .join(", ")
+                    : "No recent block activity"
+                }
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        {eventCounts.length > 0 ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>Event mix</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                A quick read on what the runtime has been doing.
+              </p>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-wrap gap-2">
+                {eventCounts.map((item) => (
+                  <Badge key={item.label} variant="secondary">
+                    {item.label}: {item.count}
+                  </Badge>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Event feed</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Use this to trace why requests moved, waited, failed, or finished.
+            </p>
+          </CardHeader>
+          <CardContent>
+            <RuntimeStream events={props.events} />
+          </CardContent>
+        </Card>
+      </div>
+    </div>
   );
 }
 
-function RuntimePageContent(props: { events: RequestEvent[] }) {
-  return (
-    <Card className="gap-0 overflow-hidden py-0">
-      <CardHeader className="border-b px-6 py-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <CardTitle>Runtime Stream</CardTitle>
-            <p className="text-sm text-muted-foreground">
-              Recent runtime events from the operator API.
-            </p>
-          </div>
-          <Badge variant="outline">{props.events.length} events</Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="p-6">
-        <RuntimeStream events={props.events} />
-      </CardContent>
-    </Card>
-  );
+function summarizeEvents(events: RequestEvent[]) {
+  const counts = new Map<string, number>();
+  for (const event of events) {
+    const label = friendlyEventTitle(event.type);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return Array.from(counts, ([label, count]) => ({ label, count }))
+    .sort((left, right) => right.count - left.count)
+    .slice(0, 6);
 }
 
 function RequestWorkbench(props: {
   className?: string;
+  embedded?: boolean;
   activeTab: RequestTab;
   counts: RequestCounts;
   requests: Request[];
@@ -833,15 +823,14 @@ function RequestWorkbench(props: {
     <Card
       className={cn(
         "gap-0 overflow-hidden rounded-md border-border bg-card/95 py-0 text-card-foreground shadow-sm",
+        props.embedded &&
+          "rounded-none border-x-0 border-b-0 bg-transparent shadow-none",
         props.className,
       )}
     >
       <div className="flex h-full flex-col">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-background">
-              <ClipboardList className="h-4 w-4 text-primary" />
-            </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2">
+          <div className="flex min-w-0 items-center">
             <div className="min-w-0">
               <h1 className="truncate text-base font-semibold tracking-tight">
                 Process Instances
@@ -855,7 +844,7 @@ function RequestWorkbench(props: {
             value={props.activeTab}
             onValueChange={(value) => props.onChangeTab(value as RequestTab)}
           >
-            <TabsList className="h-9">
+            <TabsList className="h-8">
               {tabs.map((tab) => (
                 <TabsTrigger key={tab.id} value={tab.id} className="gap-2">
                   {tab.label}
@@ -893,13 +882,14 @@ function RequestWorkbench(props: {
           </div>
         </div>
 
-        <div className="grid gap-3 border-b border-border bg-muted/25 px-4 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-          <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
+        <div className="grid gap-2 border-b border-border bg-muted/25 px-4 py-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <label className="min-w-0 space-y-0.5 text-xs font-medium text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <ListFilter className="h-3.5 w-3.5" />
               Request Search
             </span>
             <Input
+              className="h-8"
               name="request-search"
               autoComplete="off"
               aria-label="Filter by request id, customer, or status"
@@ -910,12 +900,13 @@ function RequestWorkbench(props: {
               }
             />
           </label>
-          <label className="min-w-0 space-y-1 text-xs font-medium text-muted-foreground">
+          <label className="min-w-0 space-y-0.5 text-xs font-medium text-muted-foreground">
             <span className="flex items-center gap-1.5">
               <Square className="h-3.5 w-3.5" />
               Execution Search
             </span>
             <Input
+              className="h-8"
               name="execution-search"
               autoComplete="off"
               aria-label="Filter by execution id or current step"
@@ -927,7 +918,7 @@ function RequestWorkbench(props: {
             />
           </label>
           <div className="flex items-end justify-end text-sm font-medium text-muted-foreground">
-            <span className="rounded-md border border-border bg-background px-3 py-2 font-mono tabular-nums">
+            <span className="rounded-md border border-border bg-background px-3 py-1.5 font-mono tabular-nums">
               {props.total} rows
             </span>
           </div>
@@ -965,82 +956,90 @@ function RequestTable(props: {
   }
   if (props.requests.length === 0) {
     return (
-      <div className="p-6">
+      <div className="p-4">
         <Empty text="No requests match filters." />
       </div>
     );
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-4">
-      <Table className="min-w-[980px]">
-        <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur">
-          <TableRow>
-            <TableHead className="w-36">State</TableHead>
-            <TableHead>ID</TableHead>
-            <TableHead>Current Step</TableHead>
-            <TableHead>Version</TableHead>
-            <TableHead>Start Time</TableHead>
-            <TableHead>Updated</TableHead>
-            <TableHead>Business Key</TableHead>
-            <TableHead className="text-right">Rev</TableHead>
-            <TableHead className="text-right">Action</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {props.requests.map((request) => (
-            <TableRow
-              key={request.requestId}
-              className="group transition-colors hover:bg-accent/55"
-            >
-              <TableCell>
-                <RequestStateBadge request={request} />
-              </TableCell>
-              <TableCell
-                className="min-w-0 pr-4 font-mono text-xs font-medium text-primary"
-                translate="no"
-              >
-                <span className="block max-w-[18rem] truncate">
-                  {request.requestId}
-                </span>
-              </TableCell>
-              <TableCell className="pr-4 text-muted-foreground" translate="no">
-                <span className="block max-w-[14rem] truncate">
-                  {currentStep(request)}
-                </span>
-              </TableCell>
-              <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
-                {request.workflowCommitHash}
-              </TableCell>
-              <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
-                {formatDateTime(request.createdAt)}
-              </TableCell>
-              <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
-                {formatDateTime(request.updatedAt)}
-              </TableCell>
-              <TableCell className="pr-4 text-muted-foreground" translate="no">
-                <span className="block max-w-[12rem] truncate">
-                  {businessKey(request)}
-                </span>
-              </TableCell>
-              <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">
-                {request.revision}
-              </TableCell>
-              <TableCell className="text-right">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Open request ${request.requestId}`}
-                  onClick={() => props.onOpenDetails(request.requestId)}
-                >
-                  Open
-                </Button>
-              </TableCell>
+    <ScrollArea className="min-h-0 flex-1">
+      <div className="px-4">
+        <Table className="min-w-[980px]">
+          <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur">
+            <TableRow>
+              <TableHead className="w-36">State</TableHead>
+              <TableHead>ID</TableHead>
+              <TableHead>Current Step</TableHead>
+              <TableHead>Version</TableHead>
+              <TableHead>Start Time</TableHead>
+              <TableHead>Updated</TableHead>
+              <TableHead>Business Key</TableHead>
+              <TableHead className="text-right">Rev</TableHead>
+              <TableHead className="text-right">Action</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+          </TableHeader>
+          <TableBody>
+            {props.requests.map((request) => (
+              <TableRow
+                key={request.requestId}
+                className="group transition-colors hover:bg-accent/55"
+              >
+                <TableCell>
+                  <RequestStateBadge request={request} />
+                </TableCell>
+                <TableCell
+                  className="min-w-0 pr-4 font-mono text-xs font-medium text-primary"
+                  translate="no"
+                >
+                  <span className="block max-w-[18rem] truncate">
+                    {request.requestId}
+                  </span>
+                </TableCell>
+                <TableCell
+                  className="pr-4 text-muted-foreground"
+                  translate="no"
+                >
+                  <span className="block max-w-[14rem] truncate">
+                    {currentStep(request)}
+                  </span>
+                </TableCell>
+                <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
+                  {request.workflowCommitHash}
+                </TableCell>
+                <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
+                  {formatDateTime(request.createdAt)}
+                </TableCell>
+                <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
+                  {formatDateTime(request.updatedAt)}
+                </TableCell>
+                <TableCell
+                  className="pr-4 text-muted-foreground"
+                  translate="no"
+                >
+                  <span className="block max-w-[12rem] truncate">
+                    {businessKey(request)}
+                  </span>
+                </TableCell>
+                <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">
+                  {request.revision}
+                </TableCell>
+                <TableCell className="text-right">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Open request ${request.requestId}`}
+                    onClick={() => props.onOpenDetails(request.requestId)}
+                  >
+                    Open
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </ScrollArea>
   );
 }
 
@@ -1101,8 +1100,8 @@ function ModalFrame(props: {
       <DialogContent
         aria-label={props.title}
         className={cn(
-          "gap-0 overflow-hidden p-0",
-          props.wide ? "max-w-4xl" : "max-w-xl",
+          "max-h-[85vh] gap-0 overflow-hidden p-0 sm:max-w-[min(calc(100vw-2rem),42rem)]",
+          props.wide && "sm:max-w-[min(calc(100vw-2rem),56rem)]",
         )}
       >
         <DialogHeader className="border-b px-6 py-4">
@@ -1111,7 +1110,7 @@ function ModalFrame(props: {
             {props.title} dialog
           </DialogDescription>
         </DialogHeader>
-        <div className="max-h-[calc(85vh-4rem)] space-y-4 overflow-y-auto p-6">
+        <div className="max-h-[calc(85vh-4rem)] min-w-0 space-y-4 overflow-y-auto p-5 sm:p-6">
           {props.children}
         </div>
       </DialogContent>
@@ -1131,12 +1130,13 @@ function CreateRequestPanel(props: {
 }) {
   return (
     <Stack>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.9fr)]">
-        <div className="space-y-3">
-          <label className="space-y-1.5 text-xs font-medium text-muted-foreground">
+      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,0.65fr)]">
+        <div className="flex min-w-0 flex-col gap-3">
+          <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted-foreground">
             Payload
             <Textarea
-              className="min-h-[22rem] font-mono text-xs leading-5"
+              className="min-h-[22rem] w-full min-w-0 resize-y overflow-auto font-mono text-xs leading-5 break-all whitespace-pre-wrap"
+              wrap="soft"
               spellCheck={false}
               value={props.body}
               onChange={(event) => props.onChangeBody(event.target.value)}
@@ -1148,7 +1148,7 @@ function CreateRequestPanel(props: {
               <AlertDescription>{props.error}</AlertDescription>
             </Alert>
           ) : null}
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2 overflow-hidden">
             <Button
               type="button"
               variant="secondary"
@@ -1199,37 +1199,35 @@ function RequestDetails(props: {
   const waitingTopic = waitingExecution?.waitingTopic ?? "";
   return (
     <Stack>
-      <div
+      <section
         className={cn(
-          "overflow-hidden rounded-2xl border bg-muted/20",
-          request.incident ? "border-amber-500/40" : "border-border",
+          "space-y-4",
+          request.incident ? "border-t border-amber-500/40 pt-4" : "",
         )}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background/65 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <RequestStateBadge request={request} />
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
             Updated {formatDateTime(request.updatedAt)}
           </span>
         </div>
-        <div className="space-y-4 p-4">
-          <div>
-            <h3 className="text-xl font-semibold tracking-tight text-pretty">
-              Request <span translate="no">{shortId(request.requestId)}</span>
-            </h3>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-              {describeRequestState(request, step, key)}
-            </p>
-          </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            <SummaryMetric label="Current Step" value={step} />
-            <SummaryMetric label="Customer" value={key} />
-            <SummaryMetric
-              label="Started"
-              value={formatDateTime(request.createdAt)}
-            />
-          </div>
+        <div>
+          <h3 className="text-xl font-semibold tracking-tight text-pretty">
+            Request <span translate="no">{shortId(request.requestId)}</span>
+          </h3>
+          <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
+            {describeRequestState(request, step, key)}
+          </p>
         </div>
-      </div>
+        <div className="grid gap-x-6 md:grid-cols-3">
+          <SummaryMetric label="Current Step" value={step} />
+          <SummaryMetric label="Customer" value={key} />
+          <SummaryMetric
+            label="Started"
+            value={formatDateTime(request.createdAt)}
+          />
+        </div>
+      </section>
 
       {request.incident ? (
         <InfoCard
@@ -1373,10 +1371,10 @@ function BlockDetails(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
   const nextWakeUpAt = props.tokens.find((token) => token.wakeUpAt)?.wakeUpAt;
   return (
     <Stack>
-      <div className="rounded-lg border border-border bg-muted/20 p-4">
+      <section className="space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-xs font-semibold tracking-[0.22em] text-muted-foreground uppercase">
+            <div className="text-sm text-muted-foreground">
               {blockKindLabel(props.block.kind)}
             </div>
             <h3 className="mt-1 text-xl font-semibold tracking-tight text-pretty">
@@ -1400,10 +1398,10 @@ function BlockDetails(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
             ) : null}
           </div>
         </div>
-      </div>
+      </section>
 
       <InfoCard title="Block Summary" meta={props.block.id}>
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-x-6 md:grid-cols-2">
           <SummaryMetric
             label="Type"
             value={blockKindLabel(props.block.kind)}
@@ -1478,9 +1476,12 @@ function BlockDetails(props: { block: WorkflowBlock; tokens: FlowToken[] }) {
 
 function RouteList(props: { routes: NonNullable<WorkflowBlock["outgoing"]> }) {
   return (
-    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-background/65">
+    <div className="grid gap-2">
       {props.routes.map((route) => (
-        <div key={route.id || route.to} className="space-y-2 px-3 py-2.5">
+        <div
+          key={route.id || route.to}
+          className="space-y-2 rounded-lg bg-muted/25 p-3"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium" translate="no">
               {route.to}
@@ -1591,19 +1592,14 @@ function InfoCard(props: {
   tone?: "default" | "warning";
   children: ReactNode;
 }) {
-  const tone =
-    props.tone === "warning"
-      ? "border-amber-500/40 bg-amber-500/10 text-foreground"
-      : "border-border bg-muted/40 text-foreground";
+  const tone = props.tone === "warning" ? "bg-amber-500/10" : "";
   return (
-    <div className={`space-y-3 rounded-2xl border p-4 text-sm ${tone}`}>
+    <section className={`space-y-3 rounded-lg text-sm ${tone}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs font-semibold tracking-[0.22em] text-muted-foreground uppercase">
-          {props.title}
-        </div>
+        <h3 className="text-sm font-semibold text-foreground">{props.title}</h3>
         {props.meta ? (
           <span
-            className="rounded-full border border-border bg-background px-2 py-1 font-mono text-[11px] text-muted-foreground tabular-nums"
+            className="font-mono text-xs text-muted-foreground tabular-nums"
             translate="no"
           >
             {props.meta}
@@ -1611,16 +1607,14 @@ function InfoCard(props: {
         ) : null}
       </div>
       {props.children}
-    </div>
+    </section>
   );
 }
 
 function SummaryMetric(props: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-border bg-background/70 px-3 py-3">
-      <div className="text-[11px] font-semibold tracking-[0.2em] text-muted-foreground uppercase">
-        {props.label}
-      </div>
+    <div className="min-w-0 rounded-md bg-muted/25 p-3">
+      <div className="text-sm text-muted-foreground">{props.label}</div>
       <div
         className="mt-1 truncate text-sm font-medium text-foreground"
         translate="no"
@@ -1633,8 +1627,8 @@ function SummaryMetric(props: { label: string; value: string }) {
 
 function TechnicalDetails(props: { title: string; children: ReactNode }) {
   return (
-    <details className="group rounded-2xl border border-dashed border-border bg-muted/20">
-      <summary className="cursor-pointer list-none px-4 py-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none">
+    <details className="group self-start rounded-lg bg-muted/20 p-3">
+      <summary className="cursor-pointer list-none text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none">
         <span>{props.title}</span>
         <span className="ml-2 text-xs text-muted-foreground group-open:hidden">
           Show
@@ -1643,20 +1637,18 @@ function TechnicalDetails(props: { title: string; children: ReactNode }) {
           Hide
         </span>
       </summary>
-      <div className="space-y-3 border-t border-border p-4">
-        {props.children}
-      </div>
+      <div className="mt-3 space-y-3">{props.children}</div>
     </details>
   );
 }
 
 function TokenList(props: { tokens: FlowToken[] }) {
   return (
-    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-background/65">
+    <div className="grid gap-2">
       {props.tokens.map((token) => (
         <div
           key={token.requestId}
-          className="flex items-center justify-between gap-3 px-3 py-2.5"
+          className="flex items-center justify-between gap-3 rounded-lg bg-muted/25 p-3"
         >
           <div className="min-w-0">
             <div className="font-medium" translate="no">
@@ -1689,10 +1681,8 @@ function TokenList(props: { tokens: FlowToken[] }) {
 
 function KV(props: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
-      <div className="tracking-[0.2em] text-muted-foreground uppercase">
-        {props.label}
-      </div>
+    <div className="min-w-0 rounded-md bg-muted/25 p-3 text-xs">
+      <div className="text-muted-foreground">{props.label}</div>
       <div className="mt-1 text-sm break-all text-foreground" translate="no">
         {props.value}
       </div>

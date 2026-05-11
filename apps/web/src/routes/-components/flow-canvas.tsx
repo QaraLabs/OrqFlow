@@ -1,5 +1,34 @@
-import { useRef, useState } from "react";
+import type {
+  Edge,
+  EdgeProps,
+  EdgeTypes,
+  Node,
+  NodeProps,
+  NodeTypes,
+  ReactFlowInstance,
+  Viewport,
+} from "@xyflow/react";
 
+import {
+  Background,
+  BaseEdge,
+  Controls,
+  EdgeLabelRenderer,
+  Handle,
+  MarkerType,
+  Panel,
+  Position,
+  ReactFlow,
+  getSmoothStepPath,
+} from "@xyflow/react";
+import { memo, useMemo, useState } from "react";
+
+import {
+  BaseNode,
+  BaseNodeContent,
+  BaseNodeHeader,
+  BaseNodeHeaderTitle,
+} from "@/components/base-node";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -15,31 +44,21 @@ import {
 } from "./block-metadata";
 import { layoutBlocks, routeEdges, snap } from "./flow-layout";
 
-const INITIAL_PAN = { x: 90, y: 95 };
-const INITIAL_ZOOM = 1;
-const MIN_ZOOM = 0.45;
+const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 1.7;
-const WHEEL_ZOOM_FACTOR = 0.001;
-const ZOOM_PRECISION = 2;
+const FIT_VIEW_MIN_ZOOM = 0.88;
 const ZOOM_PERCENT = 100;
-const PRIMARY_MOUSE_BUTTON = 0;
-const CANVAS_WIDTH = 4200;
-const CANVAS_HEIGHT = 1120;
-const ARROW_MARKER_SIZE = 10;
-const ARROW_MARKER_REF_X = 8;
-const ARROW_MARKER_REF_Y = 3;
-const ARROW_PATH = "M 0 0 L 8 3 L 0 6 z";
-const ARROW_OPACITY = 0.9;
-const ACTIVE_EDGE_OPACITY = 0.95;
-const INACTIVE_EDGE_OPACITY = 0.68;
-const ACTIVE_EDGE_WIDTH = 4.5;
-const INACTIVE_EDGE_WIDTH = 3.25;
+const ACTIVE_EDGE_OPACITY = 1;
+const INACTIVE_EDGE_OPACITY = 0.82;
+const ACTIVE_EDGE_WIDTH = 3.5;
+const INACTIVE_EDGE_WIDTH = 2.5;
 const ACTIVE_DEFAULT_MARKER_OPACITY = 0.9;
 const INACTIVE_DEFAULT_MARKER_OPACITY = 0.62;
 const DEFAULT_MARKER_WIDTH = 2.5;
 const CONDITION_POPOVER_X_OFFSET = 96;
 const CONDITION_POPOVER_Y_OFFSET = 52;
-const CENTER_VIEWPORT_PADDING = 180;
+const FIT_VIEW_PADDING = 0.2;
+const FIT_VIEW_DURATION_MS = 220;
 
 export type FlowToken = {
   requestId: string;
@@ -51,123 +70,145 @@ export type FlowToken = {
   attempts?: number;
 };
 
+type WorkflowNodeData = {
+  block: WorkflowBlock;
+  hasIncoming: boolean;
+  tokens: FlowToken[];
+  mode: "readonly" | "modeler";
+  now?: string;
+};
+
+type WorkflowNode = Node<WorkflowNodeData, "workflow">;
+
+type WorkflowEdgeData = {
+  label?: string;
+  condition?: string;
+  default?: boolean;
+  annotation?: string;
+  loopRole?: "repeat" | "exit";
+  labelX: number;
+  labelY: number;
+  annotationX: number;
+  annotationY: number;
+  defaultMarker?: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  };
+};
+
+type WorkflowEdge = Edge<WorkflowEdgeData, "workflow">;
+
 export function FlowCanvas(props: {
   blocks: WorkflowBlock[];
   tokens?: FlowToken[];
   mode?: "readonly" | "modeler";
+  framed?: boolean;
   now?: string;
   onSelectBlock?: (blockId: string) => void;
   onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
 }) {
-  const viewportRef = useRef<HTMLElement | null>(null);
-  const [pan, setPan] = useState(INITIAL_PAN);
-  const [zoom, setZoom] = useState(INITIAL_ZOOM);
-  const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
-  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
-  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(
-    null,
+  const mode = props.mode ?? "readonly";
+  const [zoom, setZoom] = useState(1);
+  const [instance, setInstance] = useState<ReactFlowInstance<
+    WorkflowNode,
+    WorkflowEdge
+  > | null>(null);
+  const tokensByBlock = useMemo(
+    () => groupTokensByBlock(props.tokens ?? []),
+    [props.tokens],
   );
-  const [nodeDrag, setNodeDrag] = useState<{
-    blockId: string;
-    offsetX: number;
-    offsetY: number;
-  } | null>(null);
-  const nodes = layoutBlocks(props.blocks);
-  const edges = routeEdges(nodes);
-  const tokensByBlock = groupTokensByBlock(props.tokens ?? []);
+  const canvasNodes = useMemo(() => layoutBlocks(props.blocks), [props.blocks]);
+  const incomingBlockIds = useMemo(
+    () =>
+      new Set(
+        props.blocks.flatMap((block) =>
+          (block.outgoing ?? []).map((edge) => edge.to),
+        ),
+      ),
+    [props.blocks],
+  );
+  const nodes = useMemo<WorkflowNode[]>(
+    () =>
+      canvasNodes.map(({ block, x, y, width, height }) => ({
+        id: block.id,
+        type: "workflow",
+        position: { x, y },
+        data: {
+          block,
+          hasIncoming: incomingBlockIds.has(block.id),
+          tokens: tokensByBlock.get(block.id) ?? [],
+          mode,
+          now: props.now,
+        },
+        draggable: mode === "modeler",
+        selectable: true,
+        focusable: true,
+        style: { width, height },
+        ariaLabel: `${block.title} ${block.kind} block`,
+      })),
+    [canvasNodes, incomingBlockIds, mode, props.now, tokensByBlock],
+  );
+  const edges = useMemo<WorkflowEdge[]>(
+    () =>
+      routeEdges(canvasNodes).map((edge) => ({
+        id: edge.id,
+        type: "workflow",
+        source: edge.from,
+        target: edge.to,
+        sourceHandle: "out",
+        targetHandle: "in",
+        selectable: true,
+        data: {
+          label: edge.label,
+          condition: edge.condition,
+          default: edge.default,
+          annotation: edge.annotation,
+          loopRole: edge.loopRole,
+          labelX: edge.labelX,
+          labelY: edge.labelY,
+          annotationX: edge.annotationX,
+          annotationY: edge.annotationY,
+          defaultMarker: edge.defaultMarker,
+        },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: "hsl(var(--foreground))",
+          width: 16,
+          height: 16,
+        },
+      })),
+    [canvasNodes],
+  );
 
   function centerFlow() {
-    const viewport = viewportRef.current;
-    if (!viewport || nodes.length === 0) {
-      setPan(INITIAL_PAN);
-      setZoom(INITIAL_ZOOM);
+    if (nodes.length === 0) {
       return;
     }
-
-    const bounds = nodes.reduce(
-      (current, node) => ({
-        minX: Math.min(current.minX, node.x),
-        minY: Math.min(current.minY, node.y),
-        maxX: Math.max(current.maxX, node.x + node.width),
-        maxY: Math.max(current.maxY, node.y + node.height),
-      }),
-      {
-        minX: Number.POSITIVE_INFINITY,
-        minY: Number.POSITIVE_INFINITY,
-        maxX: Number.NEGATIVE_INFINITY,
-        maxY: Number.NEGATIVE_INFINITY,
-      },
-    );
-    const flowWidth = bounds.maxX - bounds.minX;
-    const flowHeight = bounds.maxY - bounds.minY;
-    const usableWidth = Math.max(
-      viewport.clientWidth - CENTER_VIEWPORT_PADDING,
-      flowWidth,
-    );
-    const usableHeight = Math.max(
-      viewport.clientHeight - CENTER_VIEWPORT_PADDING,
-      flowHeight,
-    );
-    const fitZoom = Math.min(
-      usableWidth / flowWidth,
-      usableHeight / flowHeight,
-    );
-    const nextZoom = Number(
-      Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fitZoom)).toFixed(ZOOM_PRECISION),
-    );
-    const centerX = bounds.minX + flowWidth / 2;
-    const centerY = bounds.minY + flowHeight / 2;
-    setZoom(nextZoom);
-    setPan({
-      x: Math.round(viewport.clientWidth / 2 - centerX * nextZoom),
-      y: Math.round(viewport.clientHeight / 2 - centerY * nextZoom),
+    void instance?.fitView({
+      padding: FIT_VIEW_PADDING,
+      duration: FIT_VIEW_DURATION_MS,
+      minZoom: FIT_VIEW_MIN_ZOOM,
     });
+  }
+
+  function updateZoom(viewport: Viewport) {
+    setZoom(viewport.zoom);
   }
 
   return (
     <section
-      ref={viewportRef}
       aria-label="Flow canvas"
-      className="absolute inset-x-3 top-3 bottom-3 cursor-grab overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-sm active:cursor-grabbing"
-      onMouseDown={(event) => {
-        if (event.button === PRIMARY_MOUSE_BUTTON && !nodeDrag) {
-          setSelectedEdge(null);
-          setDragStart({ x: event.clientX - pan.x, y: event.clientY - pan.y });
-        }
-      }}
-      onMouseLeave={() => {
-        setDragStart(null);
-        setNodeDrag(null);
-      }}
-      onMouseUp={() => {
-        setDragStart(null);
-        setNodeDrag(null);
-      }}
-      onMouseMove={(event) => {
-        if (nodeDrag) {
-          props.onMoveBlock?.(nodeDrag.blockId, {
-            x: snap((event.clientX - pan.x) / zoom - nodeDrag.offsetX),
-            y: snap((event.clientY - pan.y) / zoom - nodeDrag.offsetY),
-          });
-        } else if (dragStart) {
-          setPan({
-            x: event.clientX - dragStart.x,
-            y: event.clientY - dragStart.y,
-          });
-        }
-      }}
-      onWheel={(event) => {
-        const next = Math.min(
-          MAX_ZOOM,
-          Math.max(MIN_ZOOM, zoom - event.deltaY * WHEEL_ZOOM_FACTOR),
-        );
-        setZoom(Number(next.toFixed(ZOOM_PRECISION)));
-      }}
+      className={cn(
+        "absolute overflow-hidden bg-background text-foreground",
+        (props.framed ?? true)
+          ? "inset-x-3 top-3 bottom-3 rounded-lg border border-border shadow-sm"
+          : "inset-0",
+      )}
     >
-      <div className="pointer-events-none absolute inset-0 [background-image:linear-gradient(hsl(var(--border))_1px,transparent_1px),linear-gradient(90deg,hsl(var(--border))_1px,transparent_1px)] [background-size:44px_44px] opacity-[0.32]" />
-
       {nodes.length === 0 ? (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center p-6">
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center p-6">
           <div className="max-w-sm rounded-lg border bg-card/95 px-4 py-3 text-center text-card-foreground shadow-sm">
             <div className="text-sm font-medium">No workflow deployed</div>
             <div className="mt-1 text-xs text-muted-foreground">
@@ -178,237 +219,266 @@ export function FlowCanvas(props: {
         </div>
       ) : null}
 
-      <div className="absolute top-5 right-5 z-10 flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur">
-        <span className="h-2.5 w-2.5 rounded-full bg-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]" />
-        <span>
-          {props.mode === "modeler" ? "Layout Modeler" : "Live Token Map"}
-        </span>
-        <span className="text-muted-foreground">
-          {Math.round(zoom * ZOOM_PERCENT)}%
-        </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="h-7 px-2 text-xs"
-          onClick={(event) => {
-            event.stopPropagation();
-            centerFlow();
-          }}
-          onMouseDown={(event) => event.stopPropagation()}
-        >
-          Center Flow
-        </Button>
-      </div>
-
-      <div
-        className="absolute top-0 left-0 origin-top-left"
-        style={{
-          width: CANVAS_WIDTH,
-          height: CANVAS_HEIGHT,
-          transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+      <ReactFlow<WorkflowNode, WorkflowEdge>
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
+        fitView
+        fitViewOptions={{
+          padding: FIT_VIEW_PADDING,
+          minZoom: FIT_VIEW_MIN_ZOOM,
+        }}
+        zoomOnPinch
+        zoomOnScroll
+        panOnScroll={false}
+        nodesConnectable={false}
+        nodesDraggable={mode === "modeler"}
+        elementsSelectable
+        onInit={setInstance}
+        onMove={(_, viewport) => updateZoom(viewport)}
+        onNodeClick={(_, node) => props.onSelectBlock?.(node.id)}
+        onNodeDrag={(_, node) => {
+          props.onMoveBlock?.(node.id, {
+            x: snap(node.position.x),
+            y: snap(node.position.y),
+          });
+        }}
+        onNodeDragStop={(_, node) => {
+          props.onMoveBlock?.(node.id, {
+            x: snap(node.position.x),
+            y: snap(node.position.y),
+          });
         }}
       >
-        <svg
-          className="absolute inset-0 h-full w-full overflow-visible"
-          aria-hidden="true"
+        <Background
+          gap={44}
+          color="hsl(var(--border))"
+          className="opacity-[0.42]"
+        />
+        <Controls showInteractive={false} position="bottom-right" />
+        <Panel
+          position="top-left"
+          className="flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur"
         >
-          <defs>
-            <marker
-              id="flow-arrow"
-              markerHeight={ARROW_MARKER_SIZE}
-              markerWidth={ARROW_MARKER_SIZE}
-              orient="auto"
-              refX={ARROW_MARKER_REF_X}
-              refY={ARROW_MARKER_REF_Y}
-            >
-              <path
-                d={ARROW_PATH}
-                fill="hsl(var(--muted-foreground))"
-                opacity={ARROW_OPACITY}
-              />
-            </marker>
-          </defs>
-          {edges.map((edge) => {
-            const active = hoveredEdge === edge.id || selectedEdge === edge.id;
-            return (
-              <g key={edge.id}>
-                <path
-                  d={edge.path}
-                  fill="none"
-                  stroke="hsl(var(--muted-foreground))"
-                  strokeOpacity={
-                    active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY
-                  }
-                  strokeWidth={active ? ACTIVE_EDGE_WIDTH : INACTIVE_EDGE_WIDTH}
-                  markerEnd="url(#flow-arrow)"
-                  className="pointer-events-auto transition-[stroke-width,stroke-opacity]"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setSelectedEdge((current) =>
-                      current === edge.id ? null : edge.id,
-                    );
-                  }}
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onMouseEnter={() => setHoveredEdge(edge.id)}
-                  onMouseLeave={() => setHoveredEdge(null)}
-                />
-                {edge.defaultMarker ? (
-                  <line
-                    x1={edge.defaultMarker.x1}
-                    y1={edge.defaultMarker.y1}
-                    x2={edge.defaultMarker.x2}
-                    y2={edge.defaultMarker.y2}
-                    stroke="hsl(var(--foreground))"
-                    strokeOpacity={
-                      active
-                        ? ACTIVE_DEFAULT_MARKER_OPACITY
-                        : INACTIVE_DEFAULT_MARKER_OPACITY
-                    }
-                    strokeWidth={DEFAULT_MARKER_WIDTH}
-                    strokeLinecap="round"
-                  />
-                ) : null}
-                {edge.label ? (
-                  <text
-                    x={edge.labelX}
-                    y={edge.labelY}
-                    className="fill-muted-foreground text-[11px] font-medium"
-                    textAnchor="middle"
-                  >
-                    {edge.label}
-                  </text>
-                ) : null}
-              </g>
-            );
-          })}
-        </svg>
-        {edges
-          .filter(
-            (edge) =>
-              selectedEdge === edge.id &&
-              (edge.condition || edge.default || edge.loopRole),
-          )
-          .map((edge) => (
-            <div
-              key={`${edge.id}:condition`}
-              className="pointer-events-none absolute max-w-72 rounded-xl border border-primary/30 bg-card/95 px-3 py-2 text-xs leading-5 font-medium text-card-foreground shadow-lg ring-4 ring-primary/10"
-              style={{
-                left: edge.labelX - CONDITION_POPOVER_X_OFFSET,
-                top: edge.labelY - CONDITION_POPOVER_Y_OFFSET,
-              }}
-            >
-              <span className="text-muted-foreground">
-                {edge.loopRole
-                  ? `${edge.loopRole === "repeat" ? "Repeat" : "Exit"} route`
-                  : edge.default
-                    ? "Default route"
-                    : "Condition"}
-              </span>
-              <div translate="no">
-                {edge.default ? "default" : edge.condition}
-              </div>
-            </div>
-          ))}
-        {edges
-          .filter((edge) => edge.annotation)
-          .map((edge) => {
-            const active = hoveredEdge === edge.id || selectedEdge === edge.id;
-            return (
-              <div
-                key={`${edge.id}:annotation`}
-                className={cn(
-                  "pointer-events-auto absolute max-w-48 rounded-r-xl border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
-                  active
-                    ? "border-primary text-card-foreground shadow-lg ring-4 ring-primary/10"
-                    : "border-muted-foreground/40",
-                )}
-                style={{ left: edge.annotationX, top: edge.annotationY }}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setSelectedEdge((current) =>
-                    current === edge.id ? null : edge.id,
-                  );
-                }}
-                onMouseDown={(event) => event.stopPropagation()}
-                onMouseEnter={() => setHoveredEdge(edge.id)}
-                onMouseLeave={() => setHoveredEdge(null)}
-              >
-                {edge.annotation}
-              </div>
-            );
-          })}
-        {nodes.map(({ block, x, y, width, height }) => {
-          const blockTokens = tokensByBlock.get(block.id) ?? [];
-          const selectableReadonly = props.mode !== "modeler";
-          const selectableModeler = props.mode === "modeler";
-          const selectable = selectableReadonly || selectableModeler;
-          const edgeActive = edges.some(
-            (edge) =>
-              (edge.id === hoveredEdge || edge.id === selectedEdge) &&
-              (edge.from === block.id || edge.to === block.id),
-          );
-          return (
-            <div
-              key={block.id}
-              aria-label={`${block.title} ${block.kind} block with ${blockTokens.length} tokens`}
-              className={cn(
-                "group absolute border text-left shadow-sm shadow-background/10 transition-[box-shadow,border-color,background-color,color]",
-                blockShapeClass(block.kind),
-                nodeTone(blockTokens),
-                blockColor(block.color),
-                edgeActive && "border-primary shadow-primary/20",
-                props.mode === "modeler" &&
-                  "cursor-move hover:shadow-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
-                selectableReadonly &&
-                  "cursor-pointer hover:shadow-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
-              )}
-              role={selectable ? "button" : undefined}
-              tabIndex={selectable ? 0 : undefined}
-              style={{ left: x, top: y, width, height }}
-              onMouseDown={(event) => {
-                if (
-                  props.mode === "modeler" &&
-                  event.button === PRIMARY_MOUSE_BUTTON
-                ) {
-                  event.stopPropagation();
-                  setNodeDrag({
-                    blockId: block.id,
-                    offsetX: (event.clientX - pan.x) / zoom - x,
-                    offsetY: (event.clientY - pan.y) / zoom - y,
-                  });
-                } else if (selectableReadonly) {
-                  event.stopPropagation();
-                }
-              }}
-              onClick={(event) => {
-                if (!selectable) {
-                  return;
-                }
-                event.stopPropagation();
-                props.onSelectBlock?.(block.id);
-              }}
-              onKeyDown={(event) => {
-                if (!selectable) {
-                  return;
-                }
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  props.onSelectBlock?.(block.id);
-                }
-              }}
-            >
-              <BlockContent
-                block={block}
-                tokens={blockTokens}
-                now={props.now}
-              />
-            </div>
-          );
-        })}
-      </div>
+          <span className="size-2.5 rounded-full bg-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]" />
+          <span>
+            {mode === "modeler" ? "Layout Modeler" : "Live Token Map"}
+          </span>
+          {mode === "readonly" ? (
+            <span className="font-mono text-muted-foreground tabular-nums">
+              {(props.tokens ?? []).length} tokens
+            </span>
+          ) : null}
+          <span className="text-muted-foreground">
+            {Math.round(zoom * ZOOM_PERCENT)}%
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="h-7 px-2 text-xs"
+            onClick={centerFlow}
+          >
+            Center Flow
+          </Button>
+        </Panel>
+      </ReactFlow>
     </section>
   );
+}
+
+const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
+  data,
+  selected,
+}: NodeProps<WorkflowNode>) {
+  const selectableReadonly = data.mode !== "modeler";
+  return (
+    <BaseNode
+      aria-label={`${data.block.title} ${data.block.kind} block with ${data.tokens.length} tokens`}
+      className={cn(
+        "group h-full w-full border text-left shadow-sm shadow-background/10 transition-[box-shadow,border-color,background-color,color]",
+        "hover:border-primary/45 hover:shadow-md",
+        blockShapeClass(data.block.kind),
+        nodeTone(data.tokens),
+        blockColor(data.block.color),
+        selected && "border-primary shadow-lg shadow-primary/20",
+        data.mode === "modeler" &&
+          "cursor-move focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
+        selectableReadonly &&
+          "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
+      )}
+    >
+      {data.hasIncoming ? (
+        <WorkflowHandle type="target" position={Position.Left} id="in" />
+      ) : null}
+      <BlockContent block={data.block} tokens={data.tokens} now={data.now} />
+      {(data.block.outgoing?.length ?? 0) > 0 ? (
+        <WorkflowHandle type="source" position={Position.Right} id="out" />
+      ) : null}
+    </BaseNode>
+  );
+});
+
+function WorkflowHandle(props: {
+  id: string;
+  type: "source" | "target";
+  position: Position;
+}) {
+  return (
+    <Handle
+      id={props.id}
+      type={props.type}
+      position={props.position}
+      isConnectable={false}
+      className="size-3 rounded-full border-2 border-background bg-foreground opacity-75 shadow-sm transition-[opacity,transform] group-hover:scale-125 group-hover:opacity-100"
+    />
+  );
+}
+
+function WorkflowEdgeComponent({
+  data,
+  markerEnd,
+  selected,
+  sourceX,
+  sourceY,
+  sourcePosition,
+  targetX,
+  targetY,
+  targetPosition,
+}: EdgeProps<WorkflowEdge>) {
+  if (!data) {
+    return null;
+  }
+  const active = Boolean(selected);
+  const [path, labelX, labelY] = getSmoothStepPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+    borderRadius: 16,
+  });
+  return (
+    <>
+      <BaseEdge
+        path={path}
+        markerEnd={markerEnd}
+        interactionWidth={24}
+        style={{
+          stroke: "hsl(var(--foreground))",
+          strokeOpacity: active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY,
+          strokeWidth: active ? ACTIVE_EDGE_WIDTH : INACTIVE_EDGE_WIDTH,
+        }}
+      />
+      {data.default ? (
+        <path
+          d={defaultMarkerPath(sourceX, sourceY, targetX, targetY)}
+          fill="none"
+          stroke="hsl(var(--foreground))"
+          strokeLinecap="round"
+          strokeOpacity={
+            active
+              ? ACTIVE_DEFAULT_MARKER_OPACITY
+              : INACTIVE_DEFAULT_MARKER_OPACITY
+          }
+          strokeWidth={DEFAULT_MARKER_WIDTH}
+        />
+      ) : null}
+      <EdgeLabels
+        data={data}
+        labelX={labelX}
+        labelY={labelY}
+        selected={active}
+      />
+    </>
+  );
+}
+
+function EdgeLabels(props: {
+  data: WorkflowEdgeData;
+  labelX: number;
+  labelY: number;
+  selected: boolean;
+}) {
+  const routeLabel = props.data.loopRole
+    ? `${props.data.loopRole === "repeat" ? "Repeat" : "Exit"} route`
+    : props.data.default
+      ? "Default route"
+      : "Condition";
+  return (
+    <EdgeLabelRenderer>
+      {props.data.label ? (
+        <div
+          className="nodrag nopan pointer-events-none absolute rounded-md bg-background/90 px-1.5 py-0.5 text-[11px] font-medium text-foreground shadow-sm"
+          style={{
+            transform: `translate(-50%, -50%) translate(${props.labelX}px, ${props.labelY}px)`,
+          }}
+        >
+          {props.data.label}
+        </div>
+      ) : null}
+      {props.selected &&
+      (props.data.condition || props.data.default || props.data.loopRole) ? (
+        <div
+          className="nodrag nopan pointer-events-none absolute max-w-72 rounded-md border border-primary/30 bg-card/95 px-3 py-2 text-xs leading-5 font-medium text-card-foreground shadow-lg ring-4 ring-primary/10"
+          style={{
+            transform: `translate(${props.labelX - CONDITION_POPOVER_X_OFFSET}px, ${props.labelY - CONDITION_POPOVER_Y_OFFSET}px)`,
+          }}
+        >
+          <span className="text-muted-foreground">{routeLabel}</span>
+          <div translate="no">
+            {props.data.default ? "default" : props.data.condition}
+          </div>
+        </div>
+      ) : null}
+      {props.data.annotation ? (
+        <div
+          className={cn(
+            "nodrag nopan pointer-events-none absolute max-w-48 rounded-r-md border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
+            props.selected
+              ? "border-primary text-card-foreground shadow-lg ring-4 ring-primary/10"
+              : "border-muted-foreground/40",
+          )}
+          style={{
+            transform: `translate(${props.data.annotationX}px, ${props.data.annotationY}px)`,
+          }}
+        >
+          {props.data.annotation}
+        </div>
+      ) : null}
+    </EdgeLabelRenderer>
+  );
+}
+
+const nodeTypes = {
+  workflow: WorkflowNodeComponent,
+} satisfies NodeTypes;
+
+const edgeTypes = {
+  workflow: WorkflowEdgeComponent,
+} satisfies EdgeTypes;
+
+function defaultMarkerPath(
+  sourceX: number,
+  sourceY: number,
+  targetX: number,
+  targetY: number,
+) {
+  const dx = targetX - sourceX;
+  const dy = targetY - sourceY;
+  const length = Math.max(Math.hypot(dx, dy), 1);
+  const unitX = dx / length;
+  const unitY = dy / length;
+  const centerX = sourceX + unitX * 34;
+  const centerY = sourceY + unitY * 34;
+  const slashHalf = 8;
+  const perpX = -unitY * slashHalf;
+  const perpY = unitX * slashHalf;
+  return `M ${centerX - perpX} ${centerY - perpY} L ${centerX + perpX} ${centerY + perpY}`;
 }
 
 function BlockContent(props: {
@@ -445,46 +515,48 @@ function BlockContent(props: {
     );
   }
   return (
-    <div className="p-4">
-      <div className="flex items-start justify-between gap-3">
+    <>
+      <BaseNodeHeader className="items-start px-4 pt-4 pb-0">
         <div className="min-w-0">
           <div className="text-[10px] font-semibold tracking-[0.24em] text-muted-foreground uppercase">
             {props.block.kind}
           </div>
-          <div className="mt-1 truncate text-base font-semibold text-pretty text-card-foreground">
+          <BaseNodeHeaderTitle className="mt-1 truncate text-base font-semibold text-pretty text-card-foreground">
             {props.block.title}
-          </div>
+          </BaseNodeHeaderTitle>
         </div>
         <BlockTokenBadge tokens={props.tokens} />
-      </div>
-      {props.block.description ? (
-        <p className="mt-3 line-clamp-2 text-xs leading-5 text-muted-foreground">
-          {props.block.description}
-        </p>
-      ) : null}
-      {props.block.topic ? (
-        <div className="mt-3 rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-          {blockTopicLabel(props.block.kind)}:{" "}
-          <span translate="no">{props.block.topic}</span>
-        </div>
-      ) : null}
-      {props.block.duration ? (
-        <div className="mt-3 rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-          timer: <span translate="no">{props.block.duration}</span>
-        </div>
-      ) : null}
-      {props.block.retry ? (
-        <div className="mt-3 rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-          retry:{" "}
-          <span translate="no">
-            {props.block.retry.maxAttempts} attempts
-            {props.block.retry.backoff
-              ? `, ${props.block.retry.backoff} backoff`
-              : ""}
-          </span>
-        </div>
-      ) : null}
-    </div>
+      </BaseNodeHeader>
+      <BaseNodeContent className="p-4 pt-3">
+        {props.block.description ? (
+          <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+            {props.block.description}
+          </p>
+        ) : null}
+        {props.block.topic ? (
+          <div className="rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            {blockTopicLabel(props.block.kind)}:{" "}
+            <span translate="no">{props.block.topic}</span>
+          </div>
+        ) : null}
+        {props.block.duration ? (
+          <div className="rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            timer: <span translate="no">{props.block.duration}</span>
+          </div>
+        ) : null}
+        {props.block.retry ? (
+          <div className="rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            retry:{" "}
+            <span translate="no">
+              {props.block.retry.maxAttempts} attempts
+              {props.block.retry.backoff
+                ? `, ${props.block.retry.backoff} backoff`
+                : ""}
+            </span>
+          </div>
+        ) : null}
+      </BaseNodeContent>
+    </>
   );
 }
 
@@ -530,7 +602,7 @@ function blockColor(color: WorkflowBlock["color"]) {
 
 function blockShapeClass(kind: string) {
   if (isGatewayBlockKind(kind)) {
-    return "rotate-45 rounded-md p-0";
+    return "rotate-45 rounded-sm p-0";
   }
   if (kind === "start") {
     return "rounded-full p-0";
@@ -544,7 +616,7 @@ function blockShapeClass(kind: string) {
   if (kind === "timer") {
     return "rounded-full p-0";
   }
-  return "rounded-2xl p-0";
+  return "rounded-md p-0";
 }
 
 function formatCountdown(wakeUpAt: string, now?: string) {

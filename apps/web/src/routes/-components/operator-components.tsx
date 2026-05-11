@@ -30,7 +30,7 @@ export function ModalFrame(props: {
         role="dialog"
         aria-modal="true"
         aria-label={props.title}
-        className={`max-h-[88vh] w-full overflow-hidden rounded-3xl border-border bg-card text-card-foreground shadow-2xl ${props.wide ? "max-w-5xl" : "max-w-2xl"}`}
+        className={`max-h-[88vh] w-full overflow-hidden py-0 ${props.wide ? "max-w-5xl" : "max-w-3xl"}`}
       >
         <div className="flex items-center justify-between gap-4 border-b border-border bg-muted/25 px-5 py-4">
           <h2 className="text-base font-semibold tracking-tight">
@@ -103,19 +103,14 @@ export function InfoCard(props: {
   tone?: "default" | "warning";
   children: ReactNode;
 }) {
-  const tone =
-    props.tone === "warning"
-      ? "border-amber-500/40 bg-amber-500/10 text-foreground"
-      : "border-border bg-muted/40 text-foreground";
+  const tone = props.tone === "warning" ? "bg-amber-500/10" : "";
   return (
-    <div className={`space-y-3 rounded-2xl border p-4 text-sm ${tone}`}>
+    <section className={`space-y-3 rounded-lg text-sm ${tone}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs font-semibold tracking-[0.22em] text-muted-foreground uppercase">
-          {props.title}
-        </div>
+        <h3 className="text-sm font-semibold text-foreground">{props.title}</h3>
         {props.meta ? (
           <span
-            className="rounded-full border border-border bg-background px-2 py-1 font-mono text-[11px] text-muted-foreground tabular-nums"
+            className="font-mono text-xs text-muted-foreground tabular-nums"
             translate="no"
           >
             {props.meta}
@@ -123,16 +118,14 @@ export function InfoCard(props: {
         ) : null}
       </div>
       {props.children}
-    </div>
+    </section>
   );
 }
 
 export function SummaryMetric(props: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-border bg-background/70 px-3 py-3">
-      <div className="text-[11px] font-semibold tracking-[0.2em] text-muted-foreground uppercase">
-        {props.label}
-      </div>
+    <div className="min-w-0 rounded-md bg-muted/25 p-3">
+      <div className="text-sm text-muted-foreground">{props.label}</div>
       <div
         className="mt-1 truncate text-sm font-medium text-foreground"
         translate="no"
@@ -148,8 +141,8 @@ export function TechnicalDetails(props: {
   children: ReactNode;
 }) {
   return (
-    <details className="group rounded-2xl border border-dashed border-border bg-muted/20">
-      <summary className="cursor-pointer list-none px-4 py-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none">
+    <details className="group rounded-lg bg-muted/20 p-3">
+      <summary className="cursor-pointer list-none text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none">
         <span>{props.title}</span>
         <span className="ml-2 text-xs text-muted-foreground group-open:hidden">
           Show
@@ -158,19 +151,15 @@ export function TechnicalDetails(props: {
           Hide
         </span>
       </summary>
-      <div className="space-y-3 border-t border-border p-4">
-        {props.children}
-      </div>
+      <div className="mt-3 space-y-3">{props.children}</div>
     </details>
   );
 }
 
 export function KV(props: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
-      <div className="tracking-[0.2em] text-muted-foreground uppercase">
-        {props.label}
-      </div>
+    <div className="min-w-0 rounded-md bg-muted/25 p-3 text-xs">
+      <div className="text-muted-foreground">{props.label}</div>
       <div className="mt-1 text-sm break-all text-foreground" translate="no">
         {props.value}
       </div>
