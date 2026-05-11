@@ -3,6 +3,10 @@ import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+
+import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
+import type { WorkflowBlock } from "./types";
+
 import {
   blockMarker,
   blockTopicLabel,
@@ -10,8 +14,6 @@ import {
   isGatewayBlockKind,
 } from "./block-metadata";
 import { layoutBlocks, routeEdges, snap } from "./flow-layout";
-import type { WorkflowBlock } from "./types";
-import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
 
 const INITIAL_PAN = { x: 90, y: 95 };
 const INITIAL_ZOOM = 1;
@@ -62,7 +64,9 @@ export function FlowCanvas(props: {
   const [zoom, setZoom] = useState(INITIAL_ZOOM);
   const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
-  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(
+    null,
+  );
   const [nodeDrag, setNodeDrag] = useState<{
     blockId: string;
     offsetX: number;
@@ -96,9 +100,18 @@ export function FlowCanvas(props: {
     );
     const flowWidth = bounds.maxX - bounds.minX;
     const flowHeight = bounds.maxY - bounds.minY;
-    const usableWidth = Math.max(viewport.clientWidth - CENTER_VIEWPORT_PADDING, flowWidth);
-    const usableHeight = Math.max(viewport.clientHeight - CENTER_VIEWPORT_PADDING, flowHeight);
-    const fitZoom = Math.min(usableWidth / flowWidth, usableHeight / flowHeight);
+    const usableWidth = Math.max(
+      viewport.clientWidth - CENTER_VIEWPORT_PADDING,
+      flowWidth,
+    );
+    const usableHeight = Math.max(
+      viewport.clientHeight - CENTER_VIEWPORT_PADDING,
+      flowHeight,
+    );
+    const fitZoom = Math.min(
+      usableWidth / flowWidth,
+      usableHeight / flowHeight,
+    );
     const nextZoom = Number(
       Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, fitZoom)).toFixed(ZOOM_PRECISION),
     );
@@ -115,7 +128,7 @@ export function FlowCanvas(props: {
     <section
       ref={viewportRef}
       aria-label="Flow canvas"
-      className="absolute inset-x-3 bottom-3 top-3 cursor-grab overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-sm active:cursor-grabbing"
+      className="absolute inset-x-3 top-3 bottom-3 cursor-grab overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-sm active:cursor-grabbing"
       onMouseDown={(event) => {
         if (event.button === PRIMARY_MOUSE_BUTTON && !nodeDrag) {
           setSelectedEdge(null);
@@ -151,23 +164,28 @@ export function FlowCanvas(props: {
         setZoom(Number(next.toFixed(ZOOM_PRECISION)));
       }}
     >
-      <div className="pointer-events-none absolute inset-0 opacity-[0.32] [background-image:linear-gradient(hsl(var(--border))_1px,transparent_1px),linear-gradient(90deg,hsl(var(--border))_1px,transparent_1px)] [background-size:44px_44px]" />
+      <div className="pointer-events-none absolute inset-0 [background-image:linear-gradient(hsl(var(--border))_1px,transparent_1px),linear-gradient(90deg,hsl(var(--border))_1px,transparent_1px)] [background-size:44px_44px] opacity-[0.32]" />
 
       {nodes.length === 0 ? (
         <div className="pointer-events-none absolute inset-0 grid place-items-center p-6">
           <div className="max-w-sm rounded-lg border bg-card/95 px-4 py-3 text-center text-card-foreground shadow-sm">
             <div className="text-sm font-medium">No workflow deployed</div>
             <div className="mt-1 text-xs text-muted-foreground">
-              Start the runtime and deploy a workflow to populate the live token map.
+              Start the runtime and deploy a workflow to populate the live token
+              map.
             </div>
           </div>
         </div>
       ) : null}
 
-      <div className="absolute right-5 top-5 z-10 flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur">
+      <div className="absolute top-5 right-5 z-10 flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur">
         <span className="h-2.5 w-2.5 rounded-full bg-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]" />
-        <span>{props.mode === "modeler" ? "Layout Modeler" : "Live Token Map"}</span>
-        <span className="text-muted-foreground">{Math.round(zoom * ZOOM_PERCENT)}%</span>
+        <span>
+          {props.mode === "modeler" ? "Layout Modeler" : "Live Token Map"}
+        </span>
+        <span className="text-muted-foreground">
+          {Math.round(zoom * ZOOM_PERCENT)}%
+        </span>
         <Button
           type="button"
           size="sm"
@@ -184,14 +202,17 @@ export function FlowCanvas(props: {
       </div>
 
       <div
-        className="absolute left-0 top-0 origin-top-left"
+        className="absolute top-0 left-0 origin-top-left"
         style={{
           width: CANVAS_WIDTH,
           height: CANVAS_HEIGHT,
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
         }}
       >
-        <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
+        <svg
+          className="absolute inset-0 h-full w-full overflow-visible"
+          aria-hidden="true"
+        >
           <defs>
             <marker
               id="flow-arrow"
@@ -201,7 +222,11 @@ export function FlowCanvas(props: {
               refX={ARROW_MARKER_REF_X}
               refY={ARROW_MARKER_REF_Y}
             >
-              <path d={ARROW_PATH} fill="hsl(var(--muted-foreground))" opacity={ARROW_OPACITY} />
+              <path
+                d={ARROW_PATH}
+                fill="hsl(var(--muted-foreground))"
+                opacity={ARROW_OPACITY}
+              />
             </marker>
           </defs>
           {edges.map((edge) => {
@@ -212,13 +237,17 @@ export function FlowCanvas(props: {
                   d={edge.path}
                   fill="none"
                   stroke="hsl(var(--muted-foreground))"
-                  strokeOpacity={active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY}
+                  strokeOpacity={
+                    active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY
+                  }
                   strokeWidth={active ? ACTIVE_EDGE_WIDTH : INACTIVE_EDGE_WIDTH}
                   markerEnd="url(#flow-arrow)"
                   className="pointer-events-auto transition-[stroke-width,stroke-opacity]"
                   onClick={(event) => {
                     event.stopPropagation();
-                    setSelectedEdge((current) => (current === edge.id ? null : edge.id));
+                    setSelectedEdge((current) =>
+                      current === edge.id ? null : edge.id,
+                    );
                   }}
                   onMouseDown={(event) => event.stopPropagation()}
                   onMouseEnter={() => setHoveredEdge(edge.id)}
@@ -232,7 +261,9 @@ export function FlowCanvas(props: {
                     y2={edge.defaultMarker.y2}
                     stroke="hsl(var(--foreground))"
                     strokeOpacity={
-                      active ? ACTIVE_DEFAULT_MARKER_OPACITY : INACTIVE_DEFAULT_MARKER_OPACITY
+                      active
+                        ? ACTIVE_DEFAULT_MARKER_OPACITY
+                        : INACTIVE_DEFAULT_MARKER_OPACITY
                     }
                     strokeWidth={DEFAULT_MARKER_WIDTH}
                     strokeLinecap="round"
@@ -254,12 +285,14 @@ export function FlowCanvas(props: {
         </svg>
         {edges
           .filter(
-            (edge) => selectedEdge === edge.id && (edge.condition || edge.default || edge.loopRole),
+            (edge) =>
+              selectedEdge === edge.id &&
+              (edge.condition || edge.default || edge.loopRole),
           )
           .map((edge) => (
             <div
               key={`${edge.id}:condition`}
-              className="pointer-events-none absolute max-w-72 rounded-xl border border-primary/30 bg-card/95 px-3 py-2 text-xs font-medium leading-5 text-card-foreground shadow-lg ring-4 ring-primary/10"
+              className="pointer-events-none absolute max-w-72 rounded-xl border border-primary/30 bg-card/95 px-3 py-2 text-xs leading-5 font-medium text-card-foreground shadow-lg ring-4 ring-primary/10"
               style={{
                 left: edge.labelX - CONDITION_POPOVER_X_OFFSET,
                 top: edge.labelY - CONDITION_POPOVER_Y_OFFSET,
@@ -272,7 +305,9 @@ export function FlowCanvas(props: {
                     ? "Default route"
                     : "Condition"}
               </span>
-              <div translate="no">{edge.default ? "default" : edge.condition}</div>
+              <div translate="no">
+                {edge.default ? "default" : edge.condition}
+              </div>
             </div>
           ))}
         {edges
@@ -291,7 +326,9 @@ export function FlowCanvas(props: {
                 style={{ left: edge.annotationX, top: edge.annotationY }}
                 onClick={(event) => {
                   event.stopPropagation();
-                  setSelectedEdge((current) => (current === edge.id ? null : edge.id));
+                  setSelectedEdge((current) =>
+                    current === edge.id ? null : edge.id,
+                  );
                 }}
                 onMouseDown={(event) => event.stopPropagation()}
                 onMouseEnter={() => setHoveredEdge(edge.id)}
@@ -322,15 +359,18 @@ export function FlowCanvas(props: {
                 blockColor(block.color),
                 edgeActive && "border-primary shadow-primary/20",
                 props.mode === "modeler" &&
-                  "cursor-move hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                  "cursor-move hover:shadow-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
                 selectableReadonly &&
-                  "cursor-pointer hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                  "cursor-pointer hover:shadow-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
               )}
               role={selectable ? "button" : undefined}
               tabIndex={selectable ? 0 : undefined}
               style={{ left: x, top: y, width, height }}
               onMouseDown={(event) => {
-                if (props.mode === "modeler" && event.button === PRIMARY_MOUSE_BUTTON) {
+                if (
+                  props.mode === "modeler" &&
+                  event.button === PRIMARY_MOUSE_BUTTON
+                ) {
                   event.stopPropagation();
                   setNodeDrag({
                     blockId: block.id,
@@ -358,7 +398,11 @@ export function FlowCanvas(props: {
                 }
               }}
             >
-              <BlockContent block={block} tokens={blockTokens} now={props.now} />
+              <BlockContent
+                block={block}
+                tokens={blockTokens}
+                now={props.now}
+              />
             </div>
           );
         })}
@@ -381,20 +425,20 @@ function BlockContent(props: {
           isGatewayBlockKind(props.block.kind) && "-rotate-45",
         )}
       >
-        <div className="text-2xl font-semibold leading-none text-card-foreground">
+        <div className="text-2xl leading-none font-semibold text-card-foreground">
           {blockMarker(props.block.kind)}
         </div>
         <div className="max-w-24 truncate text-[11px] font-semibold text-card-foreground">
           {props.block.title}
         </div>
         {props.block.kind === "timer" && props.block.duration ? (
-          <div className="max-w-24 truncate text-[10px] font-medium tabular-nums text-muted-foreground">
+          <div className="max-w-24 truncate text-[10px] font-medium text-muted-foreground tabular-nums">
             {waitingToken?.wakeUpAt
               ? formatCountdown(waitingToken.wakeUpAt, props.now)
               : props.block.duration}
           </div>
         ) : null}
-        <div className="absolute right-1 top-1">
+        <div className="absolute top-1 right-1">
           <BlockTokenBadge tokens={props.tokens} />
         </div>
       </div>
@@ -404,10 +448,10 @@ function BlockContent(props: {
     <div className="p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.24em] text-muted-foreground">
+          <div className="text-[10px] font-semibold tracking-[0.24em] text-muted-foreground uppercase">
             {props.block.kind}
           </div>
-          <div className="mt-1 truncate text-base font-semibold text-card-foreground text-pretty">
+          <div className="mt-1 truncate text-base font-semibold text-pretty text-card-foreground">
             {props.block.title}
           </div>
         </div>
@@ -434,7 +478,9 @@ function BlockContent(props: {
           retry:{" "}
           <span translate="no">
             {props.block.retry.maxAttempts} attempts
-            {props.block.retry.backoff ? `, ${props.block.retry.backoff} backoff` : ""}
+            {props.block.retry.backoff
+              ? `, ${props.block.retry.backoff} backoff`
+              : ""}
           </span>
         </div>
       ) : null}
@@ -521,15 +567,21 @@ function formatCountdown(wakeUpAt: string, now?: string) {
 }
 
 function BlockTokenBadge(props: { tokens: FlowToken[] }) {
-  const activeCount = props.tokens.filter((token) => token.tone === "active").length;
-  const incidentCount = props.tokens.filter((token) => token.tone === "incident").length;
+  const activeCount = props.tokens.filter(
+    (token) => token.tone === "active",
+  ).length;
+  const incidentCount = props.tokens.filter(
+    (token) => token.tone === "incident",
+  ).length;
   if (activeCount > 0 && incidentCount > 0) {
     return (
       <span
         className="inline-flex overflow-hidden rounded-full border border-border text-xs font-semibold shadow-sm"
         aria-label={`${activeCount} active and ${incidentCount} incident tokens`}
       >
-        <span className="bg-primary px-2 py-0.5 text-primary-foreground">{activeCount}</span>
+        <span className="bg-primary px-2 py-0.5 text-primary-foreground">
+          {activeCount}
+        </span>
         <span className="bg-destructive px-2 py-0.5 text-destructive-foreground">
           {incidentCount}
         </span>

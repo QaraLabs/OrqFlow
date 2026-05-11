@@ -2,15 +2,16 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+
+import type { RequestCounts, RequestTab } from "./operator-state";
 import type { Request } from "./types";
+
 import { Empty, RequestStateBadge } from "./operator-components";
 import {
   businessKey,
   currentStep,
   displayWorkflowVersion,
   formatDateTime,
-  type RequestCounts,
-  type RequestTab,
 } from "./operator-state";
 
 export function FloatingToolbar(props: {
@@ -25,7 +26,7 @@ export function FloatingToolbar(props: {
     return (
       <button
         type="button"
-        className="absolute left-5 top-5 z-10 rounded-lg border border-border bg-card/95 px-4 py-3 text-sm font-medium text-card-foreground shadow-lg backdrop-blur transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="absolute top-5 left-5 z-10 rounded-lg border border-border bg-card/95 px-4 py-3 text-sm font-medium text-card-foreground shadow-lg backdrop-blur transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         onClick={props.onToggleOpen}
       >
         Workflow Commit
@@ -33,7 +34,7 @@ export function FloatingToolbar(props: {
     );
   }
   return (
-    <div className="absolute left-5 top-5 z-10 w-[min(22rem,calc(100vw-2.5rem))] rounded-lg border border-border bg-card/95 p-3 text-card-foreground shadow-lg backdrop-blur">
+    <div className="absolute top-5 left-5 z-10 w-[min(22rem,calc(100vw-2.5rem))] rounded-lg border border-border bg-card/95 p-3 text-card-foreground shadow-lg backdrop-blur">
       <div className="flex items-center justify-between gap-3">
         <label
           htmlFor="canvas-workflow-commit"
@@ -49,7 +50,7 @@ export function FloatingToolbar(props: {
         id="canvas-workflow-commit"
         name="canvas-workflow-commit"
         aria-label="Filter by workflow commit"
-        className="mt-1.5 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="mt-1.5 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
         value={props.workflowCommitHashFilter}
         disabled={props.workflowCommitHashOptions.length === 0}
         onChange={(event) =>
@@ -73,11 +74,11 @@ export function WorkbenchToggle(props: { total: number; onOpen: () => void }) {
   return (
     <button
       type="button"
-      className="absolute bottom-5 left-5 z-10 flex items-center gap-3 rounded-lg border border-border bg-card/95 px-4 py-3 text-sm font-medium text-card-foreground shadow-lg backdrop-blur transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="absolute bottom-5 left-5 z-10 flex items-center gap-3 rounded-lg border border-border bg-card/95 px-4 py-3 text-sm font-medium text-card-foreground shadow-lg backdrop-blur transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       onClick={props.onOpen}
     >
       <span>Process Instances</span>
-      <span className="rounded-full border border-border bg-background px-2 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+      <span className="rounded-full border border-border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">
         {props.total}
       </span>
     </button>
@@ -129,7 +130,7 @@ export function RequestWorkbench(props: {
                   type="button"
                   aria-pressed={props.activeTab === tab.id}
                   className={cn(
-                    "rounded-lg px-3 py-2 text-sm font-medium transition-colors hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "rounded-lg px-3 py-2 text-sm font-medium transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                     props.activeTab === tab.id
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground",
@@ -137,7 +138,7 @@ export function RequestWorkbench(props: {
                   onClick={() => props.onChangeTab(tab.id)}
                 >
                   {tab.label}
-                  <span className="ml-2 font-mono text-xs tabular-nums text-muted-foreground">
+                  <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
                     {props.counts[tab.id]}
                   </span>
                 </button>
@@ -234,7 +235,7 @@ function RequestTable(props: {
     <div className="min-h-0 flex-1 overflow-auto px-5">
       <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left text-sm">
         <thead className="sticky top-0 z-10 bg-card/95 backdrop-blur">
-          <tr className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
+          <tr className="text-xs tracking-[0.16em] text-muted-foreground uppercase">
             <th className="w-36 border-b border-border py-3 font-semibold">
               State
             </th>
@@ -287,13 +288,13 @@ function RequestTable(props: {
                   {currentStep(request)}
                 </span>
               </td>
-              <td className="border-b border-border py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
+              <td className="border-b border-border py-3 pr-4 font-mono text-xs text-muted-foreground tabular-nums">
                 {displayWorkflowVersion(request)}
               </td>
-              <td className="border-b border-border py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
+              <td className="border-b border-border py-3 pr-4 font-mono text-xs text-muted-foreground tabular-nums">
                 {formatDateTime(request.createdAt)}
               </td>
-              <td className="border-b border-border py-3 pr-4 font-mono text-xs tabular-nums text-muted-foreground">
+              <td className="border-b border-border py-3 pr-4 font-mono text-xs text-muted-foreground tabular-nums">
                 {formatDateTime(request.updatedAt)}
               </td>
               <td
@@ -304,7 +305,7 @@ function RequestTable(props: {
                   {businessKey(request)}
                 </span>
               </td>
-              <td className="border-b border-border py-3 text-right font-mono text-xs tabular-nums text-muted-foreground">
+              <td className="border-b border-border py-3 text-right font-mono text-xs text-muted-foreground tabular-nums">
                 {request.revision}
               </td>
               <td className="border-b border-border py-3 text-right">

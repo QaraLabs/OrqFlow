@@ -1,25 +1,17 @@
-import { defineConfig } from "vite";
-import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { devtools } from "@tanstack/devtools-vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
-import { fileURLToPath } from "node:url";
+import viteReact from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
 
-const srcPath = fileURLToPath(new URL("./src", import.meta.url));
-
-export default defineConfig({
+const config = defineConfig({
+  resolve: { tsconfigPaths: true },
   plugins: [
-    tanstackRouter({
-      target: "react",
-      autoCodeSplitting: true,
-    }),
-    react(),
+    devtools(),
     tailwindcss(),
+    tanstackRouter({ target: "react", autoCodeSplitting: true }),
+    viteReact(),
   ],
-  resolve: {
-    alias: {
-      "@": srcPath,
-    },
-  },
   server: {
     proxy: {
       "/api": "http://127.0.0.1:17400",
@@ -27,6 +19,7 @@ export default defineConfig({
       "/readyz": "http://127.0.0.1:17400",
       "/metrics": "http://127.0.0.1:17400",
     },
-    port: 5173,
   },
 });
+
+export default config;

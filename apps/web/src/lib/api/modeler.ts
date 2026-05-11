@@ -1,4 +1,11 @@
-import { queryOptions } from "@tanstack/react-query";
+import type { UseMutationOptions } from "@tanstack/react-query";
+
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { api } from "./client";
 
@@ -68,7 +75,7 @@ type ModelerStateResponse = {
   definition: WorkflowDocResponse;
 };
 
-type SaveLayoutPayload = {
+export type SaveLayoutPayload = {
   flow?: string;
   sourceHash: string;
   blocks: {
@@ -78,9 +85,11 @@ type SaveLayoutPayload = {
   }[];
 };
 
-export const modelerWorkflowQueryOptions = () =>
+const modelerWorkflowQueryKey = ["modeler-workflow"] as const;
+
+const modelerWorkflowQueryOptions = () =>
   queryOptions({
-    queryKey: ["modeler-workflow"],
+    queryKey: modelerWorkflowQueryKey,
     queryFn: async ({ signal }) => {
       const response = await api.get("/api/v1/modeler/workflow", { signal });
       return response.data as ModelerStateResponse;
@@ -88,7 +97,26 @@ export const modelerWorkflowQueryOptions = () =>
     refetchInterval: 1500,
   });
 
-export async function saveModelerLayout(payload: SaveLayoutPayload) {
+async function saveModelerLayout(payload: SaveLayoutPayload) {
   const response = await api.put("/api/v1/modeler/layout", payload);
   return response.data as ModelerStateResponse;
+}
+
+export function useModelerWorkflowQuery() {
+  return useQuery(modelerWorkflowQueryOptions());
+}
+
+export function useSaveModelerLayoutMutation(
+  options?: UseMutationOptions<ModelerStateResponse, Error, SaveLayoutPayload>,
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    ...options,
+    mutationFn: saveModelerLayout,
+    onSuccess: (data, variables, onMutateResult, context) => {
+      queryClient.setQueryData(modelerWorkflowQueryKey, data);
+      options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
 }

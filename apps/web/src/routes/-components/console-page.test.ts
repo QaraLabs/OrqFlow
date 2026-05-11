@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { buildFlowTokens, buildWorkflowCommitOptions } from "./operator-state";
 import type { Request, RuntimeSummary } from "./types";
+
+import { buildFlowTokens, buildWorkflowCommitOptions } from "./operator-state";
 
 const baseRequest: Request = {
   requestId: "req_1",

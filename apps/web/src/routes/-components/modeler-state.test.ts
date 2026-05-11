@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import type { ModelerState } from "./modeler-state";
+
 import {
   MODEL_SOURCE_CONFLICT_MESSAGE,
   initialModelerDraftState,
   modelerDraftReducer,
-  type ModelerState,
 } from "./modeler-state";
 
 function remote(sourceHash: string): ModelerState {

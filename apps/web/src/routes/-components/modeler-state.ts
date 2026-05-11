@@ -1,5 +1,6 @@
-import { autoLayout, snap } from "./flow-layout";
 import type { ValidationIssue, WorkflowBlock, WorkflowDoc } from "./types";
+
+import { autoLayout, snap } from "./flow-layout";
 
 export type ModelerState = {
   workflowPath: string;

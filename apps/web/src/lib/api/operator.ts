@@ -1,10 +1,18 @@
-import { queryOptions } from "@tanstack/react-query";
+import type { QueryClient, UseMutationOptions } from "@tanstack/react-query";
+
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import type {
   BlockStatus,
   ExecutionStatus,
   RequestStatus,
 } from "@/routes/-components/status";
+
 import { api } from "./client";
 
 type ValidationIssueResponse = {
@@ -154,6 +162,13 @@ type RequestTab = "active" | "incidents" | "history";
 export const REQUEST_PAGE_SIZE = 30;
 export const RUNTIME_REFETCH_INTERVAL_MS = 2000;
 
+const operatorQueryKeys = {
+  runtime: ["runtime"] as const,
+  requests: ["requests"] as const,
+  requestsPage: ["requests-page"] as const,
+  request: (requestId: string) => ["request", requestId] as const,
+};
+
 async function fetchRuntimeSummary(options: RequestOptions) {
   const response = await api.get("/api/v1/operator/runtime", options);
   return response.data as RuntimeSummaryResponse;
@@ -194,7 +209,10 @@ async function fetchRequestDetails(requestId: string, options: RequestOptions) {
   return response.data as RequestResponse;
 }
 
-export async function postOperatorAction(input: { requestId: string; payload: unknown }) {
+async function postOperatorAction(input: {
+  requestId: string;
+  payload: unknown;
+}) {
   const response = await api.post(
     `/api/v1/operator/requests/${input.requestId}/actions`,
     input.payload,
@@ -202,7 +220,7 @@ export async function postOperatorAction(input: { requestId: string; payload: un
   return response.data as unknown;
 }
 
-export async function postRequestMessage(input: {
+async function postRequestMessage(input: {
   requestId: string;
   executionId: string;
   topic: string;
@@ -220,26 +238,42 @@ export async function postRequestMessage(input: {
   return response.data as unknown;
 }
 
-export async function createOperatorRequest(payload: unknown) {
+async function createOperatorRequest(payload: unknown) {
   const response = await api.post("/api/v1/operator/requests", payload);
   return response.data as RequestResponse;
 }
 
-export const runtimeQueryOptions = () =>
+function invalidateOperatorQueries(
+  queryClient: QueryClient,
+  detailRequestId?: string,
+) {
+  void queryClient.invalidateQueries({ queryKey: operatorQueryKeys.requests });
+  void queryClient.invalidateQueries({
+    queryKey: operatorQueryKeys.requestsPage,
+  });
+  void queryClient.invalidateQueries({ queryKey: operatorQueryKeys.runtime });
+  if (detailRequestId) {
+    void queryClient.invalidateQueries({
+      queryKey: operatorQueryKeys.request(detailRequestId),
+    });
+  }
+}
+
+const runtimeQueryOptions = () =>
   queryOptions({
-    queryKey: ["runtime"],
+    queryKey: operatorQueryKeys.runtime,
     queryFn: ({ signal }) => fetchRuntimeSummary({ signal }),
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
-export const requestsQueryOptions = () =>
+const requestsQueryOptions = () =>
   queryOptions({
-    queryKey: ["requests"],
+    queryKey: operatorQueryKeys.requests,
     queryFn: ({ signal }) => fetchRequests({ signal }),
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
-export const requestsPageQueryOptions = (input: {
+const requestsPageQueryOptions = (input: {
   tab: RequestTab;
   workflowCommitHash: string;
   requestSearch: string;
@@ -249,7 +283,7 @@ export const requestsPageQueryOptions = (input: {
 }) =>
   queryOptions({
     queryKey: [
-      "requests-page",
+      ...operatorQueryKeys.requestsPage,
       input.tab,
       input.requestSearch,
       input.executionSearch,
@@ -260,10 +294,92 @@ export const requestsPageQueryOptions = (input: {
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
-export const requestDetailsQueryOptions = (requestId: string) =>
+const requestDetailsQueryOptions = (requestId: string) =>
   queryOptions({
-    queryKey: ["request", requestId],
+    queryKey: operatorQueryKeys.request(requestId),
     queryFn: ({ signal }) => fetchRequestDetails(requestId, { signal }),
     enabled: Boolean(requestId),
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
+
+export function useRuntimeQuery() {
+  return useQuery(runtimeQueryOptions());
+}
+
+export function useRequestsQuery() {
+  return useQuery(requestsQueryOptions());
+}
+
+export function useRequestsPageQuery(input: {
+  tab: RequestTab;
+  workflowCommitHash: string;
+  requestSearch: string;
+  executionSearch: string;
+  page: number;
+  pageSize?: number;
+}) {
+  return useQuery(requestsPageQueryOptions(input));
+}
+
+export function useRequestDetailsQuery(requestId: string) {
+  return useQuery(requestDetailsQueryOptions(requestId));
+}
+
+export function useOperatorActionMutation(
+  detailRequestId: string,
+  options?: UseMutationOptions<
+    unknown,
+    Error,
+    { requestId: string; payload: unknown }
+  >,
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    ...options,
+    mutationFn: postOperatorAction,
+    onSuccess: (data, variables, onMutateResult, context) => {
+      invalidateOperatorQueries(queryClient, detailRequestId);
+      options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
+}
+
+export function useRequestMessageMutation(
+  detailRequestId: string,
+  options?: UseMutationOptions<
+    unknown,
+    Error,
+    {
+      requestId: string;
+      executionId: string;
+      topic: string;
+    }
+  >,
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    ...options,
+    mutationFn: postRequestMessage,
+    onSuccess: (data, variables, onMutateResult, context) => {
+      invalidateOperatorQueries(queryClient, detailRequestId);
+      options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
+}
+
+export function useCreateOperatorRequestMutation(
+  options?: UseMutationOptions<RequestResponse, Error, unknown>,
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    ...options,
+    mutationFn: createOperatorRequest,
+    onSuccess: (data, variables, onMutateResult, context) => {
+      invalidateOperatorQueries(queryClient, data.requestId);
+      options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
+}

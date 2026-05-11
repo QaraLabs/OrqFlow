@@ -135,7 +135,9 @@ export const BLOCK_KIND_METADATA = {
 } satisfies Record<BlockKind, BlockKindMetadata>;
 
 export function blockKindMetadata(kind: WorkflowBlock["kind"]) {
-  return BLOCK_KIND_METADATA[kind as BlockKind];
+  return BLOCK_KIND_METADATA[kind as BlockKind] as
+    | BlockKindMetadata
+    | undefined;
 }
 
 export function blockKindLabel(kind: WorkflowBlock["kind"]) {

@@ -1,8 +1,10 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+
 import type { FlowToken } from "./flow-canvas";
 import type { Request, WorkflowBlock } from "./types";
+
 import { blockKindLabel, blockTopicLabel } from "./block-metadata";
 import {
   CompactTimeline,
@@ -50,7 +52,7 @@ export function RequestDetails(props: {
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background/65 px-4 py-3">
           <RequestStateBadge request={request} />
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          <span className="font-mono text-xs text-muted-foreground tabular-nums">
             Updated {formatDateTime(request.updatedAt)}
           </span>
         </div>
@@ -221,7 +223,7 @@ export function BlockDetails(props: {
       <div className="rounded-lg border border-border bg-muted/20 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-xs font-semibold uppercase tracking-[0.22em] text-muted-foreground">
+            <div className="text-xs font-semibold tracking-[0.22em] text-muted-foreground uppercase">
               {blockKindLabel(props.block.kind)}
             </div>
             <h3 className="mt-1 text-xl font-semibold tracking-tight text-pretty">
@@ -365,16 +367,16 @@ function TokenList(props: { tokens: FlowToken[] }) {
             <div className="font-medium" translate="no">
               Request {shortId(token.requestId)}
             </div>
-            <div className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+            <div className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
               {formatDateTime(token.updatedAt)}
             </div>
             {token.wakeUpAt ? (
-              <div className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+              <div className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
                 wake {formatDateTime(token.wakeUpAt)}
               </div>
             ) : null}
             {typeof token.attempts === "number" && token.attempts > 0 ? (
-              <div className="mt-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+              <div className="mt-0.5 font-mono text-xs text-muted-foreground tabular-nums">
                 attempt {token.attempts}
               </div>
             ) : null}
