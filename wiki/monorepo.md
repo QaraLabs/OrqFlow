@@ -1,23 +1,59 @@
-# Monorepo Structure
+# Monorepo / Architecture
 
 ```txt
 cmd/orqflow              runtime CLI
 cmd/orqc                 .orq compiler CLI
-apps/backend             Go runtime, API, persistence, modeler server
-apps/web                 React operator console and local modeler
-packages/go/orqcontract  .orq AST, parser, validation, compatibility
-packages/go/orqgen       Go code generator
-examples/orders-mini     self-contained example workflow and receiver
-wiki                     technical documentation
+cmd/orqlsp               language server CLI
+apps/backend             Go runtime, HTTP API, storage, migrations, modeler server
+apps/web                 React operator console and local modeler UI
+packages/go/orqcontract  .orq AST, parser, resolver, validation, compatibility
+packages/go/orqgen       Go/transport code generator
+packages/go/orqlsp       .orq language server implementation
+examples/orders-mini     self-contained example workflow, generated code, backend, demo
+editors                  editor integrations
+docs                     technical agent/development notes
+wiki                     technical user/developer documentation
 ```
 
-## Package Managers
+## Package Ownership
 
-- Go modules own all backend/runtime/compiler code.
-- pnpm owns only `apps/web`.
-- There is no `apps/backend/package.json` and no backend npm workspace package.
-- Root `package.json` is only a thin pnpm metadata bridge; `Taskfile.yml` remains the command source of truth.
+- Go module owns backend/runtime/compiler/generator/migrations/examples.
+- pnpm workspace owns only `apps/web` (`@orqflow/web`).
+- Root `package.json` forwards quality commands to `task` and owns `npm-run-all2` example process orchestration.
+- Backend code is not a JavaScript workspace package.
+- Generated outputs are committed.
 
-## Examples
+## Entrypoints
 
-Examples should be self-contained. A workflow, generated package, backend, and README should live under the same `examples/<name>` directory unless there is a strong reason to share code.
+- `cmd/orqflow/main.go` calls `apps/backend.Execute()` and exposes `init`, `serve`, `validate`, `modeler`, and `deploy`.
+- `cmd/orqc/main.go` wires `check`, `generate`, and `compatibility`.
+- `cmd/orqlsp/main.go` runs the LSP server over stdin/stdout.
+- `apps/web/src/main.tsx` routes `/` to the operator console and `/modeler` to the local modeler UI.
+- `examples/orders-mini/backend.go` runs the generated receiver/service backend on `:18080` by default.
+- `examples/orders-mini/cmd/run-demo/main.go` is the live API demo driver.
+
+## Backend Boundaries
+
+- `apps/backend/internal/app`: runtime composition, config loading, logger/log buffer, store, executor, HTTP server, and background runner.
+- `apps/backend/internal/config`: runtime env config.
+- `apps/backend/internal/database`: Postgres store, migrations, SQLC adapters, encode/decode.
+- `apps/backend/internal/httpapi`: HTTP routes, request/response/error models, OpenAPI.
+- `apps/backend/internal/runtime`: request advancement, service dispatch, receive handling, operator actions, teleport, deployment publication.
+- `apps/backend/internal/workflow`: contract-to-runtime graph conversion, source metadata, deployment source loading, payload/context/schema validation, events.
+- `apps/backend/internal/modeler`: local-only layout editing server.
+
+## Generation
+
+`task generate` runs:
+
+1. `sqlc generate`
+2. contract check and `orqc generate` for `examples/orders-mini/workflow.orq`
+3. `go generate ./...`
+
+The example generated output includes native Go code plus `rpc/contract.proto`, `contract.pb.go`, `contract_grpc.pb.go`, `contract.pb.gw.go`, `contract.gateway.yaml`, and `contract.swagger.json`.
+
+See [Contract DSL](./contract-dsl.md) and [Go And Generation](../docs/agents/go-and-generation.md).
+
+## Runtime Docs
+
+Runtime identity, request pinning, schema, and deployment atomicity are covered in [Runtime and Storage](./runtime-storage.md). API routes are covered in [Runtime API](./api.md).

@@ -1,5 +1,7 @@
 # Go And Generation
 
+This note covers technical Go/generation details. Repository-wide agent behavior lives in `AGENTS.md`.
+
 ## Common Go Rules
 
 - Keep files `gofumpt`-clean and imports aligned with the project `gci` settings.
@@ -10,20 +12,32 @@
 - Preserve DB-facing types at repository boundaries unless there is a deliberate mapping step.
 - Group adjacent local variable declarations with `var (...)` when they form one setup block, and leave a blank line between that block and the next statement.
 - Prefer an input/options struct when a function needs more than three parameters. Keep short, obvious helper signatures only when the call site is clearer than a struct literal.
-- For logging scope constants, start the function with `const fn = "package.Struct.Func"` or `const fn = "package.func"`. Do not use full filesystem-like paths; if the dotted name would have more than three segments, reduce it to package, receiver or type when present, and function.
-- Do not add tiny one-line helper functions just to wrap simple struct literals, nullable field conversion, or direct field reads. Prefer writing the literal inline, using the existing package/library helper, or using a small local block when it is only needed once.
+- For logging scope constants, start the function with `const fn = "package.Struct.Func"` or `const fn = "package.func"`. Do not use full filesystem-like paths; if the dotted name would have more than three segments, reduce it to package, receiver/type when present, and function.
+- Do not add tiny one-line helper functions solely to wrap simple struct literals, nullable field conversion, or direct field reads.
 
 ## Generated Code
 
+- Generated files are committed.
 - Never hand-edit generated code unless the user asks for generated output only.
-- Change SQL in source query files, not SQLC output.
-- Change mock source interfaces, then regenerate mocks.
-- Keep generated output in the same change when the project normally tracks it.
+- `task generate` repairs missing or edited generated artifacts by running SQLC, contract generation, and `go generate ./...`.
+- SQL changes belong in `apps/backend/db/queries/*.sql` and `apps/backend/db/migrations/*.sql`, not SQLC output.
+- SQLC changes require `task generate`.
+- `.orq` parsing, validation, generation, or `examples/orders-mini/workflow.orq` changes require focused tests plus `task generate`.
+- The example contract generation guard includes `contract.gateway.yaml`; keep it in expected artifact lists with `contract.proto`, `contract.pb.go`, `contract_grpc.pb.go`, `contract.pb.gw.go`, and `contract.swagger.json`.
+
+## Contract Generator Details
+
+- `packages/go/orqgen` is the Go contract generator.
+- `packages/go/orqcontract.KebabName` is the shared naming source for block IDs, topics, receiver paths, route names, and generated identifiers that need kebab/snake transformations.
+- The generator has a scalar metadata table for native Go type, proto type, proto Go type, and RPC conversion functions. Update that table instead of scattering scalar special cases.
+- `uuid` maps to `uuid.UUID` in native Go and string in protobuf.
+- `decimal` maps to string.
+- Generated transport output includes native Go code plus protobuf, gRPC, grpc-gateway, gateway config, and Swagger artifacts.
 
 ## Verification
 
 - Prefer focused package-level or single-test runs while iterating.
 - Run project-local formatters after non-trivial Go changes.
 - Run the narrowest meaningful test or build before finishing.
-- When a change crosses repositories, verify each affected repository separately.
+- Pair generator changes with parser/contract/generator tests and `task generate`.
 - If a repository lacks documented automation, fall back to `go test ./...` or `go build ./...` inside that repository.

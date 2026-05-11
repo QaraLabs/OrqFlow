@@ -1,10 +1,11 @@
 # Index
 
 - [Getting Started](./getting-started.md)
-- [Monorepo Structure](./monorepo.md)
 - [Commands](./commands.md)
 - [Configuration](./configuration.md)
-- [Contract DSL](./contract-dsl.md)
 - [Runtime API](./api.md)
-- [Modeler](./modeler.md)
+- [Contract DSL](./contract-dsl.md)
 - [Examples](./examples.md)
+- [Modeler](./modeler.md)
+- [Monorepo / Architecture](./monorepo.md)
+- [Runtime and Storage](./runtime-storage.md)

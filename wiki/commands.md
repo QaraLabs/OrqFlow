@@ -1,61 +1,92 @@
 # Commands
 
-The root `Taskfile.yml` is the source of truth. Run `task` or `task --list` to list public commands.
+The root `Taskfile.yml` is the command source of truth. Run `task` or `task --list` to see the curated public command surface.
 
-## Public Commands
+## Public Task Commands
 
-- `task setup`: install JS workspace dependencies.
-- `task generate`: generate sqlc, `go generate` outputs, and example contract code. Run this before development on a fresh checkout and after changing generator inputs.
-- `task build`: generate local outputs, then build Go binaries plus web assets.
-- `task check`: validate sqlc queries and contracts, run Go tests, run `go vet`, run `golangci-lint`, lint web code, and type-check web code.
-- `task test`: generate local outputs, run Go tests, and run web tests.
-- `task lint`: generate local outputs, validate sqlc queries and contracts, run Go vet/cached golangci-lint, cached web lint, and cached web type-check.
+- `task setup`: install JS workspace dependencies with `pnpm install`.
+- `task generate`: run `sqlc generate`, validate/generate the example contract, and run `go generate ./...`.
+- `task build`: run generation, build `bin/orqflow`, `bin/orqc`, `bin/orqlsp`, and build web assets.
+- `task check`: run `task test` and `task lint`.
+- `task test`: run generation, `go test ./...`, and `pnpm --filter @orqflow/web test`.
+- `task test:e2e`: run Postgres-backed Go e2e tests with the `e2e` build tag for backend app/database packages.
+- `task lint`: run generation, `sqlc vet`, contract check, `go vet ./...`, cached `golangci-lint run ./...`, cached web lint, and cached web type-check.
 - `task fmt`: format Go files with gofumpt/gci and web files with Prettier.
-- `task dev`: run the web dev server.
-- `task demo`: drive the runtime/operator flow against a running example.
-- `task example`: prepare local runtime files, start the runtime, deploy the example workflow, and start the example processes; prompts before overwriting `.env`.
-- `task example APPROVE=y`: overwrite local runtime files without prompting and start the example processes.
+- `task example APPROVE=y`: prepare local runtime files, start runtime/receiver/web processes, and deploy the current local example workflow.
+- `task demo`: drive the running bundled example through HTTP API and operator flows.
 - `task stop`: stop local OrqFlow runtime, modeler, example receiver, and web dev processes. `task kill` is an alias.
-- `task init`: create local `.env`.
-- `task serve`: run the OrqFlow runtime without an active workflow until deploy.
-- `task deploy`: deploy a committed `.orq` file to the running OrqFlow API.
-- `task modeler`: run the local workflow layout modeler.
-- `task validate`: validate a local workflow file.
-- `task clean APPROVE=y`: stop local processes, stop local Compose services, remove the local Postgres Docker volume, and remove local runtime/build artifacts.
+- `task clean APPROVE=y`: stop local processes, stop Compose services, remove the Postgres Docker volume, and remove local runtime/build artifacts.
 
-Internal tasks start with `_` and are intentionally hidden from `task --list`.
+Other public development tasks:
 
-## Direct CLIs
+- `task dev`: run the Vite web dev server.
+- `task init`: create or merge local `.env`.
+- `task serve`: build and run `orqflow serve`.
+- `task deploy`: build and run `orqflow deploy` for a workflow file.
+- `task modeler`: build and run `orqflow modeler`.
+- `task validate`: build and run `orqflow validate`.
 
-`task build` writes binaries to `bin/`. Use the binaries directly for low-level compiler/runtime operations when needed:
+Internal tasks start with `_` and are hidden from `task --list`.
+
+## Runtime CLI
+
+`task build` writes binaries to `bin/`.
+
+```bash
+./bin/orqflow serve
+```
+
+Starts the runtime API. It bootstraps the store without an active workflow and waits for deployment. With the default localhost Postgres URL, `serve` can start the local Compose `postgres` service if Postgres is unavailable.
+
+```bash
+./bin/orqflow deploy examples/orders-mini/workflow.orq
+```
+
+Deploys a committed `.orq` file. Without an explicit path, the CLI discovers the only tracked `.orq` file in the git repository. Git deployments require a tracked, clean workflow file and send remote URL, commit hash, branch, actor, and CI metadata.
+
+```bash
+./bin/orqflow deploy --local examples/orders-mini/workflow.orq
+```
+
+Deploys current local file content without requiring a clean git commit. The deploy client uses `--url`, then `ORQFLOW_URL`, then `ORQFLOW_API`, then `http://127.0.0.1:17400`. It uses `--token`, then `ORQFLOW_TOKEN`, then `ORQFLOW_DEPLOY_TOKEN`.
+
+```bash
+./bin/orqflow modeler --workflow examples/orders-mini/workflow.orq
+```
+
+Runs the local layout modeler on `:17402` by default. Omit `--workflow` only when the current git repository has exactly one tracked `.orq` file. Use `--addr` to change the listen address and `--no-open` to avoid launching a browser.
+
+```bash
+./bin/orqflow validate --workflow examples/orders-mini/workflow.orq
+./bin/orqflow validate --workflow examples/orders-mini/workflow.orq --payload-json '{"customer_id":"..."}'
+```
+
+Validates a workflow file and optionally validates a JSON payload against the entry schema.
+
+## Contract CLI
 
 ```bash
 ./bin/orqc check --in examples/orders-mini/workflow.orq
 ./bin/orqc generate --in examples/orders-mini/workflow.orq --out examples/orders-mini/gen
-./bin/orqflow serve
-./bin/orqflow deploy examples/orders-mini/workflow.orq
+./bin/orqc compatibility --old previous.orq --new examples/orders-mini/workflow.orq
 ```
 
-`orqc generate` writes the native Go package plus a `rpc/` subpackage with protobuf, gRPC, grpc-gateway, and Swagger output. The generation path requires `protoc` and the Go/gRPC/gateway/OpenAPI protobuf plugins on `PATH`.
+`orqc generate` writes the native Go package plus `rpc/contract.proto`, protobuf Go files, grpc-gateway files, `contract.gateway.yaml`, and `contract.swagger.json`. See [Contract DSL](./contract-dsl.md) and [Go And Generation](../docs/agents/go-and-generation.md).
 
-## Example Session
-
-`task example` copies `.env.example` to `.env`, starts the runtime through `npm-run-all2`, then deploys the current local `examples/orders-mini/workflow.orq` content with `orqflow deploy --local`. If local runtime files already exist, it asks for confirmation before overwriting them. Use `task example APPROVE=y` to skip the prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data in the Compose volume.
-
-The parallel processes are:
-
-- `./bin/orqflow serve`: runtime API and operator UI backend.
-- `./bin/orqflow deploy examples/orders-mini/workflow.orq`: first committed workflow deployment.
-- `./bin/orqflow deploy --local examples/orders-mini/workflow.orq`: local workflow deployment for examples and development.
-- `go run ./examples/orders-mini`: receiver backend.
-- `pnpm --filter @orqflow/web dev`: web UI on `http://localhost:5173`.
-
-The underlying npm scripts are:
+## Language Server
 
 ```bash
-pnpm run example
-pnpm run example:runtime
-pnpm run example:deploy
-pnpm run example:worker
-pnpm run example:web
+./bin/orqlsp
 ```
+
+`orqlsp` speaks LSP over stdin/stdout. The VS Code extension in `editors/vscode/orqflow-syntax` uses the workspace `bin/orqlsp` when present.
+
+## Example Process Graph
+
+`task example APPROVE=y` ultimately runs `pnpm run example`, which starts:
+
+- `./bin/orqflow serve`
+- `go run ./examples/orders-mini`
+- `bash scripts/example-deploy.sh`, then `pnpm --filter @orqflow/web dev`
+
+The deploy script retries `./bin/orqflow deploy --local examples/orders-mini/workflow.orq` until the runtime is reachable.

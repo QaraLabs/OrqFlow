@@ -2,55 +2,97 @@
 
 ## Requirements
 
-- Go 1.26.1 or newer
-- Node.js with Corepack or a local pnpm install
-- pnpm 10.17.0
-- go-task 3.x, exposed as `task`
-- sqlc for generated Postgres query code
-- Docker with Compose support for local Postgres
-- golangci-lint for `task check`
-- gofumpt and gci for `task fmt`
+- Go 1.26.1 or newer.
+- Node.js with Corepack or a local pnpm install.
+- pnpm 10.17.0.
+- go-task 3.x, exposed as `task`.
+- sqlc for generated Postgres query code.
+- Docker with Compose support for local Postgres.
+- golangci-lint for `task lint` and `task check`.
+- gofumpt and gci for `task fmt`.
+- protoc plus the Go, gRPC, grpc-gateway, and OpenAPI protobuf plugins for generated transport artifacts.
 
-## First Run
+## Fresh Checkout
 
 ```bash
 task setup
 task generate
 task build
-task example
+task check
 ```
 
-`task setup` installs only the JS workspace dependencies for `apps/web`. Backend commands use Go directly through the root `Taskfile.yml`.
-`task generate` refreshes sqlc and example contract outputs needed by local builds and tests.
+`task setup` installs only the JS workspace dependencies for `apps/web`. Backend, compiler, runtime, migrations, and examples are Go module code.
 
-`task example` asks before overwriting local `.env`. Use `task example APPROVE=y` when you intentionally want to overwrite local runtime files without a prompt.
-Use `task clean APPROVE=y` first when you want to remove local Postgres data and recreate the example from scratch.
+`task generate` refreshes SQLC output, Go generate outputs, and the committed example contract artifacts under `examples/orders-mini/gen`.
 
-## Local Runtime
+`task build` runs generation, builds `bin/orqflow`, `bin/orqc`, `bin/orqlsp`, and builds the web app.
+
+`task check` runs `task test` followed by `task lint`.
+
+## Run The Bundled Example
+
+```bash
+task example APPROVE=y
+```
+
+The example command:
+
+- runs generation and builds `bin/orqflow`;
+- stops stale local OrqFlow/example/web processes;
+- copies `.env.example` to `.env`;
+- creates `.orqflow`;
+- starts `orqflow serve`, the example receiver backend, and Vite through `npm-run-all2`;
+- waits for the runtime API and deploys current local `examples/orders-mini/workflow.orq` content with `orqflow deploy --local`.
+
+The example owns local `.env` and `.orqflow` runtime state.
+
+Drive the running example from another terminal:
+
+```bash
+task demo
+```
+
+Stop local processes:
+
+```bash
+task stop
+```
+
+Reset local runtime/build/DB artifacts:
+
+```bash
+task clean APPROVE=y
+```
+
+`task clean APPROVE=y` stops local processes, runs `docker compose down --remove-orphans --volumes`, removes the local Postgres Docker volume, and deletes generated local runtime/build files such as `.env`, `.orqflow`, `bin`, and web `dist`.
+
+## Manual Runtime
 
 ```bash
 task init
 task serve
+task deploy -- examples/orders-mini/workflow.orq
 ```
 
-`task init` creates `.env` in the repository root. `task serve` starts the runtime without an active workflow. Deploy a committed workflow separately:
+`task init` creates or merges `.env`. `task serve` starts the runtime without an active workflow. `task deploy` builds `orqflow` and deploys a committed `.orq` file to the running API.
+
+For local unpublished workflow content:
 
 ```bash
-task deploy
+./bin/orqflow deploy --local examples/orders-mini/workflow.orq
 ```
 
 ## Local Modeler
 
 ```bash
-task modeler
+task modeler -- --workflow examples/orders-mini/workflow.orq
 ```
 
-The modeler resolves `--workflow` when provided. Without it, the command uses the only tracked `.orq` file in the current git repository; pass `--workflow` when the repository has more than one `.orq` file.
+The modeler is separate from `task serve`. It edits only `.orq` layout coordinates through local `/api/v1/modeler/*` endpoints. See [Modeler](./modeler.md).
 
-## Verification
+## Next Pages
 
-```bash
-task check
-```
-
-`task check` is the full quality gate.
+- [Commands](./commands.md)
+- [Configuration](./configuration.md)
+- [Runtime and Storage](./runtime-storage.md)
+- [Examples](./examples.md)

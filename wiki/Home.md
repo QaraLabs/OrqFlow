@@ -1,21 +1,24 @@
 # OrqFlow Technical Wiki
 
-This wiki contains only technical documentation for building, running, changing, and integrating OrqFlow.
+This wiki documents the current OrqFlow implementation: explicit deployments, snapshot-pinned runtime execution, Postgres storage, generated contract transports, the operator console, and the local modeler.
 
 ## Pages
 
-- [Getting Started](./getting-started.md)
-- [Monorepo Structure](./monorepo.md)
-- [Commands](./commands.md)
-- [Configuration](./configuration.md)
-- [Contract DSL](./contract-dsl.md)
-- [Runtime API](./api.md)
-- [Modeler](./modeler.md)
-- [Examples](./examples.md)
+- [Getting Started](./getting-started.md): fresh checkout setup and first local run.
+- [Commands](./commands.md): public `Taskfile.yml` commands and direct CLI usage.
+- [Configuration](./configuration.md): runtime env vars, deploy client fallbacks, and local Compose Postgres.
+- [Runtime API](./api.md): HTTP routes, request/deployment payloads, and standard error codes.
+- [Contract DSL](./contract-dsl.md): supported declarations, flow blocks, validation split, imports, generation, and evolution rules.
+- [Examples](./examples.md): the `orders-mini` workflow, live example process, and demo driver.
+- [Modeler](./modeler.md): local layout editing, source hash conflict behavior, and workflow path resolution.
+- [Monorepo / Architecture](./monorepo.md): package ownership and entrypoints.
+- [Runtime and Storage](./runtime-storage.md): workflow snapshot lifecycle, request pinning, deployment atomicity, schema, and indexes.
 
 ## Source Of Truth
 
 - Commands: root `Taskfile.yml`.
+- Runtime/API behavior: `apps/backend/internal/runtime`, `apps/backend/internal/workflow`, and `apps/backend/internal/httpapi`.
+- Storage schema and queries: `apps/backend/db/migrations` and `apps/backend/db/queries`.
 - Example workflow: `examples/orders-mini/workflow.orq`.
 - Active runtime workflow: deployed by `orqflow deploy` or `POST /api/v1/deployments`.
-- Runtime config: root `.env`, ignored by git.
+- Runtime config: `.env`, ignored by git.

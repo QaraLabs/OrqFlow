@@ -5,17 +5,10 @@
 ## Validate And Generate
 
 ```bash
+task generate
 task check
 task build
 ```
-
-## Editor Support
-
-The repository includes a local editor integration for `.orq` files:
-
-- VS Code: `editors/vscode/orqflow-syntax` provides TextMate highlighting and starts `orqlsp`.
-
-`task build` builds `bin/orqlsp`. VS Code will use the workspace `bin/orqlsp` when present.
 
 Direct compiler usage after `task build`:
 
@@ -25,38 +18,76 @@ Direct compiler usage after `task build`:
 ./bin/orqc compatibility --old previous.orq --new examples/orders-mini/workflow.orq
 ```
 
-## Go Generation
+## Top-Level Declarations
 
-Contracts that generate Go code declare:
+Supported top-level statements:
+
+- `syntax = "orq/v1"`
+- `package commerce.orders.v1`
+- `option go_package = "module/path;package"`
+- `import "path/to/file.orq" alias`
+- `type Name = Target`
+- `entity`, `type`, `event`, and `command` struct blocks
+- `enum`
+- `receiver`
+- `cube`
+- `flow`
+- `layout`
+
+The parser exposes keyword metadata for editor/LSP suggestions. Current DSL keywords include `syntax`, `package`, `option`, `import`, `type`, `entity`, `event`, `command`, `enum`, `receiver`, `cube`, `flow`, `layout`, `relation`, `accepts`, `returns`, `emits`, `idempotency_key`, `timeout`, `input`, `output`, `error`, `retry`, `max_attempts`, `backoff`, `on_fail`, `on_error`, `receive`, `step`, `task`, `timer`, `kill`, `finish`, `exclusive`, `loop`, `if`, `repeat`, `exit`, `when`, `default`, `block`, `at`, `by`, `color`, and `note`.
+
+## Imports And Qualified Names
+
+Imports use an explicit alias:
 
 ```orq
-option sdk = "go"
-option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1"
+import "common/customer.orq" common
 ```
 
-The generator writes native Go types, receiver interfaces, the existing JSON HTTP client/server helpers, and a protobuf transport subpackage under the selected `--out` directory. The protobuf subpackage contains `contract.proto`, generated gRPC code, a grpc-gateway reverse proxy, and `contract.swagger.json`.
+References can use qualified names such as `common.Customer` or `common.ValidateCustomer`. `orqcontract` resolves imported files and validates that qualified names use known import aliases. Runtime source metadata records the resolved source graph; multi-file graphs can use a `graph:<hash>` display identity.
 
-Generated receiver servers expose:
+## Types
 
-- legacy JSON routes such as `POST /receivers/create-order-receiver`
-- unary gRPC methods on a generated receiver service, with reflection enabled by `NewGRPCServer`
-- HTTP/JSON gateway routes using the same receiver paths
-- Swagger JSON served by the generated gateway helper at `/swagger.json`.
+Struct-like declarations share field syntax:
 
-The first transport implementation uses standard `google.golang.org/grpc` plus `grpc-gateway`. ConnectRPC can be added later from the same generated `.proto` if browser/gRPC-Web clients become a primary target.
+```orq
+entity Order {
+  id: UUID = 1
+  customer_id: UUID = 2
+  relation customer: Customer by customer_id -> Customer.id
+}
+```
 
-Deprecated declarations are still generated. Generated Go symbols include `Deprecated:` comments so existing backend handlers remain registered while operators drain old pinned requests.
+Field tags are positive numbers and are part of the compatibility contract. Repeated fields can be written as `Type[]` or `[]Type`.
 
-Receivers must declare `accepts`; `returns` is optional. A receiver without `returns` generates `HandleX(ctx, input) error`, a client method returning only `error`, and a server route that returns `204 No Content` on success. In a workflow receive block, that means the accepted payload is merged into request context and previous context stays available for downstream steps.
+Known scalar metadata in the generator includes `uuid`, `string`, `bool`, `int`, `int32`, `int64`, `uint`, `uint32`, `uint64`, `float32`, `float64`, `decimal`, and `bytes`. `uuid` maps to `uuid.UUID` in native Go and string in protobuf. `decimal` maps to string.
 
-Flow generation only creates Go fields for executable service cubes and receive steps. Design-only tasks, gateways, `kill`, and `finish` are runtime/modeler graph nodes and do not generate cube fields.
+`orqcontract.KebabName` is the shared source for topics, block IDs, receiver paths, and generated route names.
 
-Cube retry policy is runtime metadata, not generated Go API surface. The runtime retries failed service topic execution before creating an incident:
+## Receivers
+
+Receivers are integration entrypoints:
+
+```orq
+receiver ApproveOrderReceiverV2 {
+  accepts ApproveOrderV2
+  timeout = 24h
+}
+```
+
+`accepts` is required. `returns` is optional. A receiver without `returns` generates `HandleX(ctx, input) error` and returns `204 No Content` from generated HTTP/gateway handlers on success. Receivers can declare `idempotency_key`, `timeout`, `emits`, and `@deprecated`.
+
+The first `receive <Receiver>` in a flow declares the workflow entry receiver. A named receive step, `receive approval = ApproveOrderReceiverV2`, waits for a message on the receiver topic.
+
+## Cubes
+
+Cubes are service steps:
 
 ```orq
 cube PriceOrder {
   input CreateOrder
   output Order
+  on_fail -> skip_notify
 
   retry {
     max_attempts = 3
@@ -65,154 +96,145 @@ cube PriceOrder {
 }
 ```
 
-Cubes can also declare typed business errors. The generator emits Go sentinel errors, and the runtime can route declared errors before generic retry/incident handling:
+`input` and `output` are required. `retry` is runtime metadata. Declared business errors can route before generic fail/incident handling:
 
 ```orq
-cube ValidateOrder {
+cube ValidateOrderV2 {
   input CreateOrder
   output CreateOrder
 
   error CustomerNotFound
-  error ProductNotFound
-  on_error CustomerNotFound -> reject_order
-  on_error ProductNotFound -> reject_order
+  on_error CustomerNotFound -> skip_notify
 }
 ```
 
-Service handlers return the generated error name, for example `ValidateOrder.CustomerNotFound`. Declared errors are treated as business outcomes: `on_error` routes first, then `on_fail`, then request failure. Undeclared service failures still follow retry and incident behavior.
+Generated Go emits sentinel errors. The runtime recognizes generated error names like `ValidateOrderV2.CustomerNotFound`.
 
-## Flow Graph
+## Flow Blocks
 
-Flows are graph-shaped. Each non-terminal block emits one or more outgoing edges. A linear flow can still omit explicit targets:
+Supported flow blocks:
+
+- `receive <Receiver>`: workflow entry receiver.
+- `receive <name> = <Receiver>`: wait for a receive message.
+- `step <name> = <Cube>`: execute a service cube topic.
+- `timer <name> = <duration>`: wait for a duration such as `1s`, `5m`, or `24h`.
+- `task <name>`: design-only no-op runtime block.
+- `kill <name>`: terminate the current token.
+- `finish <name>`: complete the whole request and cancel other active tokens.
+- `exclusive <name> { ... }`: ordered conditional routes with exactly one default.
+- `if <name> when <condition> { ... }`: shorthand exclusive gateway.
+- `loop <name> { ... }`: explicit loop gateway with repeat and exit routes.
+- `returns <step.output>`: flow return metadata.
+
+Linear blocks can use explicit targets and edge notes:
 
 ```orq
-flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  step validate = ValidateOrder
-  step price = PriceOrder
-  finish done
-}
+step validate_v2 = ValidateOrderV2 color blue -> price note "Validate request before pricing"
+timer approval_timer = 1s color amber -> approval_v2
 ```
 
-Use `->` to target a block explicitly and `note` to attach edge text shown by the modeler:
+Supported colors are `white`, `black`, `blue`, `green`, `amber`, and `purple`.
 
-```orq
-step validate = ValidateOrder color blue -> price note "Validate request before pricing"
-receive approval = ApproveOrderReceiver color amber -> review_note note "Operator approved"
-task review_note color amber -> done note "Ready to finish"
-```
+## Gateways
 
-Supported block colors are presentation metadata only:
-
-```txt
-white, black, blue, green, amber, purple
-```
-
-The default color is `white`.
-
-## Block Kinds
-
-- `receive <Receiver>`: declares the entry receiver when unnamed.
-- `receive <name> = <Receiver>`: waits for a message on the receiver topic.
-- `step <name> = <Cube>`: executes a service cube topic.
-- `timer <name> = <duration>`: waits for a duration such as `1s`, `5m`, or `24h` before following its outgoing edge.
-- `task <name>`: design-only no-op task.
-- `kill <name>`: terminates only the current token.
-- `finish <name>`: completes the whole request and cancels other tokens.
-- `exclusive <name> { ... }`: exclusive gateway with ordered conditional routes and exactly one default route.
-- `if <name> when <condition> { ... }`: shorthand exclusive gateway with the condition on its non-default route and an explicit `default` route.
-- `loop <name> { ... }`: explicit loop gateway with at least one `repeat` route and at least one `exit` route.
-
-Service retry and timer waits are persisted in request execution state. The background runner advances them when their retry backoff or timer duration has elapsed.
-
-## Exclusive Routes
-
-Exclusive gateways evaluate non-default routes in declaration order. The first true condition wins. If none match, the default route is used.
+Exclusive gateways evaluate non-default routes in declaration order. The first true condition wins; otherwise the default route is used.
 
 ```orq
 exclusive route_order color purple {
-  when customer_id != "" -> approval note "Known customer requires approval"
-  when items != null -> auto_approve note "Fallback automated path"
-  default -> skip_notify note "No usable order data"
+  when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> approval_timer
+  when items != null -> auto_approve
+  default -> skip_notify
 }
 ```
 
-Validation rejects an exclusive gateway without exactly one default route or with a non-default route missing a condition.
-
-`if` is shorthand for the same visible exclusive gateway shape:
+`if` is shorthand for the same exclusive gateway shape:
 
 ```orq
 if finish_route when customer_id != "" color purple {
   -> done note "Valid customer reaches global finish"
-  default -> impossible note "Defensive token-only terminal"
+  default -> impossible
 }
 ```
 
-## Loop Routes
-
-Loops are the only supported way to create a cycle in a workflow graph. Ordinary backward edges are still rejected as accidental cycles.
+Loops are the supported way to create cycles:
 
 ```orq
 loop reprice_loop color purple {
-  repeat when status == "retry" -> price note "Re-run pricing"
-  exit default -> route_order note "Continue with accepted price"
+  repeat when status == "retry" -> price
+  exit default -> route_order
 }
 ```
 
-Validation rejects a loop without at least one `repeat` route, without at least one `exit` route, without exactly one default route, or when every exit route stays inside the same cycle. OrqFlow checks that an exit path exists; it does not try to prove that runtime data will eventually satisfy a specific exit condition.
+Loop validation requires at least one `repeat`, at least one `exit`, and exactly one default route.
 
 ## Conditions
 
-Conditions are intentionally small and side-effect-free. Supported expressions:
+Conditions are small and side-effect-free. Supported expressions:
 
-- paths such as `customer_id`, `items`, `price.output.total`, `request.requestId`.
-- literals: strings, numbers, booleans, `null`.
-- operators: `==`, `!=`, `>`, `>=`, `<`, `<=`, `&&`, `||`, `!`.
+- paths such as `customer_id`, `items`, `price.output.total`, `request.requestId`;
+- literals: strings, numbers, booleans, `null`;
+- operators: `==`, `!=`, `>`, `>=`, `<`, `<=`, `&&`, `||`, `!`;
 - parentheses for grouping.
 
 Functions and scripts are not supported.
 
 ## Layout Blocks
 
-The local modeler stores UI coordinates in top-level layout blocks:
+The local modeler stores coordinates in top-level layout blocks:
 
 ```orq
 layout CreateOrderFlow {
   block start at 0,0
-  block validate at 520,0
-  block price at 1040,0
+  block validate-v2 at 520,0
   block done at 1560,0
 }
 ```
 
-The modeler rewrites coordinates and preserves the rest of the workflow source.
+The modeler rewrites only layout coordinates and preserves non-layout source content. See [Modeler](./modeler.md).
+
+## Validation Split
+
+Validation is intentionally split:
+
+- `packages/go/orqcontract` validates DSL shape: syntax/package, duplicate declarations, field tags, imports, named types, receiver/cube type references, route shape, loops, layouts, and compatibility checks.
+- `apps/backend/internal/workflow` converts the contract into runtime graph metadata and validates runtime graph behavior: start/finish shape, reachable blocks, executable block semantics, graph cycles, payload schemas, context mutation, timers, gateways, and runtime validation issues.
+
+`.orq` parsing/validation/generation changes should include focused tests, then `task generate`.
+
+## Go Generation
+
+Contracts that generate Go code declare:
+
+```orq
+option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1"
+```
+
+`orqc generate` writes:
+
+- native Go types, receiver interfaces, cube interfaces, client/server helpers, gRPC bridge helpers, and embedded source;
+- `rpc/contract.proto`;
+- `rpc/contract.pb.go`;
+- `rpc/contract_grpc.pb.go`;
+- `rpc/contract.pb.gw.go`;
+- `rpc/contract.gateway.yaml`;
+- `rpc/contract.swagger.json`.
+
+Generated receiver servers expose JSON routes such as `POST /receivers/create-order-receiver`, unary gRPC methods, grpc-gateway routes using the same receiver paths, and Swagger JSON via the generated helper.
+
+See [Go And Generation](../docs/agents/go-and-generation.md).
 
 ## Contract Evolution
 
-Published workflows are immutable runtime snapshots identified by the deployed git commit hash. A request stores the workflow commit it was created on, and runtime advancement uses that pinned snapshot for service dispatch, receive messages, gateways, and terminal blocks.
+Published workflows are immutable runtime snapshots. The internal pin is `workflowSnapshotId`; `commitHash` and `shortCommitHash` are display/source metadata. A request stores both and advances with its pinned snapshot even after new deployments.
 
-This means adding a cube, moving cubes, changing edges, or changing receive topics affects only new requests created after the updated contract is published. Existing active requests continue on their original graph and can finish without being silently moved to the new pipeline.
-
-Changing a workflow requires a new deployment through `orqflow deploy` or `POST /api/v1/deployments`. There is no file watcher; new requests use the active deployed workflow snapshot, while old requests keep their stored `workflowCommitHash`.
-
-Compatibility rules:
-
-- Layout coordinates are presentation-only and can change freely.
-- Step names become stable block IDs; do not reuse an existing step name for a different business meaning.
-- Additive graph changes are safe for future requests because old requests stay pinned.
-- Existing fields, enum values, receivers, cubes, and step names should remain stable unless you intentionally create a new contract line.
-- Moving an existing active request to a newer graph should be an explicit migration with a dry-run/preflight, not automatic publish behavior.
-
-## Backward Compatibility Policy
-
-The stable compatibility point is the generated topic: receiver names generate `receivers/<topic>` routes, and cube names generate service dispatch topics. Do not change an existing topic's payload contract in place.
+Changing a workflow requires a new deployment through `orqflow deploy` or `POST /api/v1/deployments`. New requests use the active deployed snapshot; old requests continue on their stored snapshot.
 
 Safe changes:
 
 - Move layout blocks.
 - Add new fields with new positive tags.
-- Add new enum values with new numbers.
-- Add new receivers, cubes, flows, and graph branches.
+- Add enum values with new numbers.
+- Add receivers, cubes, flows, and graph branches.
 - Remove a deprecated cube or receiver from the active flow while keeping its declaration and backend handler.
 
 Breaking changes that require a new V2 declaration:
@@ -220,37 +242,8 @@ Breaking changes that require a new V2 declaration:
 - Change cube `input` or `output`.
 - Change receiver `accepts` or `returns`.
 - Delete or rename a cube, receiver, topic, flow, or flow step that may be used by published snapshots.
-- Delete or change a field tag, field type, field repeated marker, or enum number.
+- Delete or change a field tag, field type, repeated marker, or enum number.
 
-Use `@deprecated(reason="Use ...V2")` on old declarations and create a new declaration for the changed API:
+Use `@deprecated(reason="Use ...V2")` on old declarations and keep backend handlers until `/api/v1/operator/topics` reports `safeToRemove: true`.
 
-```orq
-receiver ApproveOrderReceiver {
-  @deprecated(reason="Use ApproveOrderReceiverV2")
-  accepts ApproveOrder
-  returns OrderCreated
-}
-
-receiver ApproveOrderReceiverV2 {
-  accepts ApproveOrderV2
-}
-
-cube ValidateOrder {
-  @deprecated(reason="Use ValidateOrderV2")
-  input CreateOrder
-  output CreateOrder
-
-  error CustomerNotFound
-  on_error CustomerNotFound -> reject_order
-}
-
-cube ValidateOrderV2 {
-  input CreateOrder
-  output CreateOrder
-
-  error CustomerNotFound
-  on_error CustomerNotFound -> reject_order
-}
-```
-
-Old requests execute against their pinned DB workflow snapshot and can still wait on old topics. New requests use the active graph. Keep deprecated declarations and backend handlers until `/api/v1/operator/topics` reports `safeToRemove: true` for the old topic.
+See [Runtime and Storage](./runtime-storage.md) for snapshot lifecycle and request pinning.

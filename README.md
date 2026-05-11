@@ -1,6 +1,24 @@
 # OrqFlow
 
-OrqFlow is a local-first workflow orchestration monorepo. It contains a Go runtime, a React operator/modeler UI, a language-independent `.orq` contract parser, and generated Go integration code.
+OrqFlow is a local-first workflow runtime for `.orq` contracts. It combines a Go compiler/generator, a Postgres-backed runtime, an operator console, a local layout modeler, and CLI tools for validating, generating, serving, and deploying workflows.
+
+## What OrqFlow Is
+
+An `.orq` file is the durable contract for a workflow system: domain types, receivers, service cubes, flow graph, retry/error policy, and modeler layout. OrqFlow compiles that contract into generated Go integration code and runtime graph metadata, then runs requests against explicitly deployed workflow snapshots.
+
+The runtime starts without an active workflow, waits for a deployment event, and pins every request to the workflow snapshot that was active when the request was created.
+
+## Current Architecture
+
+- `.orq` contract: parsed and validated by `packages/go/orqcontract`.
+- Compiler/generator: `cmd/orqc` and `packages/go/orqgen` generate native Go types, JSON HTTP helpers, protobuf/gRPC, grpc-gateway, and Swagger artifacts.
+- Runtime: `apps/backend/internal/runtime` advances requests, handles service dispatch, receive messages, timers, retries, incidents, operator actions, and teleport.
+- Postgres storage: migrations and SQLC queries under `apps/backend/db` persist requests, events, workflow snapshots, runtime state, and deployment audit rows.
+- Operator console: `apps/web` renders the active graph, request tokens, request search/details, runtime stream, logs, topics, create-request controls, and operator actions.
+- Modeler: `orqflow modeler` runs a separate local-only server that edits `.orq` layout blocks on disk.
+- CLI: `orqflow` serves/deploys/models/validates runtime workflows, `orqc` validates/generates contracts, and `orqlsp` powers editor support.
+
+See [Monorepo / Architecture](./wiki/monorepo.md) and [Runtime and Storage](./wiki/runtime-storage.md) for package and persistence details.
 
 ## Quick Start
 
@@ -8,96 +26,70 @@ OrqFlow is a local-first workflow orchestration monorepo. It contains a Go runti
 task setup
 task generate
 task build
+task check
 task example APPROVE=y
+task demo
+task stop
 ```
 
-`task setup` installs the JS workspace dependencies. `task generate` should be run before local development on a fresh checkout and after changing SQL, `.orq` contracts, or generator inputs; generated files are committed. Go is built directly through the root `Taskfile.yml`; there is no backend npm package.
+`task setup` installs the JS workspace dependencies for `apps/web`. Go packages are built directly by the root `Taskfile.yml`; backend code is not a JavaScript workspace package.
+
+`task generate` refreshes SQLC output, Go generate outputs, and the committed example contract artifacts. Run it after changing SQL queries/migrations, `.orq` parsing/validation/generation, or `examples/orders-mini/workflow.orq`.
+
+`task example APPROVE=y` creates local `.env` and `.orqflow` state, stops stale local processes, starts the runtime, deploys the current local `examples/orders-mini/workflow.orq` through `orqflow deploy --local`, starts the receiver backend, and starts the web UI. After it is running, `task demo` drives the live API and operator flow. Use `task stop` to stop local processes.
+
+## Runtime Model
+
+- `orqflow serve` bootstraps the runtime store and HTTP API, then starts the background runner.
+- A fresh runtime has no active workflow. `/readyz` can report `awaiting_workflow`, and request creation fails until deployment.
+- Workflows activate only through `orqflow deploy` or `POST /api/v1/deployments`.
+- Workflow source is not loaded from a local env var or startup file.
+- New requests use the active snapshot at creation time.
+- Existing requests advance with their stored `workflowSnapshotId`, so later deployments do not silently move in-flight work to a new graph.
+
+## Identity Model
+
+OrqFlow keeps two related identifiers:
+
+- `snapshotId`: internal runtime identity and request pin. It is derived from the source graph hash and stored on requests as `workflowSnapshotId`.
+- `commitHash` / `shortCommitHash`: user-facing deployment/source identity shown by the CLI, API, and operator UI.
+
+Git deployments use the real commit hash from the deployed repository. Local deployments use `local:<hash>` from the posted file content. Multi-file resolved contracts can use `graph:<hash>` when the source graph, not one git commit, is the best display identity. Short hashes keep the prefix and first eight hash characters, for example `local:abcd1234`.
+
+## Verification Matrix
+
+- Fast tests: `task test`
+- DB-backed e2e tests: `task test:e2e`
+- Lint/type checks: `task lint`
+- Full quality gate: `task check`
+- Full build: `task build`
+- Live example: `task clean APPROVE=y`, `task example APPROVE=y`, `task demo`, `task stop`, `task clean APPROVE=y`
 
 ## Required Dependencies
 
 - Go 1.26.1 or newer, matching `go.mod`.
 - Node.js with Corepack or a local pnpm install.
 - pnpm 10.17.0, matching the root `packageManager` field.
-- go-task 3.x, exposed as the `task` command.
+- go-task 3.x, exposed as `task`.
 - sqlc for generated Postgres query code.
 - Docker with Compose support for local Postgres.
 - golangci-lint for `task lint` and `task check`.
 - gofumpt and gci for Go formatting through `task fmt`.
 - protoc plus `protoc-gen-go`, `protoc-gen-go-grpc`, `protoc-gen-grpc-gateway`, and `protoc-gen-openapiv2` for generated contract transports.
-- git, bash, sort, xargs, sha256sum, mkdir, cp, and rm for the root Taskfile build/cache/cleanup commands.
+- git, bash, sort, xargs, sha256sum, mkdir, cp, and rm for Taskfile build/cache/cleanup commands.
 - lsof or fuser, plus pgrep on Linux, for `task stop` process discovery.
-
-The web formatter, linter, type checker, test runner, and dev server are workspace dependencies installed by `task setup`: Prettier, ESLint, TypeScript, Vitest, Vite, Tailwind/PostCSS tooling, and npm-run-all2.
-
-## Commands
-
-Use the root `Taskfile.yml` as the command source of truth:
-
-```bash
-task build              # generate contracts and build Go + web
-task check              # run task test and task lint
-task test               # generate, Go tests, web tests
-task lint               # cached sqlc, contracts, Go, and web lint/type-check
-task fmt                # format Go and web files
-task generate           # generate sqlc, go generate outputs, and example code
-task dev                # web dev server
-task serve              # runtime API, starts without workflow until deploy
-task deploy             # deploy a committed .orq workflow to a running runtime
-task modeler            # local workflow layout editor
-task validate           # validate the example workflow, or WORKFLOW=path/to/file.orq
-task clean APPROVE=y    # remove local runtime/Postgres volume/build artifacts
-task example APPROVE=y  # recreate and run the bundled example
-task demo               # drive runtime and operator flows
-task stop               # stop local OrqFlow processes (alias: task kill)
-```
-
-Run `task` or `task --list` for the curated command list.
-
-## Repository Layout
-
-- `cmd/orqflow`: runtime CLI entrypoint.
-- `cmd/orqc`: `.orq` contract compiler entrypoint.
-- `apps/backend`: Go runtime, HTTP API, persistence, validation, modeler server.
-- `apps/web`: React operator console and local modeler UI.
-- `packages/go/orqcontract`: `.orq` AST, parser, validator, compatibility checks.
-- `packages/go/orqgen`: generated Go SDK/server/types output.
-- `packages/go/orqlsp`: `.orq` language server used by editor integrations.
-- `editors`: VS Code editor integration for `.orq` files.
-- `examples/orders-mini`: self-contained example workflow, generated SDK, and receiver backend.
-- `wiki`: compact technical documentation only.
-
-## Example
-
-The committed example lives in `examples/orders-mini`:
-
-- Workflow contract: `examples/orders-mini/workflow.orq`
-- Generated Go code: `examples/orders-mini/gen/ordersv1`
-- Generated gRPC, HTTP gateway, and Swagger artifacts: `examples/orders-mini/gen/ordersv1/rpc`
-- Receiver backend: `examples/orders-mini/backend.go`
-- API demo driver: `examples/orders-mini/cmd/run-demo`
-
-Regenerate it with `task generate`, `task build`, or `task example APPROVE=y`.
-`task example` stops stale local example processes, starts the runtime without an active workflow, then deploys the current local example contract through `orqflow deploy --local examples/orders-mini/workflow.orq`. After the example is running, `task demo` covers the runtime/operator flow.
-
-## Deployment
-
-`orqflow serve` starts without loading any local `.orq` file. A workflow becomes active only through `orqflow deploy` or `POST /api/v1/deployments`.
-
-```bash
-ORQFLOW_URL=https://orqflow.example.com \
-ORQFLOW_TOKEN=$ORQFLOW_DEPLOY_TOKEN \
-orqflow deploy path/to/workflow.orq
-```
-
-By default, `orqflow deploy` reads git remote, current commit hash, branch metadata, actor, and CI metadata from the current repository. The server fetches the committed `.orq` file from the git remote, validates it, stores a workflow snapshot, and activates it. For local examples, `orqflow deploy --local path/to/workflow.orq` posts the current file content without requiring a clean git commit. Different runtime environments are separate OrqFlow URLs/tokens; the deployment payload has no environment field.
-
-## Local Runtime Files
-
-`task init` creates local `.env` without overwriting edited files. Local Postgres data is stored in the Compose `postgres-data` volume; use `task clean APPROVE=y` when you want to recreate local runtime state from scratch. Run `task generate` after cloning and after changing generator inputs.
 
 ## Documentation
 
-Start with `wiki/Home.md`. The wiki intentionally contains only technical setup, structure, command, DSL, API, modeler, and example documentation.
+- [Getting Started](./wiki/getting-started.md)
+- [Commands](./wiki/commands.md)
+- [Configuration](./wiki/configuration.md)
+- [Runtime API](./wiki/api.md)
+- [Contract DSL](./wiki/contract-dsl.md)
+- [Examples](./wiki/examples.md)
+- [Modeler](./wiki/modeler.md)
+- [Monorepo / Architecture](./wiki/monorepo.md)
+- [Runtime and Storage](./wiki/runtime-storage.md)
 
 ## License
 

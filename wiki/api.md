@@ -1,19 +1,21 @@
 # Runtime API
 
-The runtime exposes operator and request endpoints from `apps/backend/internal/httpapi`.
+The runtime API is implemented in `apps/backend/internal/httpapi`. It exposes health probes, workflow reads, deployments, request operations, operator views/actions, and generated OpenAPI for the active workflow.
 
-## Operator API
+## System Routes
 
-- `GET /api/v1/operator/runtime`: runtime summary, workflow definition, validation issues, recent events.
-- `GET /api/v1/operator/topics`: receiver/cube topic usage, deprecation metadata, pinned active request counts, and `safeToRemove`.
-- `GET /api/v1/operator/requests`: request list.
-- `GET /api/v1/operator/requests/search`: paged request search.
-- `POST /api/v1/operator/requests/{requestId}/actions`: operator actions such as restart or cancel.
-- `POST /api/v1/operator/requests/{requestId}/teleport`: cancel current active executions and activate a target block, optionally in another workflow commit.
+- `GET /healthz`: process health probe.
+- `GET /readyz`: store/runtime readiness. A runtime can be reachable but report `awaiting_workflow` until the first deployment.
+- `GET /metrics`: Prometheus text endpoint with runtime availability.
+- `GET /api/v1/system/info`: build/system metadata.
+- `GET /api/v1/openapi.json`: generated OpenAPI for the active workflow. Returns `no_active_workflow` when no workflow is deployed.
 
-## Deployment API
+## Workflow And Deployment Routes
 
-- `POST /api/v1/deployments`: deploy a `.orq` workflow from a git remote or local inline source and activate it after validation.
+- `GET /api/v1/workflow`: active workflow snapshot, including `snapshotId`, `commitHash`, `shortCommitHash`, source metadata, definition, source contract, validation issues, and publication timestamps.
+- `POST /api/v1/deployments`: deploy and activate a workflow snapshot.
+
+Git deployment payload:
 
 ```json
 {
@@ -22,7 +24,7 @@ The runtime exposes operator and request endpoints from `apps/backend/internal/h
     "type": "git",
     "remote": "https://github.com/QaraLabs/test-backend.git",
     "commitHash": "36bdb1e0f0c1a2b3c4d5e6f708192aabbccddeeff",
-    "branch": "feature/DEV-env",
+    "branch": "main",
     "path": "workflow.orq"
   },
   "ci": {
@@ -35,17 +37,117 @@ The runtime exposes operator and request endpoints from `apps/backend/internal/h
 }
 ```
 
-The payload has no environment field. Each OrqFlow URL/token pair is its own runtime instance.
+Local deployment payload:
 
-## Request API
+```json
+{
+  "activate": true,
+  "source": {
+    "type": "local",
+    "path": "examples/orders-mini/workflow.orq",
+    "content": "syntax = \"orq/v1\"\n..."
+  },
+  "actor": "romanv"
+}
+```
 
-- `POST /api/v1/requests`: create a request from the workflow entry payload.
-- `GET /api/v1/requests/{requestId}`: request details.
-- `POST /api/v1/requests/{requestId}/executions/{executionId}/messages/{topic}`: deliver a waiting message.
+When `ORQFLOW_DEPLOY_TOKEN` is set, deployment requires `Authorization: Bearer <token>`. The server clears inline `content` from the deployment audit response.
+
+## Request Routes
+
+- `POST /api/v1/requests`: create a request from the active workflow entry payload.
+- `GET /api/v1/requests`: list requests.
+- `GET /api/v1/requests/{requestId}`: request detail with recent events.
+- `POST /api/v1/requests/{requestId}/executions/{executionId}/messages/{topic}`: deliver a receive-message payload to a waiting execution.
+
+Requests include `workflowSnapshotId`, `workflowCommitHash`, `workflowShortCommitHash`, `workflowSourceRef`, `status`, `revision`, `context`, `blocks`, `activeExecutions`, optional `incident`, optional `events`, and timestamps.
+
+Receive messages accept:
+
+```json
+{
+  "payload": {
+    "approved_by": "22222222-2222-2222-2222-222222222222",
+    "approved": true,
+    "comment": "approved"
+  }
+}
+```
+
+Payload fields are merged into request context. Top-level system keys beginning with `_` are reserved.
+
+## Operator Routes
+
+- `GET /api/v1/operator/runtime`: runtime summary, active workflow definition, validation, request counts, service topics, recent events, recent logs, and create-request capability.
+- `GET /api/v1/operator/stream`: recent request events.
+- `GET /api/v1/operator/logs`: in-memory recent runtime logs.
+- `GET /api/v1/operator/topics`: receiver/cube topic usage, deprecation metadata, active/waiting counts, workflow commit hashes, and `safeToRemove`.
+- `GET /api/v1/operator/requests`: request list.
+- `POST /api/v1/operator/requests`: create a request through the operator UI when `ORQFLOW_OPERATOR_CREATE_REQUESTS=true`; otherwise returns `operator_create_disabled`.
+- `GET /api/v1/operator/requests/search`: paged request search.
+- `POST /api/v1/operator/requests/{requestId}/actions`: cancel or restart a request.
+- `POST /api/v1/operator/requests/{requestId}/teleport`: move a request to a target block, optionally on another workflow snapshot or commit.
+
+Search query parameters:
+
+- `tab`: `active`, `incidents`, or `history`.
+- `workflowCommitHash`: a concrete commit/display hash or `all`.
+- `requestSearch`: text search over request fields/context.
+- `executionSearch`: text search over execution/block fields.
+- `page`: positive page number.
+- `pageSize`: positive page size.
+
+Operator action payload:
+
+```json
+{
+  "action": "cancel",
+  "expectedRevision": 7
+}
+```
+
+Restart uses `action: "restart"` and is valid for restartable incidents. `expectedRevision` enables optimistic concurrency; mismatches return `conflict`.
+
+Teleport payload:
+
+```json
+{
+  "targetWorkflowSnapshotId": "5b7f5f4c...",
+  "targetWorkflowCommitHash": "36bdb1e0f0c1a2b3c4d5e6f708192aabbccddeeff",
+  "targetBlockId": "manual-review"
+}
+```
+
+`targetBlockId` is required. `targetWorkflowSnapshotId` wins when supplied, then `targetWorkflowCommitHash`, then the request's current pinned snapshot. Teleport cancels current active executions, updates workflow identity fields if needed, activates a new execution at the target block, and records `request_teleported`.
+
+## Standard Error Codes
+
+Errors use:
+
+```json
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "..."
+  }
+}
+```
+
+Known codes:
+
+- `internal_error`
+- `no_active_workflow`
+- `not_found`
+- `conflict`
+- `invalid_request`
+- `validation_failed`
+- `invalid_deployment`
+- `unauthorized`
+- `operator_create_disabled`
 
 ## Workflow Definition Shape
 
-`GET /api/v1/workflow` and `GET /api/v1/operator/runtime` expose the active workflow definition. Blocks are graph nodes. The old single `next` field is not the source of truth; clients should use `outgoing`.
+`GET /api/v1/workflow` and `GET /api/v1/operator/runtime` expose graph nodes as `blocks`. Clients should use `outgoing[]` edges rather than old single-next assumptions.
 
 ```json
 {
@@ -57,60 +159,15 @@ The payload has no environment field. Each OrqFlow URL/token pair is its own run
   "retry": { "maxAttempts": 3, "backoff": "1s" },
   "outgoing": [
     {
-      "id": "price->route-order",
+      "id": "price->reprice-loop",
       "from": "price",
-      "to": "route-order",
-      "annotation": "Pricing result drives routing"
+      "to": "reprice-loop",
+      "annotation": "Pricing result may request a reprice"
     }
   ]
 }
 ```
 
-Timer blocks also expose `duration`, for example `{ "kind": "timer", "duration": "1s" }`. Waiting executions and block states expose `wakeUpAt` when a retry or timer is scheduled.
+Runtime-implemented block kinds are `start`, `service`, `receive`, `task`, `exclusive_gateway`, `loop_gateway`, `timer`, `kill`, and `finish`. `parallel_gateway`, `inclusive_gateway`, `subprocess`, and `default` are renderable metadata but create restartable incidents if reached.
 
-Loop routes expose `loopRole` as `repeat` or `exit`.
-
-Known block kinds are `start`, `service`, `receive`, `task`, `exclusive_gateway`, `loop_gateway`, `parallel_gateway`, `inclusive_gateway`, `timer`, `subprocess`, `kill`, `finish`, and `default`. `start`, `service`, `receive`, `timer`, `task`, `exclusive_gateway`, `loop_gateway`, `kill`, and `finish` have runtime behavior in the current implementation. `parallel_gateway`, `inclusive_gateway`, `subprocess`, and `default` are rendered intentionally by clients, but reaching them creates a restartable incident until runtime semantics are implemented.
-
-Runtime terminal behavior:
-
-- `finish`: completes the whole request and cancels other active executions.
-- `kill`: terminates only the current token. If no active tokens remain, the request completes.
-
-## Topic Usage
-
-`GET /api/v1/operator/topics` helps decide when deprecated backend handlers can be removed:
-
-```json
-[
-  {
-    "topic": "approve-order-receiver",
-    "kind": "receiver",
-    "name": "ApproveOrderReceiver",
-    "deprecated": "Use ApproveOrderReceiverV2",
-    "activeRequests": 1,
-    "waitingRequests": 1,
-    "workflowCommitHashes": ["36bdb1e0f0c1a2b3c4d5e6f708192aabbccddeeff"],
-    "safeToRemove": false
-  }
-]
-```
-
-`safeToRemove` is `true` only when there are no non-terminal requests currently depending on that topic.
-
-## Teleport
-
-Teleport is an operator-only repair/migration primitive. Minimal payload:
-
-```json
-{
-  "targetWorkflowCommitHash": "36bdb1e0f0c1a2b3c4d5e6f708192aabbccddeeff",
-  "targetBlockId": "manual-review"
-}
-```
-
-`targetBlockId` is required. If `targetWorkflowCommitHash` is omitted, the request stays on its current pinned commit. The runtime cancels current active executions, switches the request to the target workflow commit when provided, creates a new active execution at the target block, and records `request_teleported`.
-
-## Modeler API
-
-The modeler command exposes local-only endpoints under `/api/v1/modeler/*`. These endpoints edit the workflow source file and are not part of `serve` runtime editing.
+See [Runtime and Storage](./runtime-storage.md) for snapshot pinning and [Examples](./examples.md) for a live API driver.
