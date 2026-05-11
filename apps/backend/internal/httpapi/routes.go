@@ -17,9 +17,11 @@ const (
 	routeOperatorRequestActions  = routeOperatorRequests + "/{requestId}/actions"
 	routeOperatorRequestTeleport = routeOperatorRequests + "/{requestId}/teleport"
 	routeOperatorRuntime         = "/api/v1/operator/runtime"
+	routeOperatorRuntimeQueue    = "/api/v1/operator/runtime/queue"
 	routeOperatorStream          = "/api/v1/operator/stream"
 	routeOperatorLogs            = "/api/v1/operator/logs"
 	routeOperatorTopics          = "/api/v1/operator/topics"
+	routeOperatorWorkers         = "/api/v1/operator/workers"
 )
 
 const (

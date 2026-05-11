@@ -33,6 +33,34 @@ CREATE TABLE IF NOT EXISTS request_events (
   occurred_at TIMESTAMP NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS workflow_executions (
+  execution_id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL,
+  workflow_snapshot_id TEXT NOT NULL,
+  block_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  run_at TIMESTAMPTZ NOT NULL,
+  waiting_topic TEXT,
+  lease_owner TEXT,
+  lease_expires_at TIMESTAMPTZ,
+  attempt INTEGER NOT NULL DEFAULT 0,
+  idempotency_key TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS service_call_results (
+  idempotency_key TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL,
+  execution_id TEXT NOT NULL,
+  block_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  response JSONB,
+  error TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS workflow_snapshots (
   snapshot_id TEXT PRIMARY KEY,
   commit_hash TEXT NOT NULL,
@@ -73,5 +101,16 @@ CREATE INDEX IF NOT EXISTS idx_requests_updated_at ON requests(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_requests_active_updated_at ON requests(updated_at DESC) WHERE status NOT IN ('completed', 'failed');
 CREATE INDEX IF NOT EXISTS idx_request_events_request_id_occurred_at ON request_events(request_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_request_events_occurred_at ON request_events(occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_ready ON workflow_executions(run_at, created_at) WHERE status = 'ready';
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_expired_leases ON workflow_executions(lease_expires_at) WHERE status = 'leased';
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_request ON workflow_executions(request_id);
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_waiting_topic ON workflow_executions(waiting_topic, updated_at) WHERE status = 'waiting';
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_commit_hash ON workflow_snapshots(commit_hash, published_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_source_graph_hash_revision ON workflow_snapshots(source_graph_hash, revision DESC);
+
+ALTER TABLE workflow_executions SET (
+  autovacuum_vacuum_scale_factor = 0.02,
+  autovacuum_analyze_scale_factor = 0.02,
+  autovacuum_vacuum_threshold = 1000,
+  autovacuum_analyze_threshold = 1000
+);

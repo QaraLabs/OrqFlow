@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +94,34 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	}
 	if loaded.Context["customer_id"] != "customer-1" || loaded.Metadata["source"] != "test" {
 		t.Fatalf("unexpected loaded request: %+v", loaded)
+	}
+	claimed, err := store.ClaimReadyExecutions(ctx, "worker-a", 1, now.Add(time.Minute), now)
+	if err != nil || len(claimed) != 1 || claimed[0].ExecutionID != "exec-1" || claimed[0].Status != workflow.WorkflowExecutionStatusLeased || claimed[0].LeaseOwner != "worker-a" {
+		t.Fatalf("unexpected claimed execution: executions=%+v err=%v", claimed, err)
+	}
+	claimedAgain, err := store.ClaimReadyExecutions(ctx, "worker-b", 1, now.Add(time.Minute), now)
+	if err != nil || len(claimedAgain) != 0 {
+		t.Fatalf("active lease should block duplicate claim: executions=%+v err=%v", claimedAgain, err)
+	}
+	result, inserted, err := store.ReserveServiceCall(ctx, workflow.ServiceCallResult{
+		IdempotencyKey: "req-1:exec-1:start",
+		RequestID:      "req-1",
+		ExecutionID:    "exec-1",
+		BlockID:        "start",
+		Status:         workflow.ServiceCallStatusInFlight,
+		Response:       map[string]any{},
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	})
+	if err != nil || !inserted || result.Status != workflow.ServiceCallStatusInFlight {
+		t.Fatalf("unexpected reserved service call: result=%+v inserted=%v err=%v", result, inserted, err)
+	}
+	if err := store.CompleteServiceCall(ctx, workflow.ServiceCallResult{IdempotencyKey: "req-1:exec-1:start", Status: workflow.ServiceCallStatusCompleted, Response: map[string]any{"ok": true}, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	result, inserted, err = store.ReserveServiceCall(ctx, workflow.ServiceCallResult{IdempotencyKey: "req-1:exec-1:start", Status: workflow.ServiceCallStatusInFlight, CreatedAt: now, UpdatedAt: now})
+	if err != nil || inserted || result.Status != workflow.ServiceCallStatusCompleted || result.Response["ok"] != true {
+		t.Fatalf("expected completed service call reuse: result=%+v inserted=%v err=%v", result, inserted, err)
 	}
 	request.Status = workflow.RequestStatusCompleted
 	request.Revision = 2
@@ -204,7 +233,7 @@ func TestPostgresStoreCreatesQueryIndexes(t *testing.T) {
 SELECT indexname
 FROM pg_indexes
 WHERE schemaname = current_schema()
-  AND tablename IN ('requests', 'request_events', 'workflow_snapshots', 'workflow_deployments')
+  AND tablename IN ('requests', 'request_events', 'workflow_executions', 'service_call_results', 'workflow_snapshots', 'workflow_deployments')
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +257,10 @@ WHERE schemaname = current_schema()
 		"idx_requests_active_updated_at",
 		"idx_request_events_request_id_occurred_at",
 		"idx_request_events_occurred_at",
+		"idx_workflow_executions_ready",
+		"idx_workflow_executions_expired_leases",
+		"idx_workflow_executions_request",
+		"idx_workflow_executions_waiting_topic",
 		"idx_workflow_snapshots_commit_hash",
 		"idx_workflow_snapshots_source_graph_hash_revision",
 	} {
@@ -244,6 +277,110 @@ WHERE schemaname = current_schema()
 		if indexes[name] {
 			t.Fatalf("migration should not create unreferenced index %s", name)
 		}
+	}
+}
+
+func TestPostgresWorkflowExecutionIndexesSupportHotPathQueries(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, postgresTestConfig(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	if _, err := store.pool.Exec(ctx, `
+INSERT INTO workflow_executions (
+  execution_id,
+  request_id,
+  workflow_snapshot_id,
+  block_id,
+  status,
+  run_at,
+  waiting_topic,
+  lease_owner,
+  lease_expires_at,
+  attempt,
+  idempotency_key,
+  created_at,
+  updated_at
+)
+SELECT 'completed-' || g, 'request-' || g, 'snapshot-1', 'done', 'completed', now(), NULL::text, NULL::text, NULL::timestamptz, 0, 'completed-' || g, now(), now()
+FROM generate_series(1, 3000) AS g
+UNION ALL
+SELECT 'ready-' || g, 'ready-request-' || g, 'snapshot-1', 'start', 'ready', now() - interval '1 second', NULL::text, NULL::text, NULL::timestamptz, 0, 'ready-' || g, now() - interval '1 second', now()
+FROM generate_series(1, 100) AS g
+UNION ALL
+SELECT 'leased-' || g, 'leased-request-' || g, 'snapshot-1', 'start', 'leased', now() - interval '1 second', NULL::text, 'worker-old', now() - interval '1 second', 1, 'leased-' || g, now() - interval '1 second', now()
+FROM generate_series(1, 100) AS g
+UNION ALL
+SELECT 'waiting-' || g, 'waiting-request-' || g, 'snapshot-1', 'approval', 'waiting', now(), 'approval-received', NULL::text, NULL::timestamptz, 0, 'waiting-' || g, now(), now()
+FROM generate_series(1, 100) AS g
+`); err != nil {
+		t.Fatal(err)
+	}
+
+	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_ready", `
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT execution_id
+FROM workflow_executions
+WHERE status = 'ready'
+  AND run_at <= now()
+ORDER BY run_at, created_at
+LIMIT 10
+FOR UPDATE SKIP LOCKED
+`)
+	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_expired_leases", `
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT execution_id
+FROM workflow_executions
+WHERE status = 'leased'
+  AND lease_expires_at < now()
+LIMIT 10
+FOR UPDATE SKIP LOCKED
+`)
+	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_waiting_topic", `
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT execution_id
+FROM workflow_executions
+WHERE status = 'waiting'
+  AND waiting_topic = 'approval-received'
+ORDER BY updated_at
+LIMIT 10
+`)
+	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_request", `
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT execution_id
+FROM workflow_executions
+WHERE request_id = 'ready-request-1'
+ORDER BY created_at
+`)
+}
+
+func assertExplainUsesIndex(t *testing.T, ctx context.Context, store *Store, indexName, query string) {
+	t.Helper()
+	rows, err := store.pool.Query(ctx, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	planLines := []string{}
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		planLines = append(planLines, line)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Join(planLines, "\n")
+	if !strings.Contains(plan, indexName) {
+		t.Fatalf("expected plan to use %s, got:\n%s", indexName, plan)
 	}
 }
 

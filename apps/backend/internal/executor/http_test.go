@@ -14,10 +14,12 @@ import (
 
 func TestHTTPServiceExecutorDispatchesServiceTask(t *testing.T) {
 	var got map[string]any
+	var gotIdempotencyKey string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/services/price-order" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
+		gotIdempotencyKey = r.Header.Get("Idempotency-Key")
 		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
 			t.Fatal(err)
 		}
@@ -32,6 +34,9 @@ func TestHTTPServiceExecutorDispatchesServiceTask(t *testing.T) {
 	}
 	if got["requestId"] != "req-1" || got["executionId"] != "exec-1" || output["total"] != "100.00" {
 		t.Fatalf("unexpected dispatch got=%+v output=%+v", got, output)
+	}
+	if gotIdempotencyKey != "req-1:exec-1:price" {
+		t.Fatalf("unexpected idempotency key %q", gotIdempotencyKey)
 	}
 }
 

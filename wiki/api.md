@@ -79,6 +79,8 @@ Payload fields are merged into request context. Top-level system keys beginning 
 ## Operator Routes
 
 - `GET /api/v1/operator/runtime`: runtime summary, active workflow definition, validation, request counts, service topics, recent events, recent logs, and create-request capability.
+- `GET /api/v1/operator/runtime/queue`: execution queue summary grouped by status, including counts and oldest/next lease timestamps.
+- `GET /api/v1/operator/workers`: worker lease summary grouped by worker id.
 - `GET /api/v1/operator/stream`: recent request events.
 - `GET /api/v1/operator/logs`: in-memory recent runtime logs.
 - `GET /api/v1/operator/topics`: receiver/cube topic usage, deprecation metadata, active/waiting counts, workflow commit hashes, and `safeToRemove`.
@@ -119,6 +121,38 @@ Teleport payload:
 ```
 
 `targetBlockId` is required. `targetWorkflowSnapshotId` wins when supplied, then `targetWorkflowCommitHash`, then the request's current pinned snapshot. Teleport cancels current active executions, updates workflow identity fields if needed, activates a new execution at the target block, and records `request_teleported`.
+
+Queue summary response:
+
+```json
+{
+  "statuses": [
+    {
+      "status": "ready",
+      "count": 12,
+      "oldestRunAt": "2026-05-11T08:00:00Z"
+    },
+    {
+      "status": "leased",
+      "count": 3,
+      "nextLeaseExpiry": "2026-05-11T08:00:30Z"
+    }
+  ]
+}
+```
+
+Worker summary response:
+
+```json
+[
+  {
+    "workerId": "worker-a",
+    "leasedCount": 3,
+    "lastSeenAt": "2026-05-11T08:00:01Z",
+    "nextLeaseExpiry": "2026-05-11T08:00:30Z"
+  }
+]
+```
 
 ## Standard Error Codes
 
@@ -169,5 +203,18 @@ Known codes:
 ```
 
 Runtime-implemented block kinds are `start`, `service`, `receive`, `task`, `exclusive_gateway`, `loop_gateway`, `timer`, `kill`, and `finish`. `parallel_gateway`, `inclusive_gateway`, `subprocess`, and `default` are renderable metadata but create restartable incidents if reached.
+
+## Service Task Dispatch
+
+Service cubes are executed through `POST {ORQFLOW_BACKEND_URL}/services/{topic}`. The runtime sends:
+
+- `requestId`
+- `executionId`
+- `blockId`
+- `topic`
+- `context`
+- `input`
+
+The request includes `X-Request-ID` and `Idempotency-Key`. The idempotency key is `requestId:executionId:blockId`; service handlers should use it to deduplicate durable side effects.
 
 See [Runtime and Storage](./runtime-storage.md) for snapshot pinning and [Examples](./examples.md) for a live API driver.

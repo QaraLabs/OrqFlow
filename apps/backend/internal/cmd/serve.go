@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -20,11 +21,17 @@ const (
 )
 
 func newServeCommand() *cobra.Command {
-	return &cobra.Command{
+	var role string
+	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the backend runtime",
 		Args:  cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
+			if role != "" {
+				if err := os.Setenv("ORQFLOW_ROLE", role); err != nil {
+					return err
+				}
+			}
 			cfg, err := config.Load()
 			if err != nil {
 				return err
@@ -46,6 +53,8 @@ func newServeCommand() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&role, "role", "", "runtime role: all, api, or worker")
+	return cmd
 }
 
 func waitForRuntime(ctx context.Context, build func(context.Context) (*app.Runtime, error), timeout, interval time.Duration) (*app.Runtime, error) {

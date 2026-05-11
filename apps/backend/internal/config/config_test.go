@@ -26,7 +26,15 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	t.Setenv("ORQFLOW_BACKEND_URL", "https://backend.example.com")
 	t.Setenv("ORQFLOW_DEPLOY_TOKEN", "secret")
 	t.Setenv("ORQFLOW_LOG_LEVEL", "debug")
+	t.Setenv("ORQFLOW_ROLE", "worker")
 	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "25ms")
+	t.Setenv("ORQFLOW_WORKER_ID", "worker-a")
+	t.Setenv("ORQFLOW_WORKER_BATCH_SIZE", "64")
+	t.Setenv("ORQFLOW_WORKER_CONCURRENCY", "8")
+	t.Setenv("ORQFLOW_WORKER_LEASE_TTL", "45s")
+	t.Setenv("ORQFLOW_WORKER_IDLE_POLL_INTERVAL", "750ms")
+	t.Setenv("ORQFLOW_WORKER_BUSY_POLL_INTERVAL", "50ms")
+	t.Setenv("ORQFLOW_DB_MAX_CONNS", "12")
 	t.Setenv("ORQFLOW_OPERATOR_CREATE_REQUESTS", "true")
 
 	cfg, err := Load()
@@ -36,7 +44,10 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	if cfg.ProjectRoot != dir {
 		t.Fatalf("unexpected paths: %+v", cfg)
 	}
-	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.BackendURL != "https://backend.example.com" || cfg.DeployToken != "secret" || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
+	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.BackendURL != "https://backend.example.com" || cfg.DeployToken != "secret" || cfg.Role != "worker" || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
+		t.Fatalf("unexpected loaded config: %+v", cfg)
+	}
+	if cfg.WorkerID != "worker-a" || cfg.WorkerBatchSize != 64 || cfg.WorkerConcurrency != 8 || cfg.WorkerLeaseTTL != 45*time.Second || cfg.WorkerIdlePollInterval != 750*time.Millisecond || cfg.WorkerBusyPollInterval != 50*time.Millisecond || cfg.DBMaxConns != 12 {
 		t.Fatalf("unexpected loaded config: %+v", cfg)
 	}
 }
@@ -58,6 +69,23 @@ func TestValidateRejectsRequiredFields(t *testing.T) {
 		"backend_url":  {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if err := cfg.Validate(); err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+}
+
+func TestValidateRejectsInvalidRoleAndWorkerSettings(t *testing.T) {
+	base := Config{DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400", BackendURL: "https://backend.example.com", Role: "all", WorkerBatchSize: 1, WorkerConcurrency: 1}
+	for name, mutate := range map[string]func(*Config){
+		"role":        func(cfg *Config) { cfg.Role = "bad" },
+		"batch":       func(cfg *Config) { cfg.WorkerBatchSize = 0 },
+		"concurrency": func(cfg *Config) { cfg.WorkerConcurrency = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := base
+			mutate(&cfg)
 			if err := cfg.Validate(); err == nil {
 				t.Fatal("expected validation error")
 			}

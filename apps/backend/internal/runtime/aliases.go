@@ -16,8 +16,14 @@ type (
 	CreateDeploymentInput     = workflow.CreateDeploymentInput
 	Request                   = workflow.Request
 	RequestEvent              = workflow.RequestEvent
+	RequestStatus             = workflow.RequestStatus
 	RuntimeStatus             = workflow.RuntimeStatus
+	RuntimeQueueSummary       = workflow.RuntimeQueueSummary
+	RuntimeQueueStatus        = workflow.RuntimeQueueStatus
 	RuntimeSummary            = workflow.RuntimeSummary
+	RuntimeWorkerSummary      = workflow.RuntimeWorkerSummary
+	ServiceCallResult         = workflow.ServiceCallResult
+	ServiceCallStatus         = workflow.ServiceCallStatus
 	SourceMetadata            = workflow.SourceMetadata
 	TeleportInput             = workflow.TeleportInput
 	TopicUsage                = workflow.TopicUsage
@@ -26,6 +32,8 @@ type (
 	WorkflowDeployment        = workflow.WorkflowDeployment
 	WorkflowDeploymentStatus  = workflow.WorkflowDeploymentStatus
 	WorkflowDefinition        = workflow.WorkflowDefinition
+	WorkflowExecution         = workflow.WorkflowExecution
+	WorkflowExecutionStatus   = workflow.WorkflowExecutionStatus
 	WorkflowSnapshot          = workflow.WorkflowSnapshot
 	WorkflowSnapshotLifecycle = workflow.WorkflowSnapshotLifecycle
 )
@@ -56,8 +64,17 @@ const (
 	RequestStatusCompleted            = workflow.RequestStatusCompleted
 	RequestStatusFailed               = workflow.RequestStatusFailed
 	RequestStatusIncidentRestartable  = workflow.RequestStatusIncidentRestartable
+	ServiceCallStatusCompleted        = workflow.ServiceCallStatusCompleted
+	ServiceCallStatusFailed           = workflow.ServiceCallStatusFailed
+	ServiceCallStatusInFlight         = workflow.ServiceCallStatusInFlight
 	WorkflowDeploymentStatusActive    = workflow.WorkflowDeploymentStatusActive
 	WorkflowDeploymentStatusUnchanged = workflow.WorkflowDeploymentStatusUnchanged
+	WorkflowExecutionStatusCancelled  = workflow.WorkflowExecutionStatusCancelled
+	WorkflowExecutionStatusCompleted  = workflow.WorkflowExecutionStatusCompleted
+	WorkflowExecutionStatusIncident   = workflow.WorkflowExecutionStatusIncident
+	WorkflowExecutionStatusLeased     = workflow.WorkflowExecutionStatusLeased
+	WorkflowExecutionStatusReady      = workflow.WorkflowExecutionStatusReady
+	WorkflowExecutionStatusWaiting    = workflow.WorkflowExecutionStatusWaiting
 	WorkflowSnapshotLifecycleActive   = workflow.WorkflowSnapshotLifecycleActive
 )
 

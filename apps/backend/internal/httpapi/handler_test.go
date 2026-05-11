@@ -205,6 +205,8 @@ func TestHandlerOperatorReadEndpoints(t *testing.T) {
 		{http.MethodGet, "/api/v1/system/info", "goVersion"},
 		{http.MethodGet, "/api/v1/operator/requests", `"requestId":"req-1"`},
 		{http.MethodGet, "/api/v1/operator/runtime", `"activeRequests"`},
+		{http.MethodGet, "/api/v1/operator/runtime/queue", `"status":"ready"`},
+		{http.MethodGet, "/api/v1/operator/workers", `"workerId":"worker-a"`},
 		{http.MethodGet, "/api/v1/operator/stream", `"eventId":"event-1"`},
 		{http.MethodGet, "/api/v1/operator/logs", `"message":"ok"`},
 		{http.MethodGet, "/api/v1/operator/topics", `"topic":"validate-order"`},
@@ -276,6 +278,8 @@ func TestHandlerMethodGuardsAndNotFoundRoutes(t *testing.T) {
 		{http.MethodPatch, "/api/v1/operator/requests", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/operator/requests/search", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/operator/runtime", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/operator/runtime/queue", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/operator/workers", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/operator/stream", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/operator/logs", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/operator/topics", http.StatusMethodNotAllowed},
@@ -595,6 +599,14 @@ func (s *fakeService) ListRequests(context.Context, bool) ([]workflow.Request, e
 
 func (s *fakeService) RuntimeSummary(context.Context) (workflow.RuntimeSummary, error) {
 	return workflow.RuntimeSummary{WorkflowStatus: s.workflowStatus, RecentEvents: []workflow.RequestEvent{{EventID: "event-1"}}, WorkflowDefinition: s.version.Definition}, s.err
+}
+
+func (s *fakeService) RuntimeQueue(context.Context) (workflow.RuntimeQueueSummary, error) {
+	return workflow.RuntimeQueueSummary{Statuses: []workflow.RuntimeQueueStatus{{Status: workflow.WorkflowExecutionStatusReady, Count: 2}}}, s.err
+}
+
+func (s *fakeService) RuntimeWorkers(context.Context) ([]workflow.RuntimeWorkerSummary, error) {
+	return []workflow.RuntimeWorkerSummary{{WorkerID: "worker-a", LeasedCount: 1, LastSeenAt: time.Now().UTC()}}, s.err
 }
 
 func (s *fakeService) RecentLogs() []workflow.LogEntry {

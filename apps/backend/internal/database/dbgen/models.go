@@ -43,6 +43,18 @@ type SchemaMigration struct {
 	AppliedAt pgtype.Timestamp `json:"applied_at"`
 }
 
+type ServiceCallResult struct {
+	IdempotencyKey string             `json:"idempotency_key"`
+	RequestID      string             `json:"request_id"`
+	ExecutionID    string             `json:"execution_id"`
+	BlockID        string             `json:"block_id"`
+	Status         string             `json:"status"`
+	Response       []byte             `json:"response"`
+	Error          pgtype.Text        `json:"error"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
 type WorkflowDeployment struct {
 	DeploymentID       string           `json:"deployment_id"`
 	Status             string           `json:"status"`
@@ -54,6 +66,22 @@ type WorkflowDeployment struct {
 	WorkflowPath       string           `json:"workflow_path"`
 	SnapshotCommitHash string           `json:"snapshot_commit_hash"`
 	CreatedAt          pgtype.Timestamp `json:"created_at"`
+}
+
+type WorkflowExecution struct {
+	ExecutionID        string             `json:"execution_id"`
+	RequestID          string             `json:"request_id"`
+	WorkflowSnapshotID string             `json:"workflow_snapshot_id"`
+	BlockID            string             `json:"block_id"`
+	Status             string             `json:"status"`
+	RunAt              pgtype.Timestamptz `json:"run_at"`
+	WaitingTopic       pgtype.Text        `json:"waiting_topic"`
+	LeaseOwner         pgtype.Text        `json:"lease_owner"`
+	LeaseExpiresAt     pgtype.Timestamptz `json:"lease_expires_at"`
+	Attempt            int32              `json:"attempt"`
+	IdempotencyKey     string             `json:"idempotency_key"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
 type WorkflowRuntime struct {

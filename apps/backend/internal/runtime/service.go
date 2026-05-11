@@ -23,17 +23,24 @@ type TopicExecutor interface {
 }
 
 type Service struct {
-	repo         Repository
-	executor     TopicExecutor
-	logEntriesFn func() []LogEntry
-	mu           sync.Mutex
-	locks        map[string]*sync.Mutex
+	repo              Repository
+	executor          TopicExecutor
+	logEntriesFn      func() []LogEntry
+	mu                sync.Mutex
+	locks             map[string]*sync.Mutex
+	workerID          string
+	workerBatch       int
+	workerConcurrency int
+	leaseTTL          time.Duration
 }
 
 const (
 	initialRequestRevision   = 1
 	requestEventHistoryLimit = 100
 	runtimeRecentEventLimit  = 50
+	defaultWorkerBatchSize   = 32
+	defaultWorkerConcurrency = 4
+	defaultWorkerLeaseTTL    = 30 * time.Second
 )
 
 type OperatorActionType string
@@ -44,11 +51,26 @@ const (
 )
 
 func NewService(repo Repository, executor TopicExecutor) *Service {
-	return &Service{repo: repo, executor: executor, locks: map[string]*sync.Mutex{}}
+	return &Service{repo: repo, executor: executor, locks: map[string]*sync.Mutex{}, workerID: uuid.NewString(), workerBatch: defaultWorkerBatchSize, workerConcurrency: defaultWorkerConcurrency, leaseTTL: defaultWorkerLeaseTTL}
 }
 
 func (s *Service) SetRuntimeProviders(logEntriesFn func() []LogEntry) {
 	s.logEntriesFn = logEntriesFn
+}
+
+func (s *Service) ConfigureWorker(workerID string, batchSize int, concurrency int, leaseTTL time.Duration) {
+	if workerID != "" {
+		s.workerID = workerID
+	}
+	if batchSize > 0 {
+		s.workerBatch = batchSize
+	}
+	if concurrency > 0 {
+		s.workerConcurrency = concurrency
+	}
+	if leaseTTL > 0 {
+		s.leaseTTL = leaseTTL
+	}
 }
 
 func (s *Service) RecentLogs() []LogEntry {
@@ -413,6 +435,14 @@ func (s *Service) RuntimeStatus(ctx context.Context) (RuntimeStatus, error) {
 	return s.repo.RuntimeStatus(ctx)
 }
 
+func (s *Service) RuntimeQueue(ctx context.Context) (RuntimeQueueSummary, error) {
+	return s.repo.RuntimeQueue(ctx)
+}
+
+func (s *Service) RuntimeWorkers(ctx context.Context) ([]RuntimeWorkerSummary, error) {
+	return s.repo.RuntimeWorkers(ctx)
+}
+
 func (s *Service) PublishWorkflow(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) (WorkflowSnapshot, error) {
 	source = ensureSourceMetadata(source, sourceContract)
 	if current, err := s.repo.ActiveSnapshot(ctx); err == nil && current.SnapshotID == source.SourceGraphHash {
@@ -492,24 +522,50 @@ func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInpu
 }
 
 func (s *Service) AdvanceAll(ctx context.Context) error {
+	_, err := s.AdvanceAllWithCount(ctx)
+	return err
+}
+
+func (s *Service) AdvanceAllWithCount(ctx context.Context) (int, error) {
 	if _, err := s.repo.ActiveSnapshot(ctx); errors.Is(err, ErrNoActiveWorkflow) {
-		return nil
+		return 0, nil
 	} else if err != nil {
-		return err
+		return 0, err
 	}
-	requests, err := s.repo.ListRequests(ctx, false)
+	now := time.Now().UTC()
+	executions, err := s.repo.ClaimReadyExecutions(ctx, s.workerID, s.workerBatch, now.Add(s.leaseTTL), now)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	for _, request := range requests {
-		if err := s.AdvanceRequest(ctx, request.RequestID); err != nil {
-			continue
-		}
+	limit := s.workerConcurrency
+	if limit < 1 {
+		limit = 1
 	}
-	return nil
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for _, execution := range executions {
+		execution := execution
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_ = s.AdvanceExecution(ctx, execution)
+		}()
+	}
+	wg.Wait()
+	return len(executions), nil
 }
 
 func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
+	return s.advanceRequest(ctx, requestID, "")
+}
+
+func (s *Service) AdvanceExecution(ctx context.Context, execution WorkflowExecution) error {
+	return s.advanceRequest(ctx, execution.RequestID, execution.ExecutionID)
+}
+
+func (s *Service) advanceRequest(ctx context.Context, requestID, onlyExecutionID string) error {
 	lock := s.lock(requestID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -538,6 +594,9 @@ func (s *Service) AdvanceRequest(ctx context.Context, requestID string) error {
 	}
 	changed := false
 	for idx, execution := range request.ActiveExecutions {
+		if onlyExecutionID != "" && execution.ExecutionID != onlyExecutionID {
+			continue
+		}
 		block := blocks[execution.BlockID]
 		if execution.Status != ExecutionStatusActive && !isDueWaitingExecution(execution, block, now) {
 			continue
@@ -604,7 +663,7 @@ func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, bl
 	step.request.ActiveExecutions[idx].Status = ExecutionStatusActive
 	step.request.ActiveExecutions[idx].WakeUpAt = nil
 	step.request.ActiveExecutions[idx].Attempts++
-	mutations, execErr := step.service.executor.Execute(step.ctx, step.version, *step.request, execution, block)
+	mutations, execErr := step.executeService(execution, block)
 	if execErr != nil {
 		step.routeServiceFailure(idx, execution, block, execErr)
 		return
@@ -622,6 +681,45 @@ func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, bl
 	step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, workflow.EventTypeServiceTopicResult, "service topic completed", func(FlowEdgeSpec) map[string]any {
 		return map[string]any{workflow.EventPayloadBlockID: block.ID, workflow.EventPayloadTopic: block.Topic}
 	})
+}
+
+func (step advanceStep) executeService(execution ExecutionState, block BlockSpec) (map[string]any, error) {
+	idempotencyKey := serviceCallID(step.request.RequestID, execution.ExecutionID, block.ID)
+	reserved, _, err := step.service.repo.ReserveServiceCall(step.ctx, ServiceCallResult{
+		IdempotencyKey: idempotencyKey,
+		RequestID:      step.request.RequestID,
+		ExecutionID:    execution.ExecutionID,
+		BlockID:        block.ID,
+		Status:         ServiceCallStatusInFlight,
+		Response:       map[string]any{},
+		CreatedAt:      step.now,
+		UpdatedAt:      step.now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if reserved.Status == ServiceCallStatusCompleted {
+		return reserved.Response, nil
+	}
+	mutations, execErr := step.service.executor.Execute(step.ctx, step.version, *step.request, execution, block)
+	result := ServiceCallResult{
+		IdempotencyKey: idempotencyKey,
+		RequestID:      step.request.RequestID,
+		ExecutionID:    execution.ExecutionID,
+		BlockID:        block.ID,
+		Status:         ServiceCallStatusCompleted,
+		Response:       mutations,
+		CreatedAt:      reserved.CreatedAt,
+		UpdatedAt:      step.now,
+	}
+	if execErr != nil {
+		result.Status = ServiceCallStatusFailed
+		result.Error = execErr.Error()
+	}
+	if err := step.service.repo.CompleteServiceCall(step.ctx, result); err != nil {
+		return nil, err
+	}
+	return mutations, execErr
 }
 
 func (step advanceStep) handleGatewayBlock(idx int, execution ExecutionState, block BlockSpec) {
@@ -841,6 +939,10 @@ func ensureSourceMetadata(source SourceMetadata, sourceContract string) SourceMe
 		return source
 	}
 	return SourceMetadataForContent([]byte(sourceContract))
+}
+
+func serviceCallID(requestID, executionID, blockID string) string {
+	return requestID + ":" + executionID + ":" + blockID
 }
 
 func (s *Service) lock(requestID string) *sync.Mutex {

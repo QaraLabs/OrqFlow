@@ -34,11 +34,11 @@ wiki                     technical user/developer documentation
 
 ## Backend Boundaries
 
-- `apps/backend/internal/app`: runtime composition, config loading, logger/log buffer, store, executor, HTTP server, and background runner.
-- `apps/backend/internal/config`: runtime env config.
-- `apps/backend/internal/database`: Postgres store, migrations, SQLC adapters, encode/decode.
+- `apps/backend/internal/app`: runtime composition, config loading, logger/log buffer, store, executor, role selection, HTTP server, and worker loop.
+- `apps/backend/internal/config`: runtime env config, process roles, worker lease tuning, and DB pool caps.
+- `apps/backend/internal/database`: Postgres store, migrations, SQLC adapters, execution queue, idempotency registry, advisory locks, encode/decode.
 - `apps/backend/internal/httpapi`: HTTP routes, request/response/error models, OpenAPI.
-- `apps/backend/internal/runtime`: request advancement, service dispatch, receive handling, operator actions, teleport, deployment publication.
+- `apps/backend/internal/runtime`: execution claiming/advancement, service dispatch, receive handling, operator actions, teleport, deployment publication.
 - `apps/backend/internal/workflow`: contract-to-runtime graph conversion, source metadata, deployment source loading, payload/context/schema validation, events.
 - `apps/backend/internal/modeler`: local-only layout editing server.
 
@@ -56,4 +56,4 @@ See [Contract DSL](./contract-dsl.md) and [Go And Generation](../docs/agents/go-
 
 ## Runtime Docs
 
-Runtime identity, request pinning, schema, and deployment atomicity are covered in [Runtime and Storage](./runtime-storage.md). API routes are covered in [Runtime API](./api.md).
+Runtime identity, request pinning, execution leases, schema, and deployment atomicity are covered in [Runtime and Storage](./runtime-storage.md). API routes are covered in [Runtime API](./api.md).

@@ -34,9 +34,11 @@ Internal tasks start with `_` and are hidden from `task --list`.
 
 ```bash
 ./bin/orqflow serve
+./bin/orqflow serve --role api
+./bin/orqflow serve --role worker
 ```
 
-Starts the runtime API. It bootstraps the store without an active workflow and waits for deployment. With the default localhost Postgres URL, `serve` can start the local Compose `postgres` service if Postgres is unavailable.
+Starts the runtime. The default role is `all`, which runs the HTTP API and worker loop in one process. `--role api` runs only the HTTP API; `--role worker` runs only execution workers. Split roles when scaling API and workers independently. With the default localhost Postgres URL, `serve` can start the local Compose `postgres` service if Postgres is unavailable.
 
 ```bash
 ./bin/orqflow deploy examples/orders-mini/workflow.orq
@@ -85,7 +87,7 @@ Validates a workflow file and optionally validates a JSON payload against the en
 
 `task example APPROVE=y` ultimately runs `pnpm run example`, which starts:
 
-- `./bin/orqflow serve`
+- `./bin/orqflow serve` in the default `all` role
 - `go run ./examples/orders-mini`
 - `bash scripts/example-deploy.sh`, then `pnpm --filter @orqflow/web dev`
 

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/database/dbgen"
@@ -26,7 +27,14 @@ type Store struct {
 }
 
 func Open(ctx context.Context, cfg config.Config) (*Store, error) {
-	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.DBMaxConns > 0 {
+		poolCfg.MaxConns = cfg.DBMaxConns
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +68,10 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, projectRoot string) 
 		return err
 	}
 	queries := dbgen.New(tx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('orqflow.migrations'))"); err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
 	if err := queries.EnsureSchemaMigrations(ctx); err != nil {
 		_ = tx.Rollback(ctx)
 		return err
@@ -183,6 +195,9 @@ func (s *Store) CreateRequest(ctx context.Context, request workflow.Request, eve
 		}); err != nil {
 			return err
 		}
+		if err := syncWorkflowExecutions(ctx, q, request); err != nil {
+			return err
+		}
 		return appendEvents(ctx, q, events)
 	})
 }
@@ -212,8 +227,93 @@ func (s *Store) UpdateRequest(ctx context.Context, request workflow.Request, eve
 		if affected == 0 {
 			return workflow.ErrConflict
 		}
+		if err := syncWorkflowExecutions(ctx, q, request); err != nil {
+			return err
+		}
 		return appendEvents(ctx, q, events)
 	})
+}
+
+func (s *Store) ClaimReadyExecutions(ctx context.Context, owner string, limit int, leaseExpiresAt time.Time, now time.Time) ([]workflow.WorkflowExecution, error) {
+	if limit <= 0 {
+		limit = 1
+	}
+	rows, err := s.queries.ClaimReadyWorkflowExecutions(ctx, dbgen.ClaimReadyWorkflowExecutionsParams{
+		LeaseOwner:     pgtype.Text{String: owner, Valid: owner != ""},
+		LeaseExpiresAt: pgtype.Timestamptz{Time: leaseExpiresAt, Valid: true},
+		Now:            pgtype.Timestamptz{Time: now, Valid: true},
+		LimitRows:      int32(limit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	executions := make([]workflow.WorkflowExecution, 0, len(rows))
+	for _, row := range rows {
+		executions = append(executions, decodeWorkflowExecution(row))
+	}
+	return executions, nil
+}
+
+func (s *Store) ReserveServiceCall(ctx context.Context, result workflow.ServiceCallResult) (workflow.ServiceCallResult, bool, error) {
+	row, err := s.queries.UpsertServiceCallResult(ctx, dbgen.UpsertServiceCallResultParams{
+		IdempotencyKey: result.IdempotencyKey,
+		RequestID:      result.RequestID,
+		ExecutionID:    result.ExecutionID,
+		BlockID:        result.BlockID,
+		Status:         string(result.Status),
+		Response:       encode(result.Response),
+		Error:          pgtype.Text{String: result.Error, Valid: result.Error != ""},
+		CreatedAt:      pgtype.Timestamptz{Time: result.CreatedAt, Valid: true},
+		UpdatedAt:      pgtype.Timestamptz{Time: result.UpdatedAt, Valid: true},
+	})
+	if err != nil {
+		return workflow.ServiceCallResult{}, false, err
+	}
+	return decodeServiceCallResult(row), row.Inserted, nil
+}
+
+func (s *Store) CompleteServiceCall(ctx context.Context, result workflow.ServiceCallResult) error {
+	return s.queries.CompleteServiceCallResult(ctx, dbgen.CompleteServiceCallResultParams{
+		IdempotencyKey: result.IdempotencyKey,
+		Status:         string(result.Status),
+		Response:       encode(result.Response),
+		Error:          pgtype.Text{String: result.Error, Valid: result.Error != ""},
+		UpdatedAt:      pgtype.Timestamptz{Time: result.UpdatedAt, Valid: true},
+	})
+}
+
+func (s *Store) RuntimeQueue(ctx context.Context) (workflow.RuntimeQueueSummary, error) {
+	rows, err := s.queries.RuntimeQueueStatusCounts(ctx)
+	if err != nil {
+		return workflow.RuntimeQueueSummary{}, err
+	}
+	summary := workflow.RuntimeQueueSummary{Statuses: make([]workflow.RuntimeQueueStatus, 0, len(rows))}
+	for _, row := range rows {
+		summary.Statuses = append(summary.Statuses, workflow.RuntimeQueueStatus{
+			Status:          workflow.WorkflowExecutionStatus(row.Status),
+			Count:           int(row.Count),
+			OldestRunAt:     anyTimePtr(row.OldestRunAt),
+			NextLeaseExpiry: anyTimePtr(row.NextLeaseExpiry),
+		})
+	}
+	return summary, nil
+}
+
+func (s *Store) RuntimeWorkers(ctx context.Context) ([]workflow.RuntimeWorkerSummary, error) {
+	rows, err := s.queries.RuntimeWorkerLeases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	workers := make([]workflow.RuntimeWorkerSummary, 0, len(rows))
+	for _, row := range rows {
+		workers = append(workers, workflow.RuntimeWorkerSummary{
+			WorkerID:        row.LeaseOwner.String,
+			LeasedCount:     int(row.LeasedCount),
+			LastSeenAt:      anyTime(row.LastSeenAt),
+			NextLeaseExpiry: anyTimePtr(row.NextLeaseExpiry),
+		})
+	}
+	return workers, nil
 }
 
 func (s *Store) ListEvents(ctx context.Context, requestID string, limit int) ([]workflow.RequestEvent, error) {
@@ -266,44 +366,57 @@ func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowS
 }
 
 func (s *Store) PublishDeployment(ctx context.Context, snapshot workflow.WorkflowSnapshot, status workflow.RuntimeStatus, deployment workflow.WorkflowDeployment) error {
-	return s.withTx(ctx, func(q *dbgen.Queries) error {
-		if err := q.CreateWorkflowSnapshot(ctx, dbgen.CreateWorkflowSnapshotParams{
-			SnapshotID:        snapshot.SnapshotID,
-			CommitHash:        snapshot.CommitHash,
-			ShortCommitHash:   snapshot.ShortCommitHash,
-			SourceRef:         snapshot.SourceRef,
-			SourceGraphHash:   snapshot.SourceGraphHash,
-			SourceGraph:       encode(snapshot.SourceGraph),
-			Revision:          int32(snapshot.Revision),
-			Lifecycle:         string(snapshot.Lifecycle),
-			Definition:        encode(snapshot.Definition),
-			SourceContract:    snapshot.SourceContract,
-			Validation:        encode(snapshot.ValidationIssues),
-			PublishedAt:       pgtype.Timestamp{Time: snapshot.PublishedAt, Valid: true},
-			ContractUpdatedAt: pgtype.Timestamp{Time: snapshot.LastContractUpdatedAt, Valid: true},
-		}); err != nil {
-			return err
-		}
-		if err := q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
-			ActiveSnapshotID: pgtype.Text{String: snapshot.SnapshotID, Valid: true},
-			ActiveCommitHash: pgtype.Text{String: snapshot.CommitHash, Valid: true},
-			Status:           encode(status),
-		}); err != nil {
-			return err
-		}
-		return q.CreateWorkflowDeployment(ctx, dbgen.CreateWorkflowDeploymentParams{
-			DeploymentID:       deployment.DeploymentID,
-			Status:             string(deployment.Status),
-			SnapshotID:         snapshot.SnapshotID,
-			Source:             encode(deployment.Source),
-			Ci:                 encode(deployment.CI),
-			Actor:              deployment.Actor,
-			CommitHash:         deployment.Source.CommitHash,
-			WorkflowPath:       deployment.Source.Path,
-			SnapshotCommitHash: snapshot.CommitHash,
-			CreatedAt:          pgtype.Timestamp{Time: deployment.CreatedAt, Valid: true},
-		})
-	})
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	q := s.queries.WithTx(tx)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('orqflow.deploy.default'))"); err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
+	if err := q.CreateWorkflowSnapshot(ctx, dbgen.CreateWorkflowSnapshotParams{
+		SnapshotID:        snapshot.SnapshotID,
+		CommitHash:        snapshot.CommitHash,
+		ShortCommitHash:   snapshot.ShortCommitHash,
+		SourceRef:         snapshot.SourceRef,
+		SourceGraphHash:   snapshot.SourceGraphHash,
+		SourceGraph:       encode(snapshot.SourceGraph),
+		Revision:          int32(snapshot.Revision),
+		Lifecycle:         string(snapshot.Lifecycle),
+		Definition:        encode(snapshot.Definition),
+		SourceContract:    snapshot.SourceContract,
+		Validation:        encode(snapshot.ValidationIssues),
+		PublishedAt:       pgtype.Timestamp{Time: snapshot.PublishedAt, Valid: true},
+		ContractUpdatedAt: pgtype.Timestamp{Time: snapshot.LastContractUpdatedAt, Valid: true},
+	}); err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
+	if err := q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+		ActiveSnapshotID: pgtype.Text{String: snapshot.SnapshotID, Valid: true},
+		ActiveCommitHash: pgtype.Text{String: snapshot.CommitHash, Valid: true},
+		Status:           encode(status),
+	}); err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
+	if err := q.CreateWorkflowDeployment(ctx, dbgen.CreateWorkflowDeploymentParams{
+		DeploymentID:       deployment.DeploymentID,
+		Status:             string(deployment.Status),
+		SnapshotID:         snapshot.SnapshotID,
+		Source:             encode(deployment.Source),
+		Ci:                 encode(deployment.CI),
+		Actor:              deployment.Actor,
+		CommitHash:         deployment.Source.CommitHash,
+		WorkflowPath:       deployment.Source.Path,
+		SnapshotCommitHash: snapshot.CommitHash,
+		CreatedAt:          pgtype.Timestamp{Time: deployment.CreatedAt, Valid: true},
+	}); err != nil {
+		_ = tx.Rollback(ctx)
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) WorkflowSnapshot(ctx context.Context, snapshotID string) (workflow.WorkflowSnapshot, error) {
@@ -413,6 +526,114 @@ func appendEvents(ctx context.Context, q *dbgen.Queries, events []workflow.Reque
 	return nil
 }
 
+func syncWorkflowExecutions(ctx context.Context, q *dbgen.Queries, request workflow.Request) error {
+	now := request.UpdatedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if status, ok := terminalWorkflowExecutionStatus(request.Status); ok {
+		if err := q.MarkRequestWorkflowExecutionsTerminal(ctx, dbgen.MarkRequestWorkflowExecutionsTerminalParams{
+			RequestID: request.RequestID,
+			Status:    string(status),
+			UpdatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+		}); err != nil {
+			return err
+		}
+	}
+	for _, execution := range request.ActiveExecutions {
+		queue := workflowExecutionFromRequest(request, execution, now)
+		if err := q.UpsertWorkflowExecution(ctx, dbgen.UpsertWorkflowExecutionParams{
+			ExecutionID:        queue.ExecutionID,
+			RequestID:          queue.RequestID,
+			WorkflowSnapshotID: queue.WorkflowSnapshotID,
+			BlockID:            queue.BlockID,
+			Status:             string(queue.Status),
+			RunAt:              pgtype.Timestamptz{Time: queue.RunAt, Valid: true},
+			WaitingTopic:       pgtype.Text{String: queue.WaitingTopic, Valid: queue.WaitingTopic != ""},
+			LeaseOwner:         pgtype.Text{String: queue.LeaseOwner, Valid: queue.LeaseOwner != ""},
+			LeaseExpiresAt:     timePtrTimestamptz(queue.LeaseExpiresAt),
+			Attempt:            int32(queue.Attempt),
+			IdempotencyKey:     queue.IdempotencyKey,
+			CreatedAt:          pgtype.Timestamptz{Time: queue.CreatedAt, Valid: true},
+			UpdatedAt:          pgtype.Timestamptz{Time: queue.UpdatedAt, Valid: true},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func terminalWorkflowExecutionStatus(status workflow.RequestStatus) (workflow.WorkflowExecutionStatus, bool) {
+	switch status {
+	case workflow.RequestStatusCompleted:
+		return workflow.WorkflowExecutionStatusCompleted, true
+	case workflow.RequestStatusCancelled:
+		return workflow.WorkflowExecutionStatusCancelled, true
+	case workflow.RequestStatusFailed:
+		return workflow.WorkflowExecutionStatusIncident, true
+	default:
+		return "", false
+	}
+}
+
+func workflowExecutionFromRequest(request workflow.Request, execution workflow.ExecutionState, now time.Time) workflow.WorkflowExecution {
+	var status workflow.WorkflowExecutionStatus
+	runAt := now
+	waitingTopic := execution.WaitingTopic
+	switch execution.Status {
+	case workflow.ExecutionStatusWaiting:
+		if execution.WakeUpAt != nil {
+			runAt = *execution.WakeUpAt
+			status = workflow.WorkflowExecutionStatusReady
+		} else {
+			status = workflow.WorkflowExecutionStatusWaiting
+		}
+	case workflow.ExecutionStatusCompleted, workflow.ExecutionStatusKilled:
+		status = workflow.WorkflowExecutionStatusCompleted
+	case workflow.ExecutionStatusCancelled:
+		status = workflow.WorkflowExecutionStatusCancelled
+	case workflow.ExecutionStatusIncident:
+		status = workflow.WorkflowExecutionStatusIncident
+	default:
+		status = workflow.WorkflowExecutionStatusReady
+	}
+	createdAt := execution.StartedAt
+	if createdAt.IsZero() {
+		createdAt = request.CreatedAt
+	}
+	if createdAt.IsZero() {
+		createdAt = now
+	}
+	updatedAt := execution.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = now
+	}
+	return workflow.WorkflowExecution{
+		ExecutionID:        execution.ExecutionID,
+		RequestID:          request.RequestID,
+		WorkflowSnapshotID: request.WorkflowSnapshotID,
+		BlockID:            execution.BlockID,
+		Status:             status,
+		RunAt:              runAt,
+		WaitingTopic:       waitingTopic,
+		Attempt:            execution.Attempts,
+		IdempotencyKey:     serviceCallID(request.RequestID, execution.ExecutionID, execution.BlockID),
+		CreatedAt:          createdAt,
+		UpdatedAt:          updatedAt,
+	}
+}
+
+func serviceCallID(requestID, executionID, blockID string) string {
+	return requestID + ":" + executionID + ":" + blockID
+}
+
+func timePtrTimestamptz(value *time.Time) pgtype.Timestamptz {
+	if value == nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: *value, Valid: true}
+}
+
 func decodeRequest(row dbgen.Request) (workflow.Request, error) {
 	request := workflow.Request{
 		RequestID:               row.RequestID,
@@ -466,6 +687,62 @@ func decodeEvents(rows []dbgen.RequestEvent) ([]workflow.RequestEvent, error) {
 		events = append(events, event)
 	}
 	return events, nil
+}
+
+func decodeWorkflowExecution(row dbgen.WorkflowExecution) workflow.WorkflowExecution {
+	return workflow.WorkflowExecution{
+		ExecutionID:        row.ExecutionID,
+		RequestID:          row.RequestID,
+		WorkflowSnapshotID: row.WorkflowSnapshotID,
+		BlockID:            row.BlockID,
+		Status:             workflow.WorkflowExecutionStatus(row.Status),
+		RunAt:              row.RunAt.Time,
+		WaitingTopic:       row.WaitingTopic.String,
+		LeaseOwner:         row.LeaseOwner.String,
+		LeaseExpiresAt:     timestamptzPtr(row.LeaseExpiresAt),
+		Attempt:            int(row.Attempt),
+		IdempotencyKey:     row.IdempotencyKey,
+		CreatedAt:          row.CreatedAt.Time,
+		UpdatedAt:          row.UpdatedAt.Time,
+	}
+}
+
+func decodeServiceCallResult(row dbgen.UpsertServiceCallResultRow) workflow.ServiceCallResult {
+	var response map[string]any
+	_ = json.Unmarshal(row.Response, &response)
+	return workflow.ServiceCallResult{
+		IdempotencyKey: row.IdempotencyKey,
+		RequestID:      row.RequestID,
+		ExecutionID:    row.ExecutionID,
+		BlockID:        row.BlockID,
+		Status:         workflow.ServiceCallStatus(row.Status),
+		Response:       response,
+		Error:          row.Error.String,
+		CreatedAt:      row.CreatedAt.Time,
+		UpdatedAt:      row.UpdatedAt.Time,
+	}
+}
+
+func timestamptzPtr(value pgtype.Timestamptz) *time.Time {
+	if !value.Valid {
+		return nil
+	}
+	return &value.Time
+}
+
+func anyTime(value any) time.Time {
+	if parsed, ok := value.(time.Time); ok {
+		return parsed
+	}
+	return time.Time{}
+}
+
+func anyTimePtr(value any) *time.Time {
+	parsed := anyTime(value)
+	if parsed.IsZero() {
+		return nil
+	}
+	return &parsed
 }
 
 func decodeSnapshot(row dbgen.WorkflowSnapshot) (workflow.WorkflowSnapshot, error) {

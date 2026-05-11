@@ -12,8 +12,8 @@ The runtime starts without an active workflow, waits for a deployment event, and
 
 - `.orq` contract: parsed and validated by `packages/go/orqcontract`.
 - Compiler/generator: `cmd/orqc` and `packages/go/orqgen` generate native Go types, JSON HTTP helpers, protobuf/gRPC, grpc-gateway, and Swagger artifacts.
-- Runtime: `apps/backend/internal/runtime` advances requests, handles service dispatch, receive messages, timers, retries, incidents, operator actions, and teleport.
-- Postgres storage: migrations and SQLC queries under `apps/backend/db` persist requests, events, workflow snapshots, runtime state, and deployment audit rows.
+- Runtime: `apps/backend/internal/runtime` advances leased workflow executions, handles service dispatch, receive messages, timers, retries, incidents, operator actions, and teleport.
+- Postgres storage: migrations and SQLC queries under `apps/backend/db` persist requests, execution leases, idempotent service-call results, events, workflow snapshots, runtime state, and deployment audit rows.
 - Operator console: `apps/web` renders the active graph, request tokens, request search/details, runtime stream, logs, topics, create-request controls, and operator actions.
 - Modeler: `orqflow modeler` runs a separate local-only server that edits `.orq` layout blocks on disk.
 - CLI: `orqflow` serves/deploys/models/validates runtime workflows, `orqc` validates/generates contracts, and `orqlsp` powers editor support.
@@ -40,12 +40,25 @@ task stop
 
 ## Runtime Model
 
-- `orqflow serve` bootstraps the runtime store and HTTP API, then starts the background runner.
+- `orqflow serve` bootstraps the runtime store. By default it runs `ORQFLOW_ROLE=all`, which serves the HTTP API and starts worker execution in the same process.
+- `orqflow serve --role api` runs only the HTTP API. `orqflow serve --role worker` runs only the worker loop. Use split roles when scaling API and execution capacity independently.
 - A fresh runtime has no active workflow. `/readyz` can report `awaiting_workflow`, and request creation fails until deployment.
 - Workflows activate only through `orqflow deploy` or `POST /api/v1/deployments`.
 - Workflow source is not loaded from a local env var or startup file.
 - New requests use the active snapshot at creation time.
 - Existing requests advance with their stored `workflowSnapshotId`, so later deployments do not silently move in-flight work to a new graph.
+- Worker instances claim executable rows from Postgres with `FOR UPDATE SKIP LOCKED`. Each execution has a lease owner and lease expiry, so many workers can run concurrently without all of them scanning the same active requests.
+- Service task dispatch is guarded by a `requestId:executionId:blockId` idempotency key. The runtime records service-call results and sends the same key as the `Idempotency-Key` HTTP header.
+
+## Scaling Model
+
+OrqFlow uses Postgres as the coordination layer. Horizontal scaling means adding more API and worker processes against the same database, not adding an in-memory leader.
+
+- API replicas are stateless and can be scaled behind a load balancer.
+- Worker replicas scale through Postgres execution leases; expired leases are reclaimable by another worker.
+- `ORQFLOW_DB_MAX_CONNS` caps each process pool so many pods do not exhaust Postgres connections.
+- Deployment activation and migration application use Postgres advisory locks.
+- The hot execution-queue indexes are covered by Postgres e2e tests with `EXPLAIN (ANALYZE, BUFFERS)`.
 
 ## Identity Model
 

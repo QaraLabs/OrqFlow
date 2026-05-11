@@ -48,6 +48,7 @@ func (e HTTPServiceExecutor) Execute(ctx context.Context, _ workflow.WorkflowSna
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", request.RequestID+":"+execution.ExecutionID+":"+block.ID)
 	req.Header.Set("X-Request-ID", request.RequestID)
 	resp, err := e.httpClient.Do(req)
 	if err != nil {

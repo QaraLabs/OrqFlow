@@ -1,6 +1,6 @@
 # OrqFlow Technical Wiki
 
-This wiki documents the current OrqFlow implementation: explicit deployments, snapshot-pinned runtime execution, Postgres storage, generated contract transports, the operator console, and the local modeler.
+This wiki documents the current OrqFlow implementation: explicit deployments, snapshot-pinned runtime execution, Postgres-backed worker leases, generated contract transports, the operator console, and the local modeler.
 
 ## Pages
 
@@ -12,7 +12,7 @@ This wiki documents the current OrqFlow implementation: explicit deployments, sn
 - [Examples](./examples.md): the `orders-mini` workflow, live example process, and demo driver.
 - [Modeler](./modeler.md): local layout editing, source hash conflict behavior, and workflow path resolution.
 - [Monorepo / Architecture](./monorepo.md): package ownership and entrypoints.
-- [Runtime and Storage](./runtime-storage.md): workflow snapshot lifecycle, request pinning, deployment atomicity, schema, and indexes.
+- [Runtime and Storage](./runtime-storage.md): workflow snapshot lifecycle, request pinning, execution leases, service idempotency, deployment atomicity, schema, and indexes.
 
 ## Source Of Truth
 

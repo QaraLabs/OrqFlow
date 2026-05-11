@@ -65,9 +65,92 @@ func TestAdvanceAllHandlesNoActiveWorkflowAndListErrors(t *testing.T) {
 
 	repo = newRuntimeTestRepo(t, ptrValue(benchmarkDefinition()))
 	service = NewService(repo, noopExecutor{})
-	repo.listErr = errString("list failed")
-	if err := service.AdvanceAll(ctx); !errors.Is(err, repo.listErr) {
-		t.Fatalf("expected list error, got %v", err)
+	repo.claimErr = errString("claim failed")
+	if err := service.AdvanceAll(ctx); !errors.Is(err, repo.claimErr) {
+		t.Fatalf("expected claim error, got %v", err)
+	}
+}
+
+func TestClaimReadyExecutionsLeasesEachExecutionOnce(t *testing.T) {
+	ctx := context.Background()
+	repo := newBenchmarkRepo(t, benchmarkDefinition())
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, benchmarkPayload("customer-1"), "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	first, err := repo.ClaimReadyExecutions(ctx, "worker-a", 1, now.Add(time.Minute), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 1 || first[0].RequestID != request.RequestID || first[0].Status != WorkflowExecutionStatusLeased {
+		t.Fatalf("unexpected first claim: %+v", first)
+	}
+	second, err := repo.ClaimReadyExecutions(ctx, "worker-b", 1, now.Add(time.Minute), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second) != 0 {
+		t.Fatalf("active lease should block second claim, got %+v", second)
+	}
+	expired, err := repo.ClaimReadyExecutions(ctx, "worker-b", 1, now.Add(2*time.Minute), now.Add(time.Minute+time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(expired) != 1 || expired[0].LeaseOwner != "worker-b" {
+		t.Fatalf("expired lease should be reclaimable, got %+v", expired)
+	}
+}
+
+func TestCompletedServiceCallResultSuppressesExternalCall(t *testing.T) {
+	ctx := context.Background()
+	definition := linearDefinition("IdempotencyFlow", BlockSpec{ID: "mutate", Kind: BlockKindService, Topic: "mutate", Outgoing: []FlowEdgeSpec{edge("mutate", "done")}})
+	repo := newBenchmarkRepo(t, definition)
+	executor := &countingExecutor{mutations: map[string]any{"status": "cached"}}
+	service := NewService(repo, executor)
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 1)
+	request, err = service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := request.ActiveExecutions[0]
+	now := time.Now().UTC()
+	_, _, err = repo.ReserveServiceCall(ctx, ServiceCallResult{
+		IdempotencyKey: serviceCallID(request.RequestID, execution.ExecutionID, execution.BlockID),
+		RequestID:      request.RequestID,
+		ExecutionID:    execution.ExecutionID,
+		BlockID:        execution.BlockID,
+		Status:         ServiceCallStatusCompleted,
+		Response:       map[string]any{"status": "cached"},
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 1)
+	if executor.calls != 0 {
+		t.Fatalf("expected cached service result to suppress external call, got %d calls", executor.calls)
+	}
+	loaded, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Context["status"] != "cached" {
+		t.Fatalf("expected cached mutation, got %+v", loaded.Context)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 1)
+	claimed, err := repo.ClaimReadyExecutions(ctx, "worker-a", 10, time.Now().Add(time.Minute), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 0 {
+		t.Fatalf("completed request should not leave claimable executions: %+v", claimed)
 	}
 }
 
@@ -405,6 +488,7 @@ func TestFailErrorHelpers(t *testing.T) {
 type runtimeTestRepo struct {
 	*benchmarkRepo
 	activeErr            error
+	claimErr             error
 	listErr              error
 	publishDeploymentErr error
 	bootstrapStatus      *RuntimeStatus
@@ -415,8 +499,10 @@ func newRuntimeTestRepo(tb testing.TB, definition *WorkflowDefinition) *runtimeT
 	tb.Helper()
 	if definition == nil {
 		return &runtimeTestRepo{benchmarkRepo: &benchmarkRepo{
-			snapshots: map[string]WorkflowSnapshot{},
-			requests:  map[string]Request{},
+			snapshots:    map[string]WorkflowSnapshot{},
+			requests:     map[string]Request{},
+			executions:   map[string]WorkflowExecution{},
+			serviceCalls: map[string]ServiceCallResult{},
 		}}
 	}
 	return &runtimeTestRepo{benchmarkRepo: newBenchmarkRepo(tb, *definition)}
@@ -440,6 +526,13 @@ func (r *runtimeTestRepo) ListRequests(ctx context.Context, includeCompleted boo
 		return nil, r.listErr
 	}
 	return r.benchmarkRepo.ListRequests(ctx, includeCompleted)
+}
+
+func (r *runtimeTestRepo) ClaimReadyExecutions(ctx context.Context, owner string, limit int, leaseExpiresAt time.Time, now time.Time) ([]WorkflowExecution, error) {
+	if r.claimErr != nil {
+		return nil, r.claimErr
+	}
+	return r.benchmarkRepo.ClaimReadyExecutions(ctx, owner, limit, leaseExpiresAt, now)
 }
 
 func (r *runtimeTestRepo) PublishDeployment(ctx context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, deployment WorkflowDeployment) error {
@@ -544,5 +637,19 @@ func (e mutationExecutor) Execute(context.Context, WorkflowSnapshot, Request, Ex
 }
 
 func (mutationExecutor) Topics(WorkflowDefinition) []string {
+	return nil
+}
+
+type countingExecutor struct {
+	calls     int
+	mutations map[string]any
+}
+
+func (e *countingExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+	e.calls++
+	return e.mutations, nil
+}
+
+func (*countingExecutor) Topics(WorkflowDefinition) []string {
 	return nil
 }

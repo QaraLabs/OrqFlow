@@ -45,6 +45,71 @@ const (
 	ExecutionStatusKilled    ExecutionStatus = "killed"
 )
 
+type WorkflowExecutionStatus string
+
+const (
+	WorkflowExecutionStatusReady     WorkflowExecutionStatus = "ready"
+	WorkflowExecutionStatusLeased    WorkflowExecutionStatus = "leased"
+	WorkflowExecutionStatusWaiting   WorkflowExecutionStatus = "waiting"
+	WorkflowExecutionStatusCompleted WorkflowExecutionStatus = "completed"
+	WorkflowExecutionStatusCancelled WorkflowExecutionStatus = "cancelled"
+	WorkflowExecutionStatusIncident  WorkflowExecutionStatus = "incident"
+)
+
+type WorkflowExecution struct {
+	ExecutionID        string                  `json:"executionId"`
+	RequestID          string                  `json:"requestId"`
+	WorkflowSnapshotID string                  `json:"workflowSnapshotId"`
+	BlockID            string                  `json:"blockId"`
+	Status             WorkflowExecutionStatus `json:"status"`
+	RunAt              time.Time               `json:"runAt"`
+	WaitingTopic       string                  `json:"waitingTopic,omitempty"`
+	LeaseOwner         string                  `json:"leaseOwner,omitempty"`
+	LeaseExpiresAt     *time.Time              `json:"leaseExpiresAt,omitempty"`
+	Attempt            int                     `json:"attempt"`
+	IdempotencyKey     string                  `json:"idempotencyKey"`
+	CreatedAt          time.Time               `json:"createdAt"`
+	UpdatedAt          time.Time               `json:"updatedAt"`
+}
+
+type ServiceCallStatus string
+
+const (
+	ServiceCallStatusInFlight  ServiceCallStatus = "in_flight"
+	ServiceCallStatusCompleted ServiceCallStatus = "completed"
+	ServiceCallStatusFailed    ServiceCallStatus = "failed"
+)
+
+type ServiceCallResult struct {
+	IdempotencyKey string            `json:"idempotencyKey"`
+	RequestID      string            `json:"requestId"`
+	ExecutionID    string            `json:"executionId"`
+	BlockID        string            `json:"blockId"`
+	Status         ServiceCallStatus `json:"status"`
+	Response       map[string]any    `json:"response,omitempty"`
+	Error          string            `json:"error,omitempty"`
+	CreatedAt      time.Time         `json:"createdAt"`
+	UpdatedAt      time.Time         `json:"updatedAt"`
+}
+
+type RuntimeQueueStatus struct {
+	Status          WorkflowExecutionStatus `json:"status"`
+	Count           int                     `json:"count"`
+	OldestRunAt     *time.Time              `json:"oldestRunAt,omitempty"`
+	NextLeaseExpiry *time.Time              `json:"nextLeaseExpiry,omitempty"`
+}
+
+type RuntimeQueueSummary struct {
+	Statuses []RuntimeQueueStatus `json:"statuses"`
+}
+
+type RuntimeWorkerSummary struct {
+	WorkerID        string     `json:"workerId"`
+	LeasedCount     int        `json:"leasedCount"`
+	LastSeenAt      time.Time  `json:"lastSeenAt"`
+	NextLeaseExpiry *time.Time `json:"nextLeaseExpiry,omitempty"`
+}
+
 type Request struct {
 	RequestID               string                `json:"requestId"`
 	WorkflowName            string                `json:"workflowName"`

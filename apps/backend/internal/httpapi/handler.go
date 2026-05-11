@@ -18,6 +18,8 @@ type workflowService interface {
 	GetRequest(ctx context.Context, requestID string) (workflow.Request, error)
 	ListRequests(ctx context.Context, includeCompleted bool) ([]workflow.Request, error)
 	RuntimeSummary(ctx context.Context) (workflow.RuntimeSummary, error)
+	RuntimeQueue(ctx context.Context) (workflow.RuntimeQueueSummary, error)
+	RuntimeWorkers(ctx context.Context) ([]workflow.RuntimeWorkerSummary, error)
 	RecentLogs() []workflow.LogEntry
 	HandleReceive(ctx context.Context, requestID, executionID, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
 	ApplyOperatorAction(ctx context.Context, requestID string, action appruntime.OperatorAction) (workflow.Request, error)
@@ -59,7 +61,9 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc(routeOperatorRequestsSearch, h.operatorRequestsSearch)
 	mux.HandleFunc(routeOperatorRequests, h.operatorRequests)
 	mux.HandleFunc(routeOperatorRequestsByID, h.operatorRequestByID)
+	mux.HandleFunc(routeOperatorRuntimeQueue, h.operatorRuntimeQueue)
 	mux.HandleFunc(routeOperatorRuntime, h.operatorRuntime)
+	mux.HandleFunc(routeOperatorWorkers, h.operatorWorkers)
 	mux.HandleFunc(routeOperatorTopics, h.operatorTopics)
 	mux.HandleFunc(routeOperatorStream, h.operatorStream)
 	mux.HandleFunc(routeOperatorLogs, h.operatorLogs)
@@ -341,6 +345,32 @@ func (h *Handler) operatorRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	summary.OperatorCreateRequestsEnabled = h.operatorCreateRequestsEnabled
 	writeJSON(w, http.StatusOK, summary)
+}
+
+func (h *Handler) operatorRuntimeQueue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	summary, err := h.service.RuntimeQueue(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+func (h *Handler) operatorWorkers(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	workers, err := h.service.RuntimeWorkers(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, workers)
 }
 
 func (h *Handler) operatorStream(w http.ResponseWriter, r *http.Request) {

@@ -50,6 +50,7 @@ func Build(ctx context.Context) (*Runtime, error) {
 	}()
 	serviceExecutor := executor.NewHTTPServiceExecutor(cfg.BackendURL)
 	service := appruntime.NewService(store, serviceExecutor)
+	service.ConfigureWorker(cfg.WorkerID, cfg.WorkerBatchSize, cfg.WorkerConcurrency, cfg.WorkerLeaseTTL)
 	service.SetRuntimeProviders(logBuffer.Entries)
 	if err := service.BootstrapEmpty(ctx); err != nil {
 		return nil, err
@@ -73,8 +74,14 @@ func (r *Runtime) Serve(ctx context.Context) error {
 
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	r.Logger.Info("starting OrqFlow runtime", "fn", fn, "httpAddr", r.Config.HTTPAddr, "runtimeInterval", r.Config.RuntimeInterval)
-	go runner(ctx, r.Service, r.Config.RuntimeInterval)
+	r.Logger.Info("starting OrqFlow runtime", "fn", fn, "role", r.Config.Role, "httpAddr", r.Config.HTTPAddr, "busyPollInterval", r.Config.WorkerBusyPollInterval, "idlePollInterval", r.Config.WorkerIdlePollInterval)
+	if r.Config.Role == "all" || r.Config.Role == "worker" {
+		go runner(ctx, r.Service, r.Config.WorkerIdlePollInterval, r.Config.WorkerBusyPollInterval)
+	}
+	if r.Config.Role == "worker" {
+		<-ctx.Done()
+		return nil
+	}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
@@ -84,15 +91,27 @@ func (r *Runtime) Serve(ctx context.Context) error {
 	return r.HTTPServer.ListenAndServe()
 }
 
-func runner(ctx context.Context, service *appruntime.Service, runtimeInterval time.Duration) {
-	runtimeTicker := time.NewTicker(runtimeInterval)
-	defer runtimeTicker.Stop()
+func runner(ctx context.Context, service *appruntime.Service, idleInterval, busyInterval time.Duration) {
+	if idleInterval <= 0 {
+		idleInterval = 500 * time.Millisecond
+	}
+	if busyInterval <= 0 {
+		busyInterval = 100 * time.Millisecond
+	}
+	nextInterval := busyInterval
 	for {
+		timer := time.NewTimer(nextInterval)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-runtimeTicker.C:
-			_ = service.AdvanceAll(ctx)
+		case <-timer.C:
+			claimed, err := service.AdvanceAllWithCount(ctx)
+			if err == nil && claimed > 0 {
+				nextInterval = busyInterval
+			} else {
+				nextInterval = idleInterval
+			}
 		}
 	}
 }

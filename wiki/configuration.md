@@ -15,10 +15,33 @@ The same template is committed as `.env.example`.
 - `ORQFLOW_BACKEND_URL`: backend service base URL used for service cube execution. Default: `http://127.0.0.1:18080`.
 - `ORQFLOW_DEPLOY_TOKEN`: optional bearer token for `POST /api/v1/deployments`. When set, deployment requests must send `Authorization: Bearer <token>`.
 - `ORQFLOW_LOG_LEVEL`: structured log level. Default: `info`.
+- `ORQFLOW_ROLE`: runtime role, one of `all`, `api`, or `worker`. Default: `all`; split `api` and `worker` when scaling them independently.
 - `ORQFLOW_RUNTIME_INTERVAL`: background runner tick interval. Default: `100ms`.
+- `ORQFLOW_WORKER_ID`: optional stable worker id for execution leases. Default: generated process id.
+- `ORQFLOW_WORKER_BATCH_SIZE`: max executions claimed per worker tick. Default: `32`.
+- `ORQFLOW_WORKER_CONCURRENCY`: configured worker concurrency budget. Default: `4`.
+- `ORQFLOW_WORKER_LEASE_TTL`: execution lease duration before another worker can reclaim it. Default: `30s`.
+- `ORQFLOW_WORKER_IDLE_POLL_INTERVAL`: idle worker poll interval. Default: `500ms`.
+- `ORQFLOW_WORKER_BUSY_POLL_INTERVAL`: busy worker poll interval. Default: `ORQFLOW_RUNTIME_INTERVAL`.
+- `ORQFLOW_DB_MAX_CONNS`: optional per-process Postgres pool cap; use it with PgBouncer or many pods to avoid connection exhaustion.
 - `ORQFLOW_OPERATOR_CREATE_REQUESTS`: enables operator-console request creation when set to `true`. Default: `false`.
 
 Workflow source is not configured through env. Start the runtime first, then activate a workflow with `orqflow deploy path/to/workflow.orq`, `orqflow deploy --local path/to/workflow.orq`, or `POST /api/v1/deployments`.
+
+## Runtime Roles And Scaling
+
+`ORQFLOW_ROLE=all` is the default and is valid for local development or production deployments that want API and worker execution in one process.
+
+Use split roles when scaling independently:
+
+```bash
+ORQFLOW_ROLE=api ./bin/orqflow serve
+ORQFLOW_ROLE=worker ORQFLOW_WORKER_ID=worker-a ./bin/orqflow serve
+```
+
+API processes do not run workflow advancement. Worker processes claim ready executions from Postgres with leases. Multiple workers can run at once; `ORQFLOW_WORKER_LEASE_TTL` controls when abandoned work becomes reclaimable.
+
+For many app instances, set `ORQFLOW_DB_MAX_CONNS` low enough that total app connections stay below the Postgres or PgBouncer capacity. Worker throughput is bounded by worker count, `ORQFLOW_WORKER_BATCH_SIZE`, `ORQFLOW_WORKER_CONCURRENCY`, downstream service capacity, and Postgres write throughput.
 
 ## Deploy Client Env Vars
 

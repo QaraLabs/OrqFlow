@@ -175,6 +175,8 @@ type benchmarkRepo struct {
 	snapshots        map[string]WorkflowSnapshot
 	status           RuntimeStatus
 	requests         map[string]Request
+	executions       map[string]WorkflowExecution
+	serviceCalls     map[string]ServiceCallResult
 	events           []RequestEvent
 }
 
@@ -190,6 +192,8 @@ func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRe
 		snapshots:        map[string]WorkflowSnapshot{snapshot.SnapshotID: snapshot},
 		status:           RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, SnapshotID: snapshot.SnapshotID, CommitHash: snapshot.CommitHash, ShortCommitHash: snapshot.ShortCommitHash, SourceRef: snapshot.SourceRef, SourceGraphHash: snapshot.SourceGraphHash},
 		requests:         map[string]Request{},
+		executions:       map[string]WorkflowExecution{},
+		serviceCalls:     map[string]ServiceCallResult{},
 	}
 }
 
@@ -221,6 +225,7 @@ func (r *benchmarkRepo) CreateRequest(_ context.Context, request Request, events
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.requests[request.RequestID] = request
+	r.syncExecutions(request)
 	r.events = append(r.events, events...)
 	return nil
 }
@@ -236,8 +241,161 @@ func (r *benchmarkRepo) UpdateRequest(_ context.Context, request Request, events
 		return ErrConflict
 	}
 	r.requests[request.RequestID] = request
+	r.syncExecutions(request)
 	r.events = append(r.events, events...)
 	return nil
+}
+
+func (r *benchmarkRepo) ClaimReadyExecutions(_ context.Context, owner string, limit int, leaseExpiresAt time.Time, now time.Time) ([]WorkflowExecution, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if limit <= 0 {
+		limit = 1
+	}
+	claimed := make([]WorkflowExecution, 0, limit)
+	for id, execution := range r.executions {
+		ready := execution.Status == WorkflowExecutionStatusReady && !execution.RunAt.After(now)
+		expired := execution.Status == WorkflowExecutionStatusLeased && execution.LeaseExpiresAt != nil && execution.LeaseExpiresAt.Before(now)
+		if !ready && !expired {
+			continue
+		}
+		execution.Status = WorkflowExecutionStatusLeased
+		execution.LeaseOwner = owner
+		execution.LeaseExpiresAt = &leaseExpiresAt
+		execution.Attempt++
+		execution.UpdatedAt = now
+		r.executions[id] = execution
+		claimed = append(claimed, execution)
+		if len(claimed) == limit {
+			break
+		}
+	}
+	return claimed, nil
+}
+
+func (r *benchmarkRepo) ReserveServiceCall(_ context.Context, result ServiceCallResult) (ServiceCallResult, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if existing, ok := r.serviceCalls[result.IdempotencyKey]; ok {
+		return existing, false, nil
+	}
+	r.serviceCalls[result.IdempotencyKey] = result
+	return result, true, nil
+}
+
+func (r *benchmarkRepo) CompleteServiceCall(_ context.Context, result ServiceCallResult) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing := r.serviceCalls[result.IdempotencyKey]
+	if result.CreatedAt.IsZero() {
+		result.CreatedAt = existing.CreatedAt
+	}
+	r.serviceCalls[result.IdempotencyKey] = result
+	return nil
+}
+
+func (r *benchmarkRepo) RuntimeQueue(context.Context) (RuntimeQueueSummary, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	counts := map[WorkflowExecutionStatus]int{}
+	for _, execution := range r.executions {
+		switch execution.Status {
+		case WorkflowExecutionStatusReady, WorkflowExecutionStatusLeased, WorkflowExecutionStatusWaiting, WorkflowExecutionStatusIncident:
+			counts[execution.Status]++
+		}
+	}
+	summary := RuntimeQueueSummary{Statuses: make([]RuntimeQueueStatus, 0, len(counts))}
+	for status, count := range counts {
+		summary.Statuses = append(summary.Statuses, RuntimeQueueStatus{Status: status, Count: count})
+	}
+	return summary, nil
+}
+
+func (r *benchmarkRepo) RuntimeWorkers(context.Context) ([]RuntimeWorkerSummary, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	workers := map[string]int{}
+	for _, execution := range r.executions {
+		if execution.Status == WorkflowExecutionStatusLeased && execution.LeaseOwner != "" {
+			workers[execution.LeaseOwner]++
+		}
+	}
+	items := make([]RuntimeWorkerSummary, 0, len(workers))
+	for workerID, count := range workers {
+		items = append(items, RuntimeWorkerSummary{WorkerID: workerID, LeasedCount: count})
+	}
+	return items, nil
+}
+
+func (r *benchmarkRepo) syncExecutions(request Request) {
+	now := request.UpdatedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if status, ok := terminalWorkflowExecutionStatus(request.Status); ok {
+		for id, execution := range r.executions {
+			if execution.RequestID != request.RequestID {
+				continue
+			}
+			switch execution.Status {
+			case WorkflowExecutionStatusReady, WorkflowExecutionStatusLeased, WorkflowExecutionStatusWaiting:
+				execution.Status = status
+				execution.LeaseOwner = ""
+				execution.LeaseExpiresAt = nil
+				execution.UpdatedAt = now
+				r.executions[id] = execution
+			}
+		}
+	}
+	for _, execution := range request.ActiveExecutions {
+		status := WorkflowExecutionStatusReady
+		runAt := now
+		waitingTopic := execution.WaitingTopic
+		switch execution.Status {
+		case ExecutionStatusWaiting:
+			if execution.WakeUpAt != nil {
+				runAt = *execution.WakeUpAt
+			} else {
+				status = WorkflowExecutionStatusWaiting
+			}
+		case ExecutionStatusCompleted, ExecutionStatusKilled:
+			status = WorkflowExecutionStatusCompleted
+		case ExecutionStatusCancelled:
+			status = WorkflowExecutionStatusCancelled
+		case ExecutionStatusIncident:
+			status = WorkflowExecutionStatusIncident
+		}
+		createdAt := execution.StartedAt
+		if createdAt.IsZero() {
+			createdAt = request.CreatedAt
+		}
+		r.executions[execution.ExecutionID] = WorkflowExecution{
+			ExecutionID:        execution.ExecutionID,
+			RequestID:          request.RequestID,
+			WorkflowSnapshotID: request.WorkflowSnapshotID,
+			BlockID:            execution.BlockID,
+			Status:             status,
+			RunAt:              runAt,
+			WaitingTopic:       waitingTopic,
+			Attempt:            execution.Attempts,
+			IdempotencyKey:     serviceCallID(request.RequestID, execution.ExecutionID, execution.BlockID),
+			CreatedAt:          createdAt,
+			UpdatedAt:          now,
+		}
+	}
+}
+
+func terminalWorkflowExecutionStatus(status RequestStatus) (WorkflowExecutionStatus, bool) {
+	switch status {
+	case RequestStatusCompleted:
+		return WorkflowExecutionStatusCompleted, true
+	case RequestStatusCancelled:
+		return WorkflowExecutionStatusCancelled, true
+	case RequestStatusFailed:
+		return WorkflowExecutionStatusIncident, true
+	default:
+		return "", false
+	}
 }
 
 func (r *benchmarkRepo) ListEvents(_ context.Context, requestID string, limit int) ([]RequestEvent, error) {

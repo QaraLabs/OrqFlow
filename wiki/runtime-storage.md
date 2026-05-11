@@ -39,11 +39,35 @@ Request creation reads the active snapshot and writes:
 
 The runtime also writes system context values under `workflow.snapshotId`, `workflow.commitHash`, `workflow.shortCommitHash`, and `workflow.sourceRef`.
 
-When the background runner advances a request, it loads the snapshot by `workflowSnapshotId`. If older data lacks that field, it can fall back to `workflowCommitHash`. New deployments affect only new requests unless an operator explicitly teleports a request to another snapshot/commit.
+When a worker advances an execution, it loads the request and the pinned snapshot by `workflowSnapshotId`. New deployments affect only new requests unless an operator explicitly teleports a request to another snapshot/commit.
+
+## Execution Queue And Worker Leases
+
+The worker path is coordinated through Postgres, not process-local memory:
+
+1. Request creation writes the request row and an initial `workflow_executions` row.
+2. Worker processes claim ready rows with `FOR UPDATE SKIP LOCKED`.
+3. A claimed row moves to `leased` and records `lease_owner`, `lease_expires_at`, and an incremented attempt.
+4. The worker loads the request and workflow snapshot, executes one transition, then writes request state, execution queue state, and events.
+5. Waiting receives move to `waiting`; timers move to `ready` with a future `run_at`; terminal requests mark live execution rows as terminal.
+
+This lets many worker processes run concurrently against the same database. A live lease prevents duplicate execution. An expired lease can be reclaimed by another worker after `ORQFLOW_WORKER_LEASE_TTL`.
+
+The request JSON still exposes `activeExecutions` for API/UI compatibility, but worker ownership is stored in `workflow_executions`.
+
+## Service Call Idempotency
+
+Service cube execution is protected by `service_call_results`.
+
+- The idempotency key is `requestId:executionId:blockId`.
+- The HTTP executor sends it as `Idempotency-Key`.
+- Before an external call, the runtime reserves a service-call row.
+- If a completed result already exists, the runtime reuses it and does not dispatch HTTP again.
+- Downstream services should also treat `Idempotency-Key` as their durable side-effect key.
 
 ## Deployment Atomicity
 
-`PublishDeployment` writes these changes in one DB transaction:
+`PublishDeployment` takes a transaction-level advisory lock, then writes these changes in one DB transaction:
 
 - upsert row in `workflow_snapshots`;
 - upsert `workflow_runtime` row named `default` with active snapshot and runtime status;
@@ -52,6 +76,8 @@ When the background runner advances a request, it loads the snapshot by `workflo
 The active runtime pointer and deployment audit cannot diverge within a successful deployment transaction.
 
 `PublishSnapshot` is the lower-level path that writes a snapshot plus active runtime pointer without a deployment audit row.
+
+Migrations also take a transaction-level advisory lock before reading and applying migration files. This keeps concurrent app starts from applying the same schema migration twice.
 
 ## Runtime Events
 
@@ -97,6 +123,16 @@ Current design-phase schema lives in `apps/backend/db/migrations/001_init.sql`.
 - primary key `event_id`;
 - request/execution ids, event type, message, payload JSONB, correlation id, occurrence timestamp.
 
+`workflow_executions`:
+
+- primary key `execution_id`;
+- request id, workflow snapshot id, block id, execution status, `run_at`, optional waiting topic, lease owner, lease expiry, attempt, idempotency key, timestamps.
+
+`service_call_results`:
+
+- primary key `idempotency_key`;
+- request id, execution id, block id, status, response JSONB, error, timestamps.
+
 `workflow_snapshots`:
 
 - primary key `snapshot_id`;
@@ -121,10 +157,16 @@ The initial schema includes:
 - `idx_requests_active_updated_at` partial index for active/non-terminal request scans.
 - `idx_request_events_request_id_occurred_at` for request detail history.
 - `idx_request_events_occurred_at` for recent global event streams.
+- `idx_workflow_executions_ready` partial index for ready execution claim ordering.
+- `idx_workflow_executions_expired_leases` partial index for reclaimable leases.
+- `idx_workflow_executions_request` for request-to-execution lookups.
+- `idx_workflow_executions_waiting_topic` partial index for receive-topic wakeups.
 - `idx_workflow_snapshots_commit_hash` for commit-hash lookup and display/filter compatibility.
 - `idx_workflow_snapshots_source_graph_hash_revision` for deployment revision calculation by source graph hash.
 
-These indexes match the current operator/runtime query paths. When query shape changes, validate index usefulness with `EXPLAIN ANALYZE` before expanding the schema.
+These indexes match the current operator/runtime query paths. The Postgres e2e suite seeds representative ready, leased, waiting, completed, and incident execution rows and asserts hot-path plans with `EXPLAIN (ANALYZE, BUFFERS)`.
+
+`workflow_executions` also has aggressive autovacuum/analyze settings because workers update lease/status rows frequently. Append-heavy tables such as `request_events` should be partitioned by time once event volume makes retention or vacuum pressure visible.
 
 ## Migration Policy
 
