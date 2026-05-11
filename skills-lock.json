@@ -1,6 +1,12 @@
 {
   "version": 1,
   "skills": {
+    "react-flow": {
+      "source": "existential-birds/beagle",
+      "sourceType": "github",
+      "skillPath": "plugins/beagle-react/skills/react-flow/SKILL.md",
+      "computedHash": "24daea215037828ec60608bf5952cd24ed55ff5512d65fc1d636bd0c0b188c5a"
+    },
     "shadcn": {
       "source": "shadcn/ui",
       "sourceType": "github",
