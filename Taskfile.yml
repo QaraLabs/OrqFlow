@@ -200,32 +200,51 @@ tasks:
   # Example workflows
 
   example:
-    desc: Prepare local runtime files and run the bundled example
+    desc: Run the bundled example and ask before refreshing .env
     vars:
       APPROVE: '{{.APPROVE | default ""}}'
     cmds:
       - task: generate
       - task: _build-orqflow
       - |
-        if [ "{{.APPROVE}}" != "y" ] && [ "{{.APPROVE}}" != "yes" ]; then
-          existing="";
-          for file in .env; do
-            if [ -e "$file" ]; then existing="${existing} ${file}"; fi;
-          done;
-          if [ -n "${existing}" ]; then
-            if [ ! -t 0 ]; then echo "Refusing to overwrite:${existing}. Run: task example APPROVE=y"; exit 1; fi;
-            read -r -p "Overwrite local runtime files (${existing# })? [y/N] " answer;
-            case "$answer" in y|Y|yes|YES) ;; *) echo 'Cancelled.'; exit 1;; esac;
-          fi;
+        if [ "{{.APPROVE}}" = "y" ] || [ "{{.APPROVE}}" = "yes" ]; then
+          cp .env.example .env
+          echo 'Refreshed .env from .env.example.'
+        elif [ -t 0 ]; then
+          while true; do
+            read -r -p "Refresh .env from .env.example? [y/n] " answer
+            case "$answer" in
+              y|Y|yes|YES)
+                cp .env.example .env
+                echo 'Refreshed .env from .env.example.'
+                break
+                ;;
+              n|N|no|NO)
+                echo 'Leaving .env unchanged.'
+                break
+                ;;
+              *)
+                echo 'Please answer y or n.'
+                ;;
+            esac
+          done
+        else
+          echo 'Leaving .env unchanged because stdin is not interactive. Run task example APPROVE=y to refresh it from .env.example.'
         fi
       - task: stop
-      - cp .env.example .env
       - mkdir -p .orqflow
       - rm -rf .orqflow/build .orqflow/cache
       - echo 'Starting OrqFlow example with npm-run-all2.'
       - echo 'The example deploys examples/orders-mini/workflow.orq through orqflow deploy --local after the runtime is reachable.'
       - echo 'Open http://localhost:5173 after Vite is ready.'
-      - pnpm run example
+      - |
+        set -a
+        . ./.env.example
+        if [ -f .env ]; then
+          . ./.env
+        fi
+        set +a
+        pnpm run example
 
   demo:
     desc: Drive the bundled example through the HTTP API

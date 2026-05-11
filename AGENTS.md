@@ -30,9 +30,9 @@
 
 ## Generated And Local Files
 - Generated files are committed. If changing `.orq` parsing/validation/generation, SQL queries, migrations, or `examples/orders-mini/workflow.orq`, run `task generate` before build/test commands and include regenerated output.
-- The committed workflow source is `examples/orders-mini/workflow.orq`; `.env` and `.orqflow/` are ignored local runtime state created by `task init` or `task example APPROVE=y`.
-- `task example` prepares local `.env` and `.orqflow`, stops stale local example processes, starts the runtime without an active workflow, then deploys the current local `examples/orders-mini/workflow.orq` content through `orqflow deploy --local`. It prompts before overwriting existing `.env`, `workflow.yaml`, or `workflow.yml`. `task example APPROVE=y` skips the prompt. The actual runtime, deploy command, receiver, and web processes run through `pnpm run example` using `npm-run-all2`.
-- `task demo` expects `task example APPROVE=y` to be running and exercises the deployed workflow through HTTP API requests.
+- The committed workflow source is `examples/orders-mini/workflow.orq`; `.env` and `.orqflow/` are ignored local runtime state created by `task init` or example runs.
+- `task example` prepares local `.orqflow`, asks whether to refresh `.env` from `.env.example`, loads `.env.example` defaults for the process, overlays an existing `.env` when present, stops stale local example processes, starts the runtime without an active workflow, then deploys the current local `examples/orders-mini/workflow.orq` content through `orqflow deploy --local`. Answer `n` to leave `.env` unchanged and continue startup. `task example APPROVE=y` refreshes `.env` without a prompt. The actual runtime, deploy command, receiver, and web processes run through `pnpm run example` using `npm-run-all2`.
+- `task demo` expects `task example` to be running and exercises the deployed workflow through HTTP API requests.
 - `task stop` stops local OrqFlow runtime, modeler, example receiver, and web dev processes; `task kill` is an alias.
 - `task clean APPROVE=y` stops local processes, stops local Compose services, removes the local Postgres Docker volume, and removes local runtime/build artifacts, including `.env`, `.orqflow`, `bin`, and web `dist`.
 

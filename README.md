@@ -27,7 +27,7 @@ task setup
 task generate
 task build
 task check
-task example APPROVE=y
+task example
 task demo
 task stop
 ```
@@ -36,7 +36,7 @@ task stop
 
 `task generate` refreshes SQLC output, Go generate outputs, and the committed example contract artifacts. Run it after changing SQL queries/migrations, `.orq` parsing/validation/generation, or `examples/orders-mini/workflow.orq`.
 
-`task example APPROVE=y` creates local `.env` and `.orqflow` state, stops stale local processes, starts the runtime, deploys the current local `examples/orders-mini/workflow.orq` through `orqflow deploy --local`, starts the receiver backend, and starts the web UI. After it is running, `task demo` drives the live API and operator flow. Use `task stop` to stop local processes.
+`task example` creates local `.orqflow` state, asks whether to refresh `.env` from `.env.example`, loads `.env.example` defaults for the example process, overlays an existing `.env` when present, stops stale local processes, starts the runtime, deploys the current local `examples/orders-mini/workflow.orq` through `orqflow deploy --local`, starts the receiver backend, and starts the web UI. Answer `n` to leave `.env` unchanged and continue startup. Use `task example APPROVE=y` when you want to refresh `.env` without a prompt. After it is running, `task demo` drives the live API and operator flow. Use `task stop` to stop local processes.
 
 ## Runtime Model
 

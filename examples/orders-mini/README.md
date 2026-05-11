@@ -24,7 +24,7 @@ The internal contract generation task writes code into `examples/orders-mini/gen
 task example
 ```
 
-The example prepares local runtime files, stops any old local OrqFlow example processes, starts the runtime without an active workflow, deploys the current local `examples/orders-mini/workflow.orq` contract with `orqflow deploy --local`, then starts the receiver backend and web UI with `npm-run-all2`. If local runtime files already exist, `task example` asks before overwriting them; use `task example APPROVE=y` to skip the prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data in the Compose volume and recreate the example from scratch. The receiver exposes active and deprecated topics side-by-side:
+The example prepares local runtime files, asks whether to refresh `.env` from `.env.example`, stops any old local OrqFlow example processes, starts the runtime without an active workflow, deploys the current local `examples/orders-mini/workflow.orq` contract with `orqflow deploy --local`, then starts the receiver backend and web UI with `npm-run-all2`. Answer `n` to keep `.env` unchanged and continue startup. The process still loads `.env.example` defaults first and overlays an existing `.env` when present. Use `task example APPROVE=y` when you want to refresh `.env` without a prompt. Use `task clean APPROVE=y` first when you want to reset local Postgres data in the Compose volume and recreate the example from scratch. The receiver exposes active and deprecated topics side-by-side:
 
 ```txt
 POST /receivers/create-order-receiver
