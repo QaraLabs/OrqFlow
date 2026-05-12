@@ -59,6 +59,7 @@ type executionState struct {
 type topicUsage struct {
 	Topic           string `json:"topic"`
 	Kind            string `json:"kind"`
+	Backend         string `json:"backend"`
 	Deprecated      string `json:"deprecated"`
 	ActiveRequests  int    `json:"activeRequests"`
 	WaitingRequests int    `json:"waitingRequests"`
@@ -227,7 +228,11 @@ func run(ctx context.Context, out io.Writer, cfg config) error {
 		if topic.Deprecated != "" {
 			deprecated = " deprecated=" + strconv.Quote(topic.Deprecated)
 		}
-		fmt.Fprintf(out, "- %s kind=%s active=%d waiting=%d safeToRemove=%t%s\n", topic.Topic, topic.Kind, topic.ActiveRequests, topic.WaitingRequests, topic.SafeToRemove, deprecated)
+		backend := ""
+		if topic.Backend != "" {
+			backend = " backend=" + topic.Backend
+		}
+		fmt.Fprintf(out, "- %s kind=%s%s active=%d waiting=%d safeToRemove=%t%s\n", topic.Topic, topic.Kind, backend, topic.ActiveRequests, topic.WaitingRequests, topic.SafeToRemove, deprecated)
 	}
 	if !foundApprovalTopic {
 		return fmt.Errorf("topic %q was not reported by operator API", approvalTopic)

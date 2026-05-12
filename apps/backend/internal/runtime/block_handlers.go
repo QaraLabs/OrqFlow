@@ -36,7 +36,7 @@ func (step advanceStep) handleLinearBlock(idx int, execution ExecutionState, blo
 }
 
 func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, block BlockSpec) {
-	step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicDispatch, "service topic dispatched", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic)))
+	step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicDispatch, "service topic dispatched", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend)))
 	step.request.ActiveExecutions[idx].Status = ExecutionStatusActive
 	step.request.ActiveExecutions[idx].WakeUpAt = nil
 	step.request.ActiveExecutions[idx].Attempts++
@@ -61,7 +61,7 @@ func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, bl
 	current.LastError = ""
 	step.request.Blocks[block.ID] = current
 	step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, workflow.EventTypeServiceTopicResult, "service topic completed", func(FlowEdgeSpec) map[string]any {
-		return workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic))
+		return workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend))
 	})
 }
 
@@ -137,7 +137,7 @@ func (step advanceStep) handleReceiveBlock(idx int, execution ExecutionState, bl
 	step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
 	step.request.ActiveExecutions[idx].WaitingTopic = block.Topic
 	step.request.ActiveExecutions[idx].UpdatedAt = step.now
-	step.addEvent(execution.ExecutionID, workflow.EventTypeStepWaiting, "execution is waiting on receive topic", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic)))
+	step.addEvent(execution.ExecutionID, workflow.EventTypeStepWaiting, "execution is waiting on receive topic", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend)))
 }
 
 func (step advanceStep) handleTimerBlock(idx int, execution ExecutionState, block BlockSpec) {

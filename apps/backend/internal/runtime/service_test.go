@@ -125,6 +125,41 @@ func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 	}
 }
 
+func TestBackendConfigurationFailureCreatesIncidentWithoutRetry(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:  "BackendConfigFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "price")}},
+			{ID: "price", Kind: workflow.BlockKindService, Topic: "price-order", Backend: "pricing", Retry: &workflow.RetryPolicy{MaxAttempts: 3, Backoff: "0s"}, Outgoing: []workflow.FlowEdgeSpec{edge("price", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, backendMissingExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	incident, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if incident.Status != workflow.RequestStatusIncidentRestartable || incident.Incident == nil {
+		t.Fatalf("expected restartable incident, got %+v", incident)
+	}
+	if got := incident.ActiveExecutions[0]; got.Status != workflow.ExecutionStatusIncident || got.WakeUpAt != nil {
+		t.Fatalf("expected incident without retry wait, got %+v", got)
+	}
+}
+
 func TestServiceFailRoutesToOnFailTarget(t *testing.T) {
 	ctx := context.Background()
 	definition := workflow.WorkflowDefinition{
@@ -559,7 +594,7 @@ func TestTopicUsagesReportsDeprecatedAndPinnedActiveRequests(t *testing.T) {
 		}},
 		Blocks: []workflow.BlockSpec{
 			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "approval")}},
-			{ID: "approval", Title: "ApproveOrderReceiver", Kind: workflow.BlockKindReceive, Topic: "approve-order-receiver", Deprecated: "Use ApproveOrderReceiverV2", Outgoing: []workflow.FlowEdgeSpec{edge("approval", "done")}},
+			{ID: "approval", Title: "ApproveOrderReceiver", Kind: workflow.BlockKindReceive, Topic: "approve-order-receiver", Backend: "orders", Deprecated: "Use ApproveOrderReceiverV2", Outgoing: []workflow.FlowEdgeSpec{edge("approval", "done")}},
 			{ID: "done", Kind: workflow.BlockKindFinish},
 		},
 	}
@@ -573,11 +608,13 @@ command ApproveOrder {
 
 receiver ApproveOrderReceiver {
   @deprecated(reason="Use ApproveOrderReceiverV2")
+  backend = orders
   accepts ApproveOrder;
 }
 
 cube ValidateOrder {
   @deprecated(reason="Use ValidateOrderV2")
+  backend = risk
   input ApproveOrder;
   output ApproveOrder;
 }
@@ -602,10 +639,10 @@ cube ValidateOrder {
 	for _, usage := range usages {
 		byTopic[usage.Topic] = usage
 	}
-	if got := byTopic["approve-order-receiver"]; got.SafeToRemove || got.WaitingRequests != 1 || got.Deprecated != "Use ApproveOrderReceiverV2" {
+	if got := byTopic["approve-order-receiver"]; got.SafeToRemove || got.WaitingRequests != 1 || got.Deprecated != "Use ApproveOrderReceiverV2" || got.Backend != "orders" {
 		t.Fatalf("unexpected receiver usage: %+v", got)
 	}
-	if got := byTopic["validate-order"]; !got.SafeToRemove || got.Deprecated != "Use ValidateOrderV2" {
+	if got := byTopic["validate-order"]; !got.SafeToRemove || got.Deprecated != "Use ValidateOrderV2" || got.Backend != "risk" {
 		t.Fatalf("unexpected unused deprecated cube usage: %+v", got)
 	}
 }
@@ -708,5 +745,15 @@ func (e *failOnceExecutor) Execute(context.Context, WorkflowSnapshot, Request, E
 }
 
 func (*failOnceExecutor) Topics(WorkflowDefinition) []string {
+	return nil
+}
+
+type backendMissingExecutor struct{}
+
+func (backendMissingExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+	return nil, workflow.ErrBackendNotConfigured
+}
+
+func (backendMissingExecutor) Topics(WorkflowDefinition) []string {
 	return nil
 }

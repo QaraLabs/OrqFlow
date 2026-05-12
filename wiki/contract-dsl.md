@@ -70,12 +70,13 @@ Receivers are integration entrypoints:
 
 ```orq
 receiver ApproveOrderReceiverV2 {
+  backend = orders
   accepts ApproveOrderV2
   timeout = 24h
 }
 ```
 
-`accepts` is required. `returns` is optional. A receiver without `returns` generates `HandleX(ctx, input) error` and returns `204 No Content` from generated HTTP/gateway handlers on success. Receivers can declare `idempotency_key`, `timeout`, `emits`, and `@deprecated`.
+`accepts` is required. `returns` is optional. A receiver without `returns` generates `HandleX(ctx, input) error` and returns `204 No Content` from generated HTTP/gateway handlers on success. Receivers can declare `backend`, `idempotency_key`, `timeout`, `emits`, and `@deprecated`.
 
 The first `receive <Receiver>` in a flow declares the workflow entry receiver. A named receive step, `receive approval = ApproveOrderReceiverV2`, waits for a message on the receiver topic.
 
@@ -85,6 +86,7 @@ Cubes are service steps:
 
 ```orq
 cube PriceOrder {
+  backend = pricing
   input CreateOrder
   output Order
   on_fail -> skip_notify
@@ -96,7 +98,7 @@ cube PriceOrder {
 }
 ```
 
-`input` and `output` are required. `retry` is runtime metadata. Declared business errors can route before generic fail/incident handling:
+`input` and `output` are required. `backend` is an optional logical backend name resolved by runtime config; omitted means `default`. `retry` is runtime metadata. Declared business errors can route before generic fail/incident handling:
 
 ```orq
 cube ValidateOrderV2 {

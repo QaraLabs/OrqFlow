@@ -48,7 +48,7 @@ task stop
 - New requests use the active snapshot at creation time.
 - Existing requests advance with their stored `workflowSnapshotId`, so later deployments do not silently move in-flight work to a new graph.
 - Worker instances claim executable rows from Postgres with `FOR UPDATE SKIP LOCKED`. Each execution has a lease owner and lease expiry, so many workers can run concurrently without all of them scanning the same active requests.
-- Service task dispatch is guarded by a `requestId:executionId:blockId` idempotency key. The runtime records service-call results and sends the same key as the `Idempotency-Key` HTTP header.
+- Service task dispatch resolves each cube's logical backend name through `ORQFLOW_BACKENDS`, then posts to `/services/{topic}`. Dispatch is guarded by a `requestId:executionId:blockId` idempotency key. The runtime records service-call results and sends the same key as the `Idempotency-Key` HTTP header.
 
 ## Scaling Model
 

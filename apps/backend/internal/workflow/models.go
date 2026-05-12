@@ -188,6 +188,7 @@ type TopicUsage struct {
 	Topic                string   `json:"topic"`
 	Kind                 string   `json:"kind"`
 	Name                 string   `json:"name"`
+	Backend              string   `json:"backend,omitempty"`
 	Deprecated           string   `json:"deprecated,omitempty"`
 	ActiveRequests       int      `json:"activeRequests"`
 	WaitingRequests      int      `json:"waitingRequests"`

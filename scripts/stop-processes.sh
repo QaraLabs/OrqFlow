@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo="$(pwd)"
-ports=(17400 17402 5173 18080)
+ports=(17400 17402 5173 18080 18081)
 pids=()
 seen=" "
 

@@ -692,6 +692,11 @@ function BlockContent(props: {
             <span translate="no">{props.block.topic}</span>
           </div>
         ) : null}
+        {props.block.backend ? (
+          <div className="rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+            backend: <span translate="no">{props.block.backend}</span>
+          </div>
+        ) : null}
         {props.block.duration ? (
           <div className="rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
             timer: <span translate="no">{props.block.duration}</span>

@@ -38,8 +38,8 @@ type DSLConstructMetadata struct {
 
 var (
 	topLevelPreambleKeywords = []string{KeywordSyntax, KeywordPackage, KeywordOption, KeywordImport}
-	receiverFieldKeywords    = []string{KeywordAccepts, KeywordReturns, KeywordEmits, KeywordIdempotencyKey, KeywordTimeout}
-	cubeFieldKeywords        = []string{KeywordInput, KeywordOutput, KeywordError, KeywordOnError, KeywordOnFail, KeywordRetry}
+	receiverFieldKeywords    = []string{KeywordAccepts, KeywordReturns, KeywordEmits, KeywordBackend, KeywordIdempotencyKey, KeywordTimeout}
+	cubeFieldKeywords        = []string{KeywordInput, KeywordOutput, KeywordBackend, KeywordError, KeywordOnError, KeywordOnFail, KeywordRetry}
 	retryFieldKeywords       = []string{KeywordMaxAttempts, KeywordBackoff}
 	routeKeywords            = []string{KeywordWhen, KeywordDefault}
 	loopRouteKeywords        = []string{KeywordRepeat, KeywordExit}
@@ -52,8 +52,8 @@ var topLevelBlockMetadata = []DSLConstructMetadata{
 	{Keyword: KeywordEvent, BlockKind: KeywordEvent, VisualLabel: "Event", VisualIcon: "radio", VisualCategory: DSLCategorySchema, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Message emitted by workflow activity.", DocsExample: "event OrderCreated { id: uuid = 1; }"},
 	{Keyword: KeywordCommand, BlockKind: KeywordCommand, VisualLabel: "Command", VisualIcon: "send", VisualCategory: DSLCategorySchema, LSPSymbolKind: DSLSymbolKindStruct, DocsSummary: "Request payload accepted by receivers.", DocsExample: "command CreateOrder { id: uuid = 1; }"},
 	{Keyword: KeywordEnum, BlockKind: KeywordEnum, VisualLabel: "Enum", VisualIcon: "list", VisualCategory: DSLCategorySchema, LSPSymbolKind: DSLSymbolKindEnum, DocsSummary: "Closed set of named values.", DocsExample: "enum OrderStatus { ORDER_STATUS_PENDING = 1; }"},
-	{Keyword: KeywordReceiver, BlockKind: KeywordReceiver, AllowedFields: receiverFieldKeywords, VisualLabel: "Receiver", VisualIcon: "inbox", VisualCategory: DSLCategoryContract, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "External entry point for messages.", DocsExample: "receiver CreateOrderReceiver { accepts CreateOrder; }"},
-	{Keyword: KeywordCube, BlockKind: KeywordCube, AllowedFields: cubeFieldKeywords, VisualLabel: "Cube", VisualIcon: "box", VisualCategory: DSLCategoryContract, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Service unit used by a workflow step.", DocsExample: "cube ValidateOrder { input CreateOrder; output CreateOrder; }"},
+	{Keyword: KeywordReceiver, BlockKind: KeywordReceiver, AllowedFields: receiverFieldKeywords, VisualLabel: "Receiver", VisualIcon: "inbox", VisualCategory: DSLCategoryContract, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "External entry point for messages.", DocsExample: "receiver CreateOrderReceiver { backend = orders; accepts CreateOrder; }"},
+	{Keyword: KeywordCube, BlockKind: KeywordCube, AllowedFields: cubeFieldKeywords, VisualLabel: "Cube", VisualIcon: "box", VisualCategory: DSLCategoryContract, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Service unit used by a workflow step.", DocsExample: "cube ValidateOrder { backend = orders; input CreateOrder; output CreateOrder; }"},
 	{Keyword: KeywordFlow, BlockKind: KeywordFlow, AllowedFields: []string{KeywordReceive, KeywordStep, KeywordTask, KeywordTimer, KeywordKill, KeywordFinish, KeywordExclusive, KeywordIf, KeywordLoop, KeywordReturns}, VisualLabel: "Flow", VisualIcon: "workflow", VisualCategory: DSLCategoryFlow, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Workflow block graph.", DocsExample: "flow CreateOrderFlow { receive CreateOrderReceiver; }"},
 	{Keyword: KeywordLayout, BlockKind: KeywordLayout, AllowedFields: layoutFieldKeywords, VisualLabel: "Layout", VisualIcon: "layout-dashboard", VisualCategory: DSLCategoryLayout, LSPSymbolKind: DSLSymbolKindObject, DocsSummary: "Canvas positions for flow blocks.", DocsExample: "layout CreateOrderFlow { block validate at 240,0; }"},
 }

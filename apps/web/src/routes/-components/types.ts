@@ -74,6 +74,7 @@ export type WorkflowBlock = {
   deprecated?: string;
   outgoing?: WorkflowEdge[];
   topic?: string;
+  backend?: string;
   duration?: string;
   retry?: {
     maxAttempts: number;

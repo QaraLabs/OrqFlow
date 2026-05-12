@@ -38,6 +38,7 @@ const (
 	KeywordAccepts        = "accepts"
 	KeywordReturns        = "returns"
 	KeywordEmits          = "emits"
+	KeywordBackend        = "backend"
 	KeywordIdempotencyKey = "idempotency_key"
 	KeywordTimeout        = "timeout"
 	KeywordInput          = "input"

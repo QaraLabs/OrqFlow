@@ -78,6 +78,7 @@ type Receiver struct {
 	Name           string
 	Accepts        string
 	Returns        string
+	Backend        string
 	IdempotencyKey string
 	Timeout        string
 	Emits          []string
@@ -88,6 +89,7 @@ type Cube struct {
 	Name       string
 	Input      string
 	Output     string
+	Backend    string
 	Errors     []string
 	OnErrors   []ErrorRoute
 	Retry      *RetryPolicy

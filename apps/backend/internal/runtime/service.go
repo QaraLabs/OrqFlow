@@ -404,7 +404,10 @@ func (s *Service) TopicUsages(ctx context.Context) ([]TopicUsage, error) {
 			}
 			usage := usages[block.Topic]
 			if usage.Topic == "" {
-				usage = TopicUsage{Topic: block.Topic, Kind: string(block.Kind), Name: block.Title, Deprecated: block.Deprecated}
+				usage = TopicUsage{Topic: block.Topic, Kind: string(block.Kind), Name: block.Title, Backend: block.Backend, Deprecated: block.Deprecated}
+			}
+			if usage.Backend == "" {
+				usage.Backend = block.Backend
 			}
 			usage.ActiveRequests++
 			if execution.Status == ExecutionStatusWaiting {
@@ -612,11 +615,11 @@ func topicDeclarations(sourceContract string) map[string]TopicUsage {
 	}
 	for _, receiver := range doc.Receivers {
 		topic := kebab(receiver.Name)
-		usages[topic] = TopicUsage{Topic: topic, Kind: "receiver", Name: receiver.Name, Deprecated: receiver.Deprecated}
+		usages[topic] = TopicUsage{Topic: topic, Kind: "receiver", Name: receiver.Name, Backend: receiver.Backend, Deprecated: receiver.Deprecated}
 	}
 	for _, cube := range doc.Cubes {
 		topic := kebab(cube.Name)
-		usages[topic] = TopicUsage{Topic: topic, Kind: "cube", Name: cube.Name, Deprecated: cube.Deprecated}
+		usages[topic] = TopicUsage{Topic: topic, Kind: "cube", Name: cube.Name, Backend: cube.Backend, Deprecated: cube.Deprecated}
 	}
 	return usages
 }

@@ -83,6 +83,7 @@ type WorkflowBlockResponse = {
   deprecated?: string;
   outgoing?: WorkflowEdgeResponse[];
   topic?: string;
+  backend?: string;
   duration?: string;
   retry?: {
     maxAttempts: number;

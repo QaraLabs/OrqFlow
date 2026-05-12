@@ -37,6 +37,7 @@ const (
 	EventPayloadBlockID                  = "blockId"
 	EventPayloadEdgeID                   = "edgeId"
 	EventPayloadTopic                    = "topic"
+	EventPayloadBackend                  = "backend"
 	EventPayloadError                    = "error"
 	EventPayloadTo                       = "to"
 	EventPayloadAttempt                  = "attempt"
@@ -76,6 +77,13 @@ func PayloadEdgeID(edgeID string) EventPayloadField {
 
 func PayloadTopic(topic string) EventPayloadField {
 	return EventPayloadField{key: EventPayloadTopic, value: topic}
+}
+
+func PayloadBackend(backend string) EventPayloadField {
+	if backend == "" {
+		backend = "default"
+	}
+	return EventPayloadField{key: EventPayloadBackend, value: backend}
 }
 
 func PayloadError(err string) EventPayloadField {

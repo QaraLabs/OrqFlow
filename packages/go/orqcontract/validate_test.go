@@ -165,6 +165,26 @@ func TestValidateRejectsImportAndFlowShapeErrors(t *testing.T) {
 			wantErr: "cube ValidateOrder retry max_attempts must be at least 1",
 		},
 		{
+			name: "invalid receiver backend",
+			doc: &Document{
+				Syntax:    "orq/v1",
+				Package:   "demo.v1",
+				Structs:   []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "id", Type: TypeRef{Name: "string"}, Tag: 1}}}},
+				Receivers: []Receiver{{Name: "CreateOrderReceiver", Accepts: "CreateOrder", Backend: "orders api"}},
+			},
+			wantErr: `receiver CreateOrderReceiver backend: backend name "orders api" contains invalid character`,
+		},
+		{
+			name: "invalid cube backend",
+			doc: &Document{
+				Syntax:  "orq/v1",
+				Package: "demo.v1",
+				Structs: []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "id", Type: TypeRef{Name: "string"}, Tag: 1}}}},
+				Cubes:   []Cube{{Name: "ValidateOrder", Input: "CreateOrder", Output: "CreateOrder", Backend: "risk/api"}},
+			},
+			wantErr: `cube ValidateOrder backend: backend name "risk/api" contains invalid character`,
+		},
+		{
 			name: "invalid cube error name",
 			doc: &Document{
 				Syntax:  "orq/v1",

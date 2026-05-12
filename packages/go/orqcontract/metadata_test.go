@@ -9,6 +9,7 @@ func TestDSLMetadataCoversKeywordsAndFlowKinds(t *testing.T) {
 		KeywordCube,
 		KeywordFlow,
 		KeywordStep,
+		KeywordBackend,
 		KeywordOnError,
 		KeywordDefault,
 		KeywordBlock,

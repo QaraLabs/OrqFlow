@@ -1,9 +1,11 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -12,6 +14,7 @@ import (
 type Config struct {
 	HTTPAddr                      string
 	BackendURL                    string
+	Backends                      map[string]string
 	DatabaseURL                   string
 	DeployToken                   string
 	LogLevel                      string
@@ -65,9 +68,16 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
+	backendURL := getenv("ORQFLOW_BACKEND_URL", "http://127.0.0.1:18080")
+	backends, err := parseBackends(backendURL, os.Getenv("ORQFLOW_BACKENDS"))
+	if err != nil {
+		return Config{}, err
+	}
+
 	cfg := Config{
 		HTTPAddr:                      getenv("ORQFLOW_HTTP_ADDR", ":17400"),
-		BackendURL:                    getenv("ORQFLOW_BACKEND_URL", "http://127.0.0.1:18080"),
+		BackendURL:                    backendURL,
+		Backends:                      backends,
 		DatabaseURL:                   getenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"),
 		DeployToken:                   getenv("ORQFLOW_DEPLOY_TOKEN", ""),
 		LogLevel:                      getenv("ORQFLOW_LOG_LEVEL", "info"),
@@ -101,6 +111,19 @@ func (c Config) Validate() error {
 	if c.BackendURL == "" {
 		return fmt.Errorf("ORQFLOW_BACKEND_URL is required")
 	}
+	if c.Backends != nil {
+		for name, url := range c.Backends {
+			if strings.TrimSpace(name) == "" {
+				return fmt.Errorf("ORQFLOW_BACKENDS contains an empty backend name")
+			}
+			if strings.TrimSpace(url) == "" {
+				return fmt.Errorf("ORQFLOW_BACKENDS backend %s has an empty URL", name)
+			}
+		}
+		if _, ok := c.Backends["default"]; !ok {
+			return fmt.Errorf("ORQFLOW_BACKENDS must include default backend")
+		}
+	}
 	switch c.Role {
 	case "all", "api", "worker":
 	default:
@@ -113,6 +136,30 @@ func (c Config) Validate() error {
 		return fmt.Errorf("ORQFLOW_WORKER_CONCURRENCY must be positive")
 	}
 	return nil
+}
+
+func parseBackends(defaultURL string, raw string) (map[string]string, error) {
+	backends := map[string]string{"default": strings.TrimRight(defaultURL, "/")}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return backends, nil
+	}
+	var configured map[string]string
+	if err := json.Unmarshal([]byte(raw), &configured); err != nil {
+		return nil, fmt.Errorf("parse ORQFLOW_BACKENDS: %w", err)
+	}
+	for name, url := range configured {
+		name = strings.TrimSpace(name)
+		url = strings.TrimRight(strings.TrimSpace(url), "/")
+		if name == "" {
+			return nil, fmt.Errorf("ORQFLOW_BACKENDS contains an empty backend name")
+		}
+		if url == "" {
+			return nil, fmt.Errorf("ORQFLOW_BACKENDS backend %s has an empty URL", name)
+		}
+		backends[name] = url
+	}
+	return backends, nil
 }
 
 func getenv(key, fallback string) string {

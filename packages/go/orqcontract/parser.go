@@ -341,6 +341,15 @@ func parseReceiver(name string, body []string) (Receiver, error) {
 			receiver.Accepts = strings.TrimSpace(strings.TrimPrefix(line, "accepts "))
 		case strings.HasPrefix(line, "returns "):
 			receiver.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
+		case strings.HasPrefix(line, "backend"):
+			value, err := parseAssignment(line, "backend")
+			if err != nil {
+				return Receiver{}, err
+			}
+			if value == "" {
+				return Receiver{}, fmt.Errorf("receiver %s backend is required when declared", name)
+			}
+			receiver.Backend = value
 		case strings.HasPrefix(line, "emits "):
 			receiver.Emits = append(receiver.Emits, strings.TrimSpace(strings.TrimPrefix(line, "emits ")))
 		case strings.HasPrefix(line, "idempotency_key"):
@@ -356,7 +365,7 @@ func parseReceiver(name string, body []string) (Receiver, error) {
 			}
 			receiver.Timeout = value
 		default:
-			return Receiver{}, statementError("receiver", line, ReceiverFieldKeywords(), "receiver blocks support accepts, returns, emits, idempotency_key, timeout, and @deprecated")
+			return Receiver{}, statementError("receiver", line, ReceiverFieldKeywords(), "receiver blocks support accepts, returns, backend, emits, idempotency_key, timeout, and @deprecated")
 		}
 	}
 	return receiver, nil
@@ -378,6 +387,15 @@ func parseCube(name string, body []string) (Cube, error) {
 			cube.Input = strings.TrimSpace(strings.TrimPrefix(line, "input "))
 		case strings.HasPrefix(line, "output "):
 			cube.Output = strings.TrimSpace(strings.TrimPrefix(line, "output "))
+		case strings.HasPrefix(line, "backend"):
+			value, err := parseAssignment(line, "backend")
+			if err != nil {
+				return Cube{}, err
+			}
+			if value == "" {
+				return Cube{}, fmt.Errorf("cube %s backend is required when declared", name)
+			}
+			cube.Backend = value
 		case strings.HasPrefix(line, "error "):
 			cube.Errors = append(cube.Errors, strings.TrimSpace(strings.TrimPrefix(line, "error ")))
 		case strings.HasPrefix(line, "on_error "):
@@ -401,7 +419,7 @@ func parseCube(name string, body []string) (Cube, error) {
 			cube.Retry = retry
 			index = nextIndex
 		default:
-			return Cube{}, statementError("cube", line, CubeFieldKeywords(), "cube blocks support input, output, error, on_error, on_fail, retry, and @deprecated")
+			return Cube{}, statementError("cube", line, CubeFieldKeywords(), "cube blocks support input, output, backend, error, on_error, on_fail, retry, and @deprecated")
 		}
 	}
 	return cube, nil

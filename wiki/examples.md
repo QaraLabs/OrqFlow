@@ -59,7 +59,7 @@ The active flow receives `CreateOrderReceiver`, validates the order with `Valida
 
 ## Service Input And Context
 
-Service cube execution posts to the backend service URL configured by `ORQFLOW_BACKEND_URL`. The runtime sends request metadata, the active execution, the block/topic, typed `input`, and full workflow `context`. Service responses return an `output` object whose fields are merged into workflow context.
+Service cube execution posts to the backend service URL selected by the cube's logical `backend` name. The bundled example routes order validation to the `orders` backend on `:18080` and pricing to the `pricing` backend on `:18081` through `ORQFLOW_BACKENDS`. The runtime sends request metadata, the active execution, the block/topic/backend, typed `input`, and full workflow `context`. Service responses return an `output` object whose fields are merged into workflow context.
 
 Each service request includes `Idempotency-Key: <requestId>:<executionId>:<blockId>`. Example backends should treat that key as the durable deduplication key for side effects.
 

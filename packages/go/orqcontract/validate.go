@@ -100,6 +100,9 @@ func Validate(doc *Document) error {
 		if receiver.Accepts == "" {
 			return fmt.Errorf("receiver %s must declare accepts", receiver.Name)
 		}
+		if err := validateBackendName(receiver.Backend); err != nil {
+			return fmt.Errorf("receiver %s backend: %w", receiver.Name, err)
+		}
 		if err := validateNamedType(receiver.Accepts, types, imports); err != nil {
 			return fmt.Errorf("receiver %s accepts: %w", receiver.Name, err)
 		}
@@ -112,6 +115,9 @@ func Validate(doc *Document) error {
 	for _, cube := range doc.Cubes {
 		if cube.Input == "" || cube.Output == "" {
 			return fmt.Errorf("cube %s must declare input and output", cube.Name)
+		}
+		if err := validateBackendName(cube.Backend); err != nil {
+			return fmt.Errorf("cube %s backend: %w", cube.Name, err)
 		}
 		if err := validateNamedType(cube.Input, types, imports); err != nil {
 			return fmt.Errorf("cube %s input: %w", cube.Name, err)
@@ -179,6 +185,19 @@ func validateCubeErrors(cube Cube) error {
 			return fmt.Errorf("cube %s repeats on_error route for %s", cube.Name, route.Error)
 		}
 		routes[route.Error] = struct{}{}
+	}
+	return nil
+}
+
+func validateBackendName(value string) error {
+	if value == "" {
+		return nil
+	}
+	for index, r := range value {
+		if r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
+			continue
+		}
+		return fmt.Errorf("backend name %q contains invalid character at position %d", value, index)
 	}
 	return nil
 }

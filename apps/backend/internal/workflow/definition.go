@@ -73,6 +73,7 @@ type BlockSpec struct {
 	Description string           `json:"description,omitempty"`
 	Outgoing    []FlowEdgeSpec   `json:"outgoing,omitempty"`
 	Topic       string           `json:"topic,omitempty"`
+	Backend     string           `json:"backend,omitempty"`
 	Duration    string           `json:"duration,omitempty"`
 	Retry       *RetryPolicy     `json:"retry,omitempty"`
 	Errors      []CubeErrorSpec  `json:"errors,omitempty"`
@@ -195,7 +196,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 		Description: fmt.Sprintf("Runtime flow generated from %s", doc.Package),
 		Entry:       entry,
 	}
-	blocks := []BlockSpec{{ID: "start", Title: titleFromReceiver(flow.Receiver), Kind: BlockKindStart, Description: "Contract receiver entrypoint", Color: BlockColorWhite, Deprecated: entryReceiver.Deprecated}}
+	blocks := []BlockSpec{{ID: "start", Title: titleFromReceiver(flow.Receiver), Kind: BlockKindStart, Description: "Contract receiver entrypoint", Backend: entryReceiver.Backend, Color: BlockColorWhite, Deprecated: entryReceiver.Deprecated}}
 	previous := "start"
 	for _, step := range flow.Steps {
 		id := orqcontract.KebabName(step.Name)
@@ -215,7 +216,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 			if err != nil {
 				return WorkflowDefinition{}, err
 			}
-			blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Receive message %s", step.Receiver), Topic: orqcontract.KebabName(step.Receiver), Color: color, Deprecated: receiver.Deprecated})
+			blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Receive message %s", step.Receiver), Topic: orqcontract.KebabName(step.Receiver), Backend: receiver.Backend, Color: color, Deprecated: receiver.Deprecated})
 		case orqcontract.FlowStepKindTask:
 			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTask, Description: "Design task", Color: color})
 		case orqcontract.FlowStepKindTimer:
@@ -266,7 +267,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 			if err != nil {
 				return WorkflowDefinition{}, err
 			}
-			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: orqcontract.KebabName(step.Cube), Retry: retryFromContract(cube.Retry), Errors: errorsFromContract(cube.Errors), ErrorRoutes: errorRoutesFromContract(cube.OnErrors), FailTarget: orqcontract.KebabName(cube.OnFail), Color: color, Deprecated: cube.Deprecated})
+			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: orqcontract.KebabName(step.Cube), Backend: cube.Backend, Retry: retryFromContract(cube.Retry), Errors: errorsFromContract(cube.Errors), ErrorRoutes: errorRoutesFromContract(cube.OnErrors), FailTarget: orqcontract.KebabName(cube.OnFail), Color: color, Deprecated: cube.Deprecated})
 		default:
 			return WorkflowDefinition{}, fmt.Errorf("flow %s step %s has unsupported kind %s", flow.Name, step.Name, step.Kind)
 		}

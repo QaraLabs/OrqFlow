@@ -17,22 +17,34 @@ var localOrderID = uuid.MustParse("33333333-3333-3333-3333-333333333333")
 func main() {
 	const fn = "examples.orders-mini.main"
 
-	addr := os.Getenv("ORDERS_BACKEND_ADDR")
-	if addr == "" {
-		addr = ":18080"
-	}
+	ordersAddr := getenv("ORDERS_BACKEND_ADDR", ":18080")
+	pricingAddr := getenv("PRICING_BACKEND_ADDR", ":18081")
 
 	server := ordersv1.NewServer()
 	server.RegisterCreateOrderReceiverFunc(createOrder)
 	server.RegisterApproveOrderReceiverFunc(approveOrder)
 	server.RegisterApproveOrderReceiverV2Func(approveOrderV2)
 
-	mux := http.NewServeMux()
-	mux.Handle("/", server)
-	mux.HandleFunc("/services/", handleService)
+	ordersMux := http.NewServeMux()
+	ordersMux.Handle("/", server)
+	ordersMux.HandleFunc("/services/", handleOrdersService)
 
-	log.Printf("%s: orders mini backend listening on %s", fn, addr)
-	log.Fatalf("%s: %v", fn, http.ListenAndServe(addr, mux))
+	pricingMux := http.NewServeMux()
+	pricingMux.HandleFunc("/services/", handlePricingService)
+
+	go func() {
+		log.Printf("%s: orders backend listening on %s", fn, ordersAddr)
+		log.Fatalf("%s: %v", fn, http.ListenAndServe(ordersAddr, ordersMux))
+	}()
+	log.Printf("%s: pricing backend listening on %s", fn, pricingAddr)
+	log.Fatalf("%s: %v", fn, http.ListenAndServe(pricingAddr, pricingMux))
+}
+
+func getenv(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }
 
 func createOrder(_ context.Context, input ordersv1.CreateOrder) (ordersv1.OrderCreated, error) {
@@ -67,11 +79,12 @@ type serviceTaskRequest struct {
 	ExecutionID string         `json:"executionId"`
 	BlockID     string         `json:"blockId"`
 	Topic       string         `json:"topic"`
+	Backend     string         `json:"backend"`
 	Input       map[string]any `json:"input"`
 	Context     map[string]any `json:"context"`
 }
 
-func handleService(w http.ResponseWriter, r *http.Request) {
+func handleOrdersService(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -86,16 +99,34 @@ func handleService(w http.ResponseWriter, r *http.Request) {
 	switch topic {
 	case "validate-order", "validate-order-v2":
 		output = createOrderOutput(input.Input)
-	case "price-order":
-		output = map[string]any{
-			"id":          localOrderID.String(),
-			"customer_id": input.Input["customer_id"],
-			"status":      "pending",
-			"total":       "100.00",
-		}
 	default:
 		http.Error(w, "unknown service topic", http.StatusNotFound)
 		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"output": output})
+}
+
+func handlePricingService(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var input serviceTaskRequest
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	topic := strings.TrimPrefix(r.URL.Path, "/services/")
+	if topic != "price-order" {
+		http.Error(w, "unknown service topic", http.StatusNotFound)
+		return
+	}
+	output := map[string]any{
+		"id":          localOrderID.String(),
+		"customer_id": input.Input["customer_id"],
+		"status":      "pending",
+		"total":       "100.00",
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"output": output})

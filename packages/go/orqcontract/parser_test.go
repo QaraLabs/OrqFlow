@@ -33,6 +33,7 @@ event OrderCreated {
 }
 
 receiver CreateOrderReceiver {
+  backend = orders;
   accepts CreateOrder;
   returns OrderCreated;
   emits OrderCreated;
@@ -44,6 +45,7 @@ receiver ApproveOrderReceiver {
 }
 
 cube ValidateOrder {
+  backend = risk;
   input CreateOrder;
   output CreateOrder;
 }
@@ -78,6 +80,9 @@ flow CreateOrderFlow {
 	}
 	if got := doc.Structs[0].Relations[0].RemoteType; got != "Customer" {
 		t.Fatalf("unexpected remote type %q", got)
+	}
+	if doc.Receivers[0].Backend != "orders" || doc.Cubes[0].Backend != "risk" {
+		t.Fatalf("unexpected backend metadata: receivers=%+v cubes=%+v", doc.Receivers, doc.Cubes)
 	}
 }
 

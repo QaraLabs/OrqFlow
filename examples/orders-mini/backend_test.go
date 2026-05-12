@@ -33,7 +33,7 @@ func TestValidateServiceReturnsDomainOutputOnly(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/services/validate-order-v2", bytes.NewReader(raw))
 	rec := httptest.NewRecorder()
-	handleService(rec, req)
+	handleOrdersService(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
@@ -62,7 +62,7 @@ func TestPriceOrderServiceUsesInputInsteadOfContext(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/services/price-order", bytes.NewReader(raw))
 	rec := httptest.NewRecorder()
-	handleService(rec, req)
+	handlePricingService(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected price-order status 200, got %d: %s", rec.Code, rec.Body.String())
@@ -103,14 +103,14 @@ func TestReceiversReturnExpectedOrderPayloads(t *testing.T) {
 func TestServiceHandlerErrorsAndPriceOrder(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/services/price-order", nil)
 	rec := httptest.NewRecorder()
-	handleService(rec, req)
+	handlePricingService(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("expected method not allowed, got %d", rec.Code)
 	}
 
 	req = httptest.NewRequest(http.MethodPost, "/services/price-order", bytes.NewBufferString(`{`))
 	rec = httptest.NewRecorder()
-	handleService(rec, req)
+	handlePricingService(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected bad request, got %d", rec.Code)
 	}
@@ -121,15 +121,22 @@ func TestServiceHandlerErrorsAndPriceOrder(t *testing.T) {
 	}
 	req = httptest.NewRequest(http.MethodPost, "/services/price-order", bytes.NewReader(raw))
 	rec = httptest.NewRecorder()
-	handleService(rec, req)
+	handlePricingService(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected price-order status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	req = httptest.NewRequest(http.MethodPost, "/services/missing", bytes.NewReader(raw))
 	rec = httptest.NewRecorder()
-	handleService(rec, req)
+	handlePricingService(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected not found, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/services/price-order", bytes.NewReader(raw))
+	rec = httptest.NewRecorder()
+	handleOrdersService(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected orders backend not found for price-order, got %d", rec.Code)
 	}
 }

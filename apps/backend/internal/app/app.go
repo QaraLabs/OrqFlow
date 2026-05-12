@@ -48,7 +48,7 @@ func Build(ctx context.Context) (*Runtime, error) {
 			_ = store.Close()
 		}
 	}()
-	serviceExecutor := executor.NewHTTPServiceExecutor(cfg.BackendURL)
+	serviceExecutor := executor.NewHTTPServiceExecutorWithBackends(cfg.Backends)
 	service := appruntime.NewService(store, serviceExecutor)
 	service.ConfigureWorker(cfg.WorkerID, cfg.WorkerBatchSize, cfg.WorkerConcurrency, cfg.WorkerLeaseTTL)
 	service.SetRuntimeProviders(logBuffer.Entries)

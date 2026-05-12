@@ -14,13 +14,21 @@ import (
 )
 
 type HTTPServiceExecutor struct {
-	baseURL    string
+	backends   map[string]string
 	httpClient *http.Client
 }
 
 func NewHTTPServiceExecutor(baseURL string) HTTPServiceExecutor {
+	return NewHTTPServiceExecutorWithBackends(map[string]string{"default": baseURL})
+}
+
+func NewHTTPServiceExecutorWithBackends(backends map[string]string) HTTPServiceExecutor {
+	normalized := make(map[string]string, len(backends))
+	for name, url := range backends {
+		normalized[name] = strings.TrimRight(url, "/")
+	}
 	return HTTPServiceExecutor{
-		baseURL: strings.TrimRight(baseURL, "/"),
+		backends: normalized,
 		httpClient: &http.Client{
 			Timeout: 15 * time.Second,
 		},
@@ -28,14 +36,20 @@ func NewHTTPServiceExecutor(baseURL string) HTTPServiceExecutor {
 }
 
 func (e HTTPServiceExecutor) Execute(ctx context.Context, _ workflow.WorkflowSnapshot, request workflow.Request, execution workflow.ExecutionState, block workflow.BlockSpec) (map[string]any, error) {
-	if e.baseURL == "" {
-		return nil, fmt.Errorf("ORQFLOW_BACKEND_URL is required for service task execution")
+	backendName := block.Backend
+	if backendName == "" {
+		backendName = "default"
+	}
+	baseURL := e.backends[backendName]
+	if baseURL == "" {
+		return nil, fmt.Errorf("%w: %s", workflow.ErrBackendNotConfigured, backendName)
 	}
 	payload := map[string]any{
 		"requestId":   request.RequestID,
 		"executionId": execution.ExecutionID,
 		"blockId":     block.ID,
 		"topic":       block.Topic,
+		"backend":     backendName,
 		"context":     request.Context,
 		"input":       request.Context,
 	}
@@ -43,7 +57,7 @@ func (e HTTPServiceExecutor) Execute(ctx context.Context, _ workflow.WorkflowSna
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.baseURL+"/services/"+block.Topic, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/services/"+block.Topic, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

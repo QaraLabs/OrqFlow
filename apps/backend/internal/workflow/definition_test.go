@@ -416,11 +416,13 @@ command CreateOrder {
 
 receiver CreateOrderReceiver {
   @deprecated(reason="Use CreateOrderReceiverV2")
+  backend = orders
   accepts CreateOrder;
 }
 
 cube ValidateOrder {
   @deprecated(reason="Use ValidateOrderV2")
+  backend = risk
   input CreateOrder;
   output CreateOrder;
 
@@ -452,11 +454,11 @@ layout CreateOrderFlow {
 		t.Fatal(err)
 	}
 	blocks := definition.BlockMap()
-	if got := blocks["start"]; got.Title != "CreateOrderReceiver" || got.Deprecated != "Use CreateOrderReceiverV2" || got.Layout == nil || got.Layout.X != 10 || got.Layout.Y != 20 {
+	if got := blocks["start"]; got.Title != "CreateOrderReceiver" || got.Backend != "orders" || got.Deprecated != "Use CreateOrderReceiverV2" || got.Layout == nil || got.Layout.X != 10 || got.Layout.Y != 20 {
 		t.Fatalf("unexpected start block: %+v", got)
 	}
 	validate := blocks["validate"]
-	if validate.Title != "ValidateOrder" || validate.Deprecated != "Use ValidateOrderV2" || validate.Color != BlockColorBlue {
+	if validate.Title != "ValidateOrder" || validate.Backend != "risk" || validate.Deprecated != "Use ValidateOrderV2" || validate.Color != BlockColorBlue {
 		t.Fatalf("unexpected validate block: %+v", validate)
 	}
 	if validate.Retry == nil || validate.Retry.MaxAttempts != 2 || validate.Retry.Backoff != "3s" {
@@ -542,11 +544,11 @@ func TestDefinitionFromContractSupportsQualifiedImportedNames(t *testing.T) {
 			{Kind: orqcontract.StructCommand, Name: "shared.CreateOrder", Fields: []orqcontract.Field{{Name: "id", Type: orqcontract.TypeRef{Name: "string"}, Tag: 1}}},
 		},
 		Receivers: []orqcontract.Receiver{
-			{Name: "shared.CreateOrderReceiver", Accepts: "shared.CreateOrder"},
-			{Name: "shared.ApproveOrderReceiver", Accepts: "shared.CreateOrder"},
+			{Name: "shared.CreateOrderReceiver", Accepts: "shared.CreateOrder", Backend: "shared-orders"},
+			{Name: "shared.ApproveOrderReceiver", Accepts: "shared.CreateOrder", Backend: "shared-approvals"},
 		},
 		Cubes: []orqcontract.Cube{
-			{Name: "shared.ValidateOrder", Input: "shared.CreateOrder", Output: "shared.CreateOrder"},
+			{Name: "shared.ValidateOrder", Input: "shared.CreateOrder", Output: "shared.CreateOrder", Backend: "shared-risk"},
 		},
 		Flows: []orqcontract.Flow{{
 			Name:     "CreateOrderFlow",
@@ -561,10 +563,13 @@ func TestDefinitionFromContractSupportsQualifiedImportedNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocks := definition.BlockMap()
-	if got := blocks["validate"]; got.Topic != "shared-validate-order" || got.Title != "shared.ValidateOrder" {
+	if got := blocks["start"]; got.Backend != "shared-orders" {
+		t.Fatalf("unexpected qualified start block: %+v", got)
+	}
+	if got := blocks["validate"]; got.Topic != "shared-validate-order" || got.Title != "shared.ValidateOrder" || got.Backend != "shared-risk" {
 		t.Fatalf("unexpected qualified cube block: %+v", got)
 	}
-	if got := blocks["approval"]; got.Topic != "shared-approve-order-receiver" || got.Title != "shared.ApproveOrderReceiver" {
+	if got := blocks["approval"]; got.Topic != "shared-approve-order-receiver" || got.Title != "shared.ApproveOrderReceiver" || got.Backend != "shared-approvals" {
 		t.Fatalf("unexpected qualified receiver block: %+v", got)
 	}
 }

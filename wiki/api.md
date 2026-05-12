@@ -206,12 +206,13 @@ Runtime-implemented block kinds are `start`, `service`, `receive`, `task`, `excl
 
 ## Service Task Dispatch
 
-Service cubes are executed through `POST {ORQFLOW_BACKEND_URL}/services/{topic}`. The runtime sends:
+Service cubes are executed through `POST {backendBaseURL}/services/{topic}`. `backendBaseURL` is selected from the cube block backend name and runtime `ORQFLOW_BACKENDS` config. Cubes without `backend` use `default`, which falls back to `ORQFLOW_BACKEND_URL`. The runtime sends:
 
 - `requestId`
 - `executionId`
 - `blockId`
 - `topic`
+- `backend`
 - `context`
 - `input`
 

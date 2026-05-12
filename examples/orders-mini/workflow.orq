@@ -95,6 +95,7 @@ type CreateOrderItem {
 // Receivers are integration entrypoints. Generated Go code creates a typed
 // interface, a Func adapter, an HTTP server route, and a client method.
 receiver CreateOrderReceiver {
+  backend = orders
   accepts CreateOrder
   returns OrderCreated
 
@@ -106,6 +107,7 @@ receiver CreateOrderReceiver {
 
 receiver ApproveOrderReceiver {
   @deprecated(reason="Use ApproveOrderReceiverV2")
+  backend = orders
   accepts ApproveOrder
   returns OrderCreated
 
@@ -113,6 +115,7 @@ receiver ApproveOrderReceiver {
 }
 
 receiver ApproveOrderReceiverV2 {
+  backend = orders
   accepts ApproveOrderV2
 
   timeout = 24h
@@ -122,6 +125,7 @@ receiver ApproveOrderReceiverV2 {
 // output so the compiler can validate flow wiring and generated adapters.
 cube ValidateOrder {
   @deprecated(reason="Use ValidateOrderV2")
+  backend = orders
   input CreateOrder
   output CreateOrder
 
@@ -132,6 +136,7 @@ cube ValidateOrder {
 }
 
 cube ValidateOrderV2 {
+  backend = orders
   input CreateOrder
   output CreateOrder
 
@@ -142,6 +147,7 @@ cube ValidateOrderV2 {
 }
 
 cube PriceOrder {
+  backend = pricing
   input CreateOrder
   output Order
   on_fail -> skip_notify

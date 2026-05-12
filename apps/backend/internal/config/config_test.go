@@ -24,6 +24,7 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	t.Setenv("ORQFLOW_HTTP_ADDR", ":19000")
 	t.Setenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow_test?sslmode=disable")
 	t.Setenv("ORQFLOW_BACKEND_URL", "https://backend.example.com")
+	t.Setenv("ORQFLOW_BACKENDS", `{"orders":"https://orders.example.com","pricing":"https://pricing.example.com"}`)
 	t.Setenv("ORQFLOW_DEPLOY_TOKEN", "secret")
 	t.Setenv("ORQFLOW_LOG_LEVEL", "debug")
 	t.Setenv("ORQFLOW_ROLE", "worker")
@@ -47,8 +48,21 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.BackendURL != "https://backend.example.com" || cfg.DeployToken != "secret" || cfg.Role != "worker" || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
 		t.Fatalf("unexpected loaded config: %+v", cfg)
 	}
+	if cfg.Backends["default"] != "https://backend.example.com" || cfg.Backends["orders"] != "https://orders.example.com" || cfg.Backends["pricing"] != "https://pricing.example.com" {
+		t.Fatalf("unexpected backend registry: %+v", cfg.Backends)
+	}
 	if cfg.WorkerID != "worker-a" || cfg.WorkerBatchSize != 64 || cfg.WorkerConcurrency != 8 || cfg.WorkerLeaseTTL != 45*time.Second || cfg.WorkerIdlePollInterval != 750*time.Millisecond || cfg.WorkerBusyPollInterval != 50*time.Millisecond || cfg.DBMaxConns != 12 {
 		t.Fatalf("unexpected loaded config: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsInvalidBackendsJSON(t *testing.T) {
+	chdir(t, t.TempDir())
+	t.Setenv("ORQFLOW_BACKENDS", "{")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "ORQFLOW_BACKENDS") {
+		t.Fatalf("expected backend registry error, got %v", err)
 	}
 }
 
@@ -77,7 +91,7 @@ func TestValidateRejectsRequiredFields(t *testing.T) {
 }
 
 func TestValidateRejectsInvalidRoleAndWorkerSettings(t *testing.T) {
-	base := Config{DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400", BackendURL: "https://backend.example.com", Role: "all", WorkerBatchSize: 1, WorkerConcurrency: 1}
+	base := Config{DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400", BackendURL: "https://backend.example.com", Backends: map[string]string{"default": "https://backend.example.com"}, Role: "all", WorkerBatchSize: 1, WorkerConcurrency: 1}
 	for name, mutate := range map[string]func(*Config){
 		"role":        func(cfg *Config) { cfg.Role = "bad" },
 		"batch":       func(cfg *Config) { cfg.WorkerBatchSize = 0 },
@@ -86,6 +100,23 @@ func TestValidateRejectsInvalidRoleAndWorkerSettings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := base
 			mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
+	}
+}
+
+func TestValidateRejectsInvalidBackendRegistry(t *testing.T) {
+	base := Config{DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400", BackendURL: "https://backend.example.com", Role: "all", WorkerBatchSize: 1, WorkerConcurrency: 1}
+	for name, backends := range map[string]map[string]string{
+		"empty_name":      {"": "https://backend.example.com", "default": "https://backend.example.com"},
+		"empty_url":       {"default": ""},
+		"missing_default": {"orders": "https://orders.example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := base
+			cfg.Backends = backends
 			if err := cfg.Validate(); err == nil {
 				t.Fatal("expected validation error")
 			}
