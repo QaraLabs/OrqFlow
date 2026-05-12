@@ -11,6 +11,10 @@
 - Test suite: `task test` regenerates contracts, runs `go test ./...`, then `pnpm --filter @orqflow/web test`.
 - Focused Go test: `go test ./packages/go/orqcontract -run TestName` or the relevant Go package path.
 - Focused web checks: `pnpm --filter @orqflow/web lint`, `pnpm --filter @orqflow/web type-check`, `pnpm --filter @orqflow/web test`.
+- Keep the public Taskfile surface short. E2e, coverage-report, and smoke recipes are intentionally not public `task --list` commands.
+- DB-backed e2e recipe: `task generate`, then `go test -tags=e2e ./apps/backend/internal/app ./apps/backend/internal/database`.
+- Coverage report recipe: `task generate`, `mkdir -p .orqflow`, `go test ./... -coverprofile=.orqflow/coverage.out`, then `go tool cover -func=.orqflow/coverage.out`.
+- Example smoke recipe: `bash scripts/example-smoke.sh`.
 
 ## Testing Expectations
 - Keep meaningful automated coverage at or above 70% for changed Go packages and web modules. If a package or module is below 70% before a change, do not reduce it further and add targeted coverage around the touched behavior.
@@ -33,13 +37,11 @@
 - The committed workflow source is `examples/orders-mini/workflow.orq`; `.env` and `.orqflow/` are ignored local runtime state created by `task init` or example runs.
 - `task example` prepares local `.orqflow`, asks whether to refresh `.env` from `.env.example`, loads `.env.example` defaults for the process, overlays an existing `.env` when present, stops stale local example processes, starts the runtime without an active workflow, then deploys the current local `examples/orders-mini/workflow.orq` content through `orqflow deploy --local`. Answer `n` to leave `.env` unchanged and continue startup. `task example APPROVE=y` refreshes `.env` without a prompt. The actual runtime, deploy command, receiver, and web processes run through `pnpm run example` using `npm-run-all2`.
 - `task demo` expects `task example` to be running and exercises the deployed workflow through HTTP API requests.
-- `task stop` stops local OrqFlow runtime, modeler, example receiver, and web dev processes; `task kill` is an alias.
 - `task clean APPROVE=y` stops local processes, stops local Compose services, removes the local Postgres Docker volume, and removes local runtime/build artifacts, including `.env`, `.orqflow`, `bin`, and web `dist`.
 
 ## Runtime And Web Quirks
 - Default runtime uses the local Compose Postgres volume, API on `:17400`, and backend service handlers from `ORQFLOW_BACKEND_URL`. It starts without an active workflow until `orqflow deploy` or `POST /api/v1/deployments` publishes the first `.orq` workflow.
 - Workflow changes are activated only by deployment events. There is no runtime file watcher and no `ORQFLOW_WORKFLOW_FILE`; existing requests stay pinned to their original workflow commit hash.
-- `task serve` can start Docker Compose service `postgres` in local mode when Postgres is unavailable.
-- Web dev server is `task dev` / Vite on port `5173`; Vite proxies `/api`, `/healthz`, `/readyz`, and `/metrics` to `http://127.0.0.1:17400`.
-- `task modeler` is separate from `task serve`: it edits `.orq` layout blocks through local-only `/api/v1/modeler/*` endpoints and serves on `:17402` by default.
+- `task dev` starts the OrqFlow runtime and Vite web dev server. Vite runs on port `5173` and proxies `/api`, `/healthz`, `/readyz`, and `/metrics` to `http://127.0.0.1:17400`.
+- `task modeler` is separate from `task dev`: it edits `.orq` layout blocks through local-only `/api/v1/modeler/*` endpoints and serves on `:17402` by default.
 - Backend migrations live under `apps/backend/db/migrations`, sqlc query sources live under `apps/backend/db/queries`, and migrations are applied automatically when the store opens.

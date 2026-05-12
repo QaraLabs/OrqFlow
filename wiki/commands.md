@@ -9,21 +9,15 @@ The root `Taskfile.yml` is the command source of truth. Run `task` or `task --li
 - `task build`: run generation, build `bin/orqflow`, `bin/orqc`, `bin/orqlsp`, and build web assets.
 - `task check`: run `task test` and `task lint`.
 - `task test`: run generation, `go test ./...`, and `pnpm --filter @orqflow/web test`.
-- `task test:e2e`: run Postgres-backed Go e2e tests with the `e2e` build tag for backend app/database packages.
 - `task lint`: run generation, `sqlc vet`, contract check, `go vet ./...`, cached `golangci-lint run ./...`, cached web lint, and cached web type-check.
 - `task fmt`: format Go files with gofumpt/gci and web files with Prettier.
+- `task dev`: run the OrqFlow runtime and Vite web dev server.
 - `task example APPROVE=y`: prepare local runtime files, preflight-validate the example `.orq` file and runtime env, start runtime/receiver/web processes, and deploy the current local example workflow.
 - `task demo`: drive the running bundled example through HTTP API and operator flows.
-- `task stop`: stop local OrqFlow runtime, modeler, example receiver, and web dev processes. `task kill` is an alias.
-- `task clean APPROVE=y`: stop local processes, stop Compose services, remove the Postgres Docker volume, and remove local runtime/build artifacts.
-
-Other public development tasks:
-
-- `task dev`: run the Vite web dev server.
-- `task init`: create or merge local `.env`.
-- `task serve`: build and run `orqflow serve`.
 - `task deploy`: build and run `orqflow deploy` for a workflow file.
+- `task init`: create or merge local `.env`.
 - `task modeler`: build and run `orqflow modeler`.
+- `task clean APPROVE=y`: stop local processes, stop Compose services, remove the Postgres Docker volume, and remove local runtime/build artifacts.
 - `task validate`: build and run `orqflow validate`.
 
 Internal tasks start with `_` and are hidden from `task --list`.

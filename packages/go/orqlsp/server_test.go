@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -75,6 +76,67 @@ receiver OldReceiver {
 	}
 	if !found {
 		t.Fatalf("expected deprecated warning, got %+v", diagnostics)
+	}
+}
+
+func TestAnalyzeDocumentUsesImportingContractContext(t *testing.T) {
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	runGit(t, dir, "remote", "add", "origin", "git@github.com:QaraLabs/OrqFlow.git")
+	cubesPath := filepath.Join(dir, "cubes.orq")
+	cubesText := `syntax = "orq/v1";
+package demo.orders.steps.v1;
+
+backends {
+  order @default;
+}
+
+cube ValidateOrderV2 {
+  backend = order;
+  input CreateOrder;
+  output CreateOrder;
+}
+`
+	if err := os.WriteFile(cubesPath, []byte(cubesText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	workflowText := `syntax = "orq/v1";
+package demo.orders.v1;
+
+import "github.com/QaraLabs/OrqFlow/cubes.orq" steps;
+
+backends {
+  order @default;
+}
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate = steps.ValidateOrderV2;
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "workflow.orq"), []byte(workflowText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	standalone := Analyze(cubesText)
+	if len(standalone) == 0 || !strings.Contains(standalone[len(standalone)-1].Message, "unknown type CreateOrder") {
+		t.Fatalf("expected standalone unknown type diagnostic, got %+v", standalone)
+	}
+	diagnostics := AnalyzeDocument(FileURI(cubesPath), cubesText)
+	if len(diagnostics) != 0 {
+		t.Fatalf("expected importer context to satisfy cube input/output types, got %+v", diagnostics)
+	}
+	badText := strings.Replace(cubesText, "cube ValidateOrderV2", "wat ValidateOrderV2", 1)
+	diagnostics = AnalyzeDocument(FileURI(cubesPath), badText)
+	if len(diagnostics) == 0 {
+		t.Fatal("expected parser diagnostics to remain local to the open document")
 	}
 }
 
@@ -622,4 +684,14 @@ func textMateMatchesKeyword(matches []string, keyword string) bool {
 		}
 	}
 	return false
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
+	}
 }

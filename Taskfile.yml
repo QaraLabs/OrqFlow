@@ -40,7 +40,7 @@ tasks:
   # Quality
 
   check:
-    desc: Run the full quality gate
+    desc: Run tests and lint as the full quality gate
     cmds:
       - task: test
       - task: lint
@@ -51,24 +51,6 @@ tasks:
       - task: generate
       - go test ./...
       - pnpm --filter @orqflow/web test
-
-  test:coverage:
-    desc: Run unit tests with a Go coverage report
-    aliases:
-      - test-coverage
-    cmds:
-      - task: generate
-      - mkdir -p .orqflow
-      - go test ./... -coverprofile=.orqflow/coverage.out
-      - go tool cover -func=.orqflow/coverage.out
-
-  # E2E tests
-
-  test:e2e:
-    desc: Run Postgres-backed Go e2e tests with the e2e build tag
-    cmds:
-      - task: generate
-      - go test -tags=e2e ./apps/backend/internal/app ./apps/backend/internal/database
 
   lint:
     desc: Run sqlc, contract, Go, and web linters
@@ -92,16 +74,12 @@ tasks:
   # Runtime and local development
 
   dev:
-    desc: Run the web dev server
-    cmds:
-      - pnpm --filter @orqflow/web dev
-
-  stop:
-    desc: Stop local OrqFlow runtime, modeler, example, and web processes
-    aliases:
-      - kill
+    desc: Run the OrqFlow runtime and web dev server
     cmds:
       - task: _stop-processes
+      - sqlc generate
+      - task: _build-orqflow
+      - pnpm run dev
 
   init:
     desc: Create local runtime files
@@ -109,13 +87,6 @@ tasks:
       - sqlc generate
       - task: _build-orqflow
       - '{{.BIN}}/orqflow init'
-
-  serve:
-    desc: Run the OrqFlow runtime without an active workflow until deploy
-    cmds:
-      - sqlc generate
-      - task: _build-orqflow
-      - '{{.BIN}}/orqflow serve {{.CLI_ARGS}}'
 
   modeler:
     desc: Run the local workflow layout modeler
@@ -158,19 +129,6 @@ tasks:
       - task: _example-preflight
       - task: _example-run
 
-  example:smoke:
-    desc: Start the bundled example, verify runtime deployment, run demo, then stop
-    vars:
-      APPROVE: '{{.APPROVE | default ""}}'
-    cmds:
-      - task: _example-env
-        vars:
-          APPROVE: '{{.APPROVE}}'
-      - task: _example-state
-      - task: _example-build
-      - task: _example-preflight
-      - task: _example-smoke
-
   demo:
     desc: Drive the bundled example through the HTTP API
     cmds:
@@ -188,7 +146,7 @@ tasks:
           echo 'Refusing to clean. Run: task clean APPROVE=y';
           exit 1;
         fi
-      - task: stop
+      - task: _stop-processes
       - |
         bash -uc '
           if command -v docker >/dev/null 2>&1; then

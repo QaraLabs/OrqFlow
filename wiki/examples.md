@@ -34,7 +34,6 @@ task demo
 Clean up:
 
 ```bash
-task stop
 task clean APPROVE=y
 ```
 

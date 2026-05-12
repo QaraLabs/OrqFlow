@@ -58,12 +58,6 @@ Drive the running example from another terminal:
 task demo
 ```
 
-Stop local processes:
-
-```bash
-task stop
-```
-
 Reset local runtime/build/DB artifacts:
 
 ```bash
@@ -76,11 +70,11 @@ task clean APPROVE=y
 
 ```bash
 task init
-task serve
+task dev
 task deploy -- examples/orders-mini/workflow.orq
 ```
 
-`task init` creates or merges `.env`. `task serve` starts the runtime without an active workflow. `task deploy` builds `orqflow` and deploys a committed `.orq` file to the running API.
+`task init` creates or merges `.env`. `task dev` starts the runtime and web dev server. `task deploy` builds `orqflow` and deploys a committed `.orq` file to the running API.
 
 For local unpublished workflow content:
 
@@ -94,7 +88,7 @@ For local unpublished workflow content:
 task modeler -- --workflow examples/orders-mini/workflow.orq
 ```
 
-The modeler is separate from `task serve`. It edits only `.orq` layout coordinates through local `/api/v1/modeler/*` endpoints. See [Modeler](./modeler.md).
+The modeler is separate from `task dev`. It edits only `.orq` layout coordinates through local `/api/v1/modeler/*` endpoints. See [Modeler](./modeler.md).
 
 ## Editor Extensions
 

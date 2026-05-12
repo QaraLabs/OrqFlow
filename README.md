@@ -30,14 +30,13 @@ task build
 task check
 task example
 task demo
-task stop
 ```
 
 `task setup` installs the JS workspace dependencies for `apps/web`. Go packages are built directly by the root `Taskfile.yml`; backend code is not a JavaScript workspace package.
 
 `task generate` refreshes SQLC output, Go generate outputs, and the committed example contract artifacts. Run it after changing SQL queries/migrations, `.orq` parsing/validation/generation, or `examples/orders-mini/workflow.orq`.
 
-`task example` creates local `.orqflow` state, asks whether to refresh `.env` from `.env.example`, loads `.env.example` defaults for the example process, overlays an existing `.env` when present, stops stale local processes, validates `examples/orders-mini/workflow.orq` plus runtime backend env, starts the runtime, deploys the current local workflow through `orqflow deploy --local`, starts the receiver backend, and starts the web UI. Answer `n` to leave `.env` unchanged and continue startup. Use `task example APPROVE=y` when you want to refresh `.env` without a prompt. After it is running, `task demo` drives the live API and operator flow. Use `task stop` to stop local processes.
+`task example` creates local `.orqflow` state, asks whether to refresh `.env` from `.env.example`, loads `.env.example` defaults for the process, overlays an existing `.env` when present, stops stale local processes, validates `examples/orders-mini/workflow.orq` plus runtime backend env, starts the runtime, deploys the current local workflow through `orqflow deploy --local`, starts the receiver backend, and starts the web UI. Answer `n` to leave `.env` unchanged and continue startup. Use `task example APPROVE=y` when you want to refresh `.env` without a prompt. After it is running, `task demo` drives the live API and operator flow.
 
 ## Runtime Model
 
@@ -73,11 +72,11 @@ Git deployments use the real commit hash from the deployed repository. Local dep
 ## Verification Matrix
 
 - Fast tests: `task test`
-- DB-backed e2e tests: `task test:e2e`
 - Lint/type checks: `task lint`
 - Full quality gate: `task check`
 - Full build: `task build`
-- Live example: `task clean APPROVE=y`, `task example APPROVE=y`, `task demo`, `task stop`, `task clean APPROVE=y`
+- Runtime and web dev loop: `task dev`
+- Live example: `task clean APPROVE=y`, `task example APPROVE=y`, `task demo`, `task clean APPROVE=y`
 
 ## Editor Support
 
@@ -118,7 +117,7 @@ See [Editor Support](./wiki/editors.md) for extension development, rebuild, and 
 - gofumpt and gci for Go formatting through `task fmt`.
 - protoc plus `protoc-gen-go`, `protoc-gen-go-grpc`, `protoc-gen-grpc-gateway`, and `protoc-gen-openapiv2` for generated contract transports.
 - git, bash, sort, xargs, sha256sum, mkdir, cp, and rm for Taskfile build/cache/cleanup commands.
-- lsof or fuser, plus pgrep on Linux, for `task stop` process discovery.
+- lsof or fuser, plus pgrep on Linux, for local process cleanup.
 
 Optional editor-extension development dependencies:
 

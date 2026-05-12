@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -116,7 +119,7 @@ func (s *Server) handle(msg requestMessage) error {
 }
 
 func (s *Server) publishDiagnostics(uri string, text string) error {
-	diagnostics := Analyze(text)
+	diagnostics := AnalyzeDocument(uri, text)
 	return s.notify("textDocument/publishDiagnostics", publishDiagnosticsParams{URI: uri, Diagnostics: diagnostics})
 }
 
@@ -133,14 +136,26 @@ func (s *Server) notify(method string, params any) error {
 }
 
 func Analyze(text string) []Diagnostic {
+	return analyzeDocument("", text)
+}
+
+func AnalyzeDocument(uri string, text string) []Diagnostic {
+	return analyzeDocument(uri, text)
+}
+
+func analyzeDocument(uri string, text string) []Diagnostic {
 	index := newDocumentIndex(text)
 	diagnostics := typoDiagnostics(index)
 	diagnostics = append(diagnostics, deprecatedDiagnostics(index)...)
 	doc, err := orqcontract.ParseBytes([]byte(text))
-	if err == nil {
-		err = orqcontract.Validate(doc)
-	}
 	if err != nil {
+		diagnostics = append(diagnostics, diagnosticFromError(index, err))
+		return diagnostics
+	}
+	if err := orqcontract.Validate(doc); err != nil {
+		if uri != "" && validatesThroughImportingContract(uri) {
+			return diagnostics
+		}
 		diagnostics = append(diagnostics, diagnosticFromError(index, err))
 	}
 	return diagnostics
@@ -708,6 +723,136 @@ func writeMessage(out io.Writer, msg any) error {
 	}
 	_, err = fmt.Fprintf(out, "Content-Length: %d\r\n\r\n%s", len(payload), payload)
 	return err
+}
+
+func validatesThroughImportingContract(uri string) bool {
+	path, ok := filePathFromURI(uri)
+	if !ok {
+		return false
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	root := workspaceRoot(filepath.Dir(path))
+	for _, candidate := range importingContractCandidates(root, path) {
+		doc, files, err := orqcontract.ResolveFile(candidate)
+		if err != nil || !resolvedFilesContain(files, path) {
+			continue
+		}
+		if err := orqcontract.Validate(doc); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func filePathFromURI(uri string) (string, bool) {
+	parsed, err := url.Parse(uri)
+	if err != nil || parsed.Scheme != "file" || parsed.Path == "" {
+		return "", false
+	}
+	return parsed.Path, true
+}
+
+func workspaceRoot(start string) string {
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return start
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		next := filepath.Dir(dir)
+		if next == dir {
+			return start
+		}
+		dir = next
+	}
+}
+
+func importingContractCandidates(root string, importedPath string) []string {
+	var candidates []string
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			switch entry.Name() {
+			case ".git", ".orqflow", "bin", "dist", "node_modules", "target":
+				if path != root {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if filepath.Ext(path) != ".orq" || sameFilePath(path, importedPath) {
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		doc, err := orqcontract.ParseBytes(content)
+		if err != nil || !documentImportsPath(root, filepath.Dir(path), doc, importedPath) {
+			return nil
+		}
+		candidates = append(candidates, path)
+		return nil
+	})
+	return candidates
+}
+
+func documentImportsPath(root string, baseDir string, doc *orqcontract.Document, importedPath string) bool {
+	for _, item := range doc.Imports {
+		if importMatchesPath(root, baseDir, item.Path, importedPath) {
+			return true
+		}
+	}
+	return false
+}
+
+func importMatchesPath(root string, baseDir string, importPath string, importedPath string) bool {
+	if importPath == "" {
+		return false
+	}
+	if strings.HasPrefix(importPath, ".") || filepath.IsAbs(importPath) {
+		path := importPath
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(baseDir, path)
+		}
+		return sameFilePath(path, importedPath)
+	}
+	rel, err := filepath.Rel(root, importedPath)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return false
+	}
+	importPath, _, _ = strings.Cut(importPath, "@")
+	importPath = strings.Trim(strings.TrimPrefix(strings.TrimPrefix(importPath, "https://"), "http://"), "/")
+	rel = filepath.ToSlash(rel)
+	return importPath == rel || strings.HasSuffix(importPath, "/"+rel)
+}
+
+func resolvedFilesContain(files []orqcontract.ResolvedFile, path string) bool {
+	for _, file := range files {
+		if sameFilePath(file.Ref, path) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameFilePath(a string, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA == nil {
+		a = absA
+	}
+	if errB == nil {
+		b = absB
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }
 
 var parserLinePattern = regexp.MustCompile(`line (\d+): (.+)`)

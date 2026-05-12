@@ -26,7 +26,7 @@ cleanup() {
 	fi
 	if [ -n "${example_pid}" ]; then
 		kill "${example_pid}" 2>/dev/null || true
-		task stop >/dev/null 2>&1 || true
+		bash scripts/stop-processes.sh >/dev/null 2>&1 || true
 		wait "${example_pid}" 2>/dev/null || true
 	fi
 	exit "${status}"
