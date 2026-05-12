@@ -20,17 +20,21 @@ func newModelerCommand() *cobra.Command {
 	var addr string
 	var noOpen bool
 	cmd := &cobra.Command{
-		Use:   "modeler",
+		Use:   "modeler [workflow.orq]",
 		Short: "Open the local workflow modeler for editing .orq layout",
-		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			selectedWorkflowPath, err := resolveWorkflowPathArg(cmd, args, workflowPath, "")
+			if err != nil {
+				return err
+			}
 			resolved := ""
 			projectRoot, err := resolveModelerRoot()
 			if err != nil {
 				return err
 			}
-			if workflowPath != "" {
-				resolved, projectRoot, err = resolveModelerWorkflow(workflowPath)
+			if selectedWorkflowPath != "" {
+				resolved, projectRoot, err = resolveModelerWorkflow(selectedWorkflowPath)
 				if err != nil {
 					return err
 				}

@@ -13,7 +13,7 @@ The same template is committed as `.env.example`.
 - `ORQFLOW_HTTP_ADDR`: runtime HTTP bind address. Default: `:17400`.
 - `ORQFLOW_DATABASE_URL`: Postgres connection string. Default: `postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable`.
 - `ORQFLOW_BACKEND_URL`: default backend service base URL used for service cube execution. Default: `http://127.0.0.1:18080`.
-- `ORQFLOW_BACKENDS`: optional JSON object mapping logical backend names from `.orq` `backend = <name>` metadata to service base URLs. `default` falls back to `ORQFLOW_BACKEND_URL` when omitted. Example: `{"orders":"http://127.0.0.1:18080","pricing":"http://127.0.0.1:18081"}`.
+- `ORQFLOW_BACKENDS`: optional JSON object mapping logical backend names from `.orq` `backend = <name>` metadata to service base URLs. Names referenced by the contract are declared in the `.orq` `backends { ... }` block; imported source names can be mapped with entries like `orders = order, legacy_order @default`. `orqflow validate <workflow.orq> --runtime-env` checks that each declared local backend has a configured URL. `default` falls back to `ORQFLOW_BACKEND_URL` when omitted. Example: `{"orders":"http://127.0.0.1:18080","pricing":"http://127.0.0.1:18081"}`.
 - `ORQFLOW_DEPLOY_TOKEN`: optional bearer token for `POST /api/v1/deployments`. When set, deployment requests must send `Authorization: Bearer <token>`.
 - `ORQFLOW_LOG_LEVEL`: structured log level. Default: `info`.
 - `ORQFLOW_ROLE`: runtime role, one of `all`, `api`, or `worker`. Default: `all`; split `api` and `worker` when scaling them independently.
@@ -29,7 +29,7 @@ The same template is committed as `.env.example`.
 
 Workflow source is not configured through env. Start the runtime first, then activate a workflow with `orqflow deploy path/to/workflow.orq`, `orqflow deploy --local path/to/workflow.orq`, or `POST /api/v1/deployments`.
 
-Cube and receiver backend names are stored in workflow snapshots as logical names only. Runtime processes resolve those names through `ORQFLOW_BACKENDS`, so the same deployed contract can point to different URLs per environment.
+Cube and receiver backend names are stored in workflow snapshots as logical names only. Runtime processes resolve those names through `ORQFLOW_BACKENDS`, so the same deployed contract can point to different URLs per environment. If a workflow has no `backends` block and no `backend = ...` assignments, it uses one implicit default backend from `ORQFLOW_BACKEND_URL`.
 
 ## Runtime Roles And Scaling
 

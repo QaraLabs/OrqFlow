@@ -1,3 +1,4 @@
+// Package runtime executes deployed OrqFlow workflows.
 package runtime
 
 import "github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"

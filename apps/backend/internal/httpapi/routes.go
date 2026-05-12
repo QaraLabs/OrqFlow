@@ -1,3 +1,4 @@
+// Package httpapi serves the OrqFlow HTTP API.
 package httpapi
 
 const (

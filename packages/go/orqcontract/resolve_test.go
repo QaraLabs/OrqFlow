@@ -2,6 +2,7 @@ package orqcontract
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,6 +58,187 @@ flow RootFlow {
 	}
 	if len(doc.Cubes) != 1 || doc.Cubes[0].Name != "shared.ImportedCube" {
 		t.Fatalf("expected qualified imported cube, got %+v", doc.Cubes)
+	}
+}
+
+func TestResolveFileUsesLocalCheckoutForSameRepoRemoteImport(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	importedPath := filepath.Join(repo, "contracts", "shared.orq")
+	if err := os.MkdirAll(filepath.Dir(importedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	imported := `syntax = "orq/v1";
+package imported.v1;
+
+command ImportedInput {
+  id: string = 1;
+}
+
+receiver ImportedReceiver {
+  accepts ImportedInput;
+}
+`
+	if err := os.WriteFile(importedPath, []byte(imported), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := `syntax = "orq/v1";
+package root.v1;
+import "github.com/QaraLabs/OrqFlow/contracts/shared.orq" shared;
+
+flow RootFlow {
+  receive shared.ImportedReceiver;
+}
+`
+	rootPath := filepath.Join(repo, "workflow.orq")
+	if err := os.WriteFile(rootPath, []byte(root), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init")
+	runGit(t, repo, "remote", "add", "origin", "git@github.com:QaraLabs/OrqFlow.git")
+
+	doc, files, err := ResolveFile(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[1].Ref != importedPath {
+		t.Fatalf("expected local checkout import, got %+v", files)
+	}
+	if len(doc.Receivers) != 1 || doc.Receivers[0].Name != "shared.ImportedReceiver" {
+		t.Fatalf("expected qualified imported receiver, got %+v", doc.Receivers)
+	}
+}
+
+func TestResolveRemoteImportFromLocalCheckoutUsesOriginPrefixAsRepoPath(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	importedPath := filepath.Join(repo, "nested", "contracts", "shared.orq")
+	if err := os.MkdirAll(filepath.Dir(importedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(importedPath, []byte(`syntax = "orq/v1";`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init")
+	runGit(t, repo, "remote", "add", "origin", "git@gitlab.example.com:group/subgroup/project.git")
+
+	path, ok := resolveRemoteImportFromLocalCheckout(repo, "gitlab.example.com/group/subgroup/project/nested/contracts/shared.orq")
+	if !ok || path != importedPath {
+		t.Fatalf("resolveRemoteImportFromLocalCheckout() = %q, %v; want %q, true", path, ok, importedPath)
+	}
+}
+
+func TestResolveFileMapsImportedBackendDefaults(t *testing.T) {
+	dir := t.TempDir()
+	imported := `syntax = "orq/v1";
+package imported.v1;
+
+backends {
+  order @default;
+}
+
+cube ImportedCube {
+  input CreateOrder;
+  output CreateOrder;
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "steps.orq"), []byte(imported), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := `syntax = "orq/v1";
+package root.v1;
+import "steps.orq" steps;
+
+backends {
+  orders = order, legacy_order @default;
+}
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow RootFlow {
+  receive CreateOrderReceiver;
+  step validate = steps.ImportedCube;
+}
+`
+	rootPath := filepath.Join(dir, "root.orq")
+	if err := os.WriteFile(rootPath, []byte(root), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	doc, _, err := ResolveFile(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Cubes) != 1 || doc.Cubes[0].Name != "steps.ImportedCube" || doc.Cubes[0].Backend != "order" {
+		t.Fatalf("expected imported cube with source backend, got %+v", doc.Cubes)
+	}
+	if got := ResolveBackend(doc, doc.Cubes[0].Backend); got != "orders" {
+		t.Fatalf("ResolveBackend() = %q, want orders", got)
+	}
+	if got := ResolveBackend(doc, "legacy_order"); got != "orders" {
+		t.Fatalf("ResolveBackend(legacy_order) = %q, want orders", got)
+	}
+}
+
+func TestResolveFileRequiresImportedBackendMapping(t *testing.T) {
+	dir := t.TempDir()
+	imported := `syntax = "orq/v1";
+package imported.v1;
+
+backends {
+  order @default;
+}
+
+cube ImportedCube {
+  input CreateOrder;
+  output CreateOrder;
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "steps.orq"), []byte(imported), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := `syntax = "orq/v1";
+package root.v1;
+import "steps.orq" steps;
+
+backends {
+  pricing @default;
+}
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow RootFlow {
+  receive CreateOrderReceiver;
+  step validate = steps.ImportedCube;
+}
+`
+	rootPath := filepath.Join(dir, "root.orq")
+	if err := os.WriteFile(rootPath, []byte(root), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	doc, _, err := ResolveFile(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Validate(doc)
+	if err == nil || !strings.Contains(err.Error(), "backend order is not declared in backends") {
+		t.Fatalf("Validate() error = %v, want missing imported backend mapping", err)
 	}
 }
 
@@ -183,12 +365,34 @@ func TestParseRemoteImportSupportsGenericGitHosts(t *testing.T) {
 			filePath: "workflow.orq",
 		},
 		{
+			name:     "github host path",
+			input:    "github.com/QaraLabs/OrqFlow/contracts/order.orq",
+			host:     "github.com",
+			repoPath: "QaraLabs/OrqFlow",
+			filePath: "contracts/order.orq",
+		},
+		{
 			name:     "gitlab subgroup branch",
 			input:    "gitlab.com/group/subgroup/project@release/contracts/order.orq",
 			host:     "gitlab.com",
 			repoPath: "group/subgroup/project",
 			filePath: "contracts/order.orq",
 			ref:      "release",
+		},
+		{
+			name:     "bitbucket explicit file",
+			input:    "bitbucket.org/team/project/contracts/order.orq@v1",
+			host:     "bitbucket.org",
+			repoPath: "team/project",
+			filePath: "contracts/order.orq",
+			ref:      "v1",
+		},
+		{
+			name:     "codeberg forgejo explicit file",
+			input:    "codeberg.org/team/project/contracts/order.orq",
+			host:     "codeberg.org",
+			repoPath: "team/project",
+			filePath: "contracts/order.orq",
 		},
 		{
 			name:     "forgejo commit suffix",
@@ -209,5 +413,15 @@ func TestParseRemoteImportSupportsGenericGitHosts(t *testing.T) {
 				t.Fatalf("unexpected spec: %+v", spec)
 			}
 		})
+	}
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
 	}
 }

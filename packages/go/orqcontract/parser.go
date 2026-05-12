@@ -20,6 +20,7 @@ func ParseFile(path string) (*Document, error) {
 func ParseBytes(raw []byte) (*Document, error) {
 	doc := &Document{Options: map[string]string{}}
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	seenContractDeclarations := false
 	for lineNo := 1; scanner.Scan(); lineNo++ {
 		line := strings.TrimSpace(stripComment(scanner.Text()))
 		if line == "" {
@@ -57,10 +58,14 @@ func ParseBytes(raw []byte) (*Document, error) {
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", lineNo, err)
 		}
+		if kind == KeywordBackends && seenContractDeclarations {
+			return nil, fmt.Errorf("line %d: backends must be declared before contract declarations", lineNo)
+		}
 		if kind == "alias" {
 			if err := applyBlock(doc, kind, name, nil); err != nil {
 				return nil, fmt.Errorf("line %d: %w", lineNo, err)
 			}
+			seenContractDeclarations = true
 			continue
 		}
 		body, endLine, err := collectBody(scanner, lineNo)
@@ -70,6 +75,9 @@ func ParseBytes(raw []byte) (*Document, error) {
 		lineNo = endLine
 		if err := applyBlock(doc, kind, name, body); err != nil {
 			return nil, fmt.Errorf("line %d: %w", lineNo, err)
+		}
+		if kind != KeywordBackends {
+			seenContractDeclarations = true
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -139,6 +147,9 @@ func parseBlockHeader(line string) (string, string, error) {
 	}
 	line = strings.TrimSpace(strings.TrimSuffix(line, "{"))
 	parts := strings.Fields(line)
+	if len(parts) == 1 && parts[0] == KeywordBackends {
+		return KeywordBackends, "", nil
+	}
 	if len(parts) != 2 {
 		return "", "", fmt.Errorf("invalid block header %q; use '<kind> <Name> {'", line)
 	}
@@ -146,7 +157,7 @@ func parseBlockHeader(line string) (string, string, error) {
 	case IsTopLevelBlockKeyword(parts[0]):
 		return parts[0], parts[1], nil
 	default:
-		return "", "", statementError("top-level", parts[0], TopLevelKeywords(), "use one of entity, type, event, command, enum, receiver, cube, flow, or layout")
+		return "", "", statementError("top-level", parts[0], TopLevelKeywords(), "use one of backends, entity, type, event, command, enum, receiver, cube, flow, or layout")
 	}
 }
 
@@ -178,6 +189,15 @@ func applyBlock(doc *Document, kind, name string, body []string) error {
 			return err
 		}
 		doc.Aliases = append(doc.Aliases, alias)
+	case KeywordBackends:
+		backends, err := parseBackends(body)
+		if err != nil {
+			return err
+		}
+		if doc.Backends.Declared {
+			return fmt.Errorf("backends block is declared more than once")
+		}
+		doc.Backends = backends
 	case "entity", "type", "event", "command":
 		st, err := parseStruct(StructKind(kind), name, body)
 		if err != nil {
@@ -216,6 +236,60 @@ func applyBlock(doc *Document, kind, name string, body []string) error {
 		doc.Layouts = append(doc.Layouts, layout)
 	}
 	return nil
+}
+
+func parseBackends(body []string) (BackendConfig, error) {
+	config := BackendConfig{Declared: true}
+	for _, line := range body {
+		line = strings.TrimSuffix(line, ";")
+		attrs := parseAttributes(line)
+		name := stripAttributes(line)
+		if name == "" {
+			return BackendConfig{}, fmt.Errorf("backend name is required")
+		}
+		backend := Backend{}
+		if left, right, ok := strings.Cut(name, "="); ok {
+			backend.Name = strings.TrimSpace(left)
+			backend.Sources = parseBackendSources(right)
+			if backend.Name == "" || len(backend.Sources) == 0 {
+				return BackendConfig{}, fmt.Errorf("backend mapping %q must use '<local> = <imported>[, <imported>...]'", line)
+			}
+		} else {
+			backend.Name = strings.TrimSpace(name)
+		}
+		if strings.ContainsAny(backend.Name, " \t") || hasInvalidBackendSourceSpacing(backend.Sources) {
+			return BackendConfig{}, fmt.Errorf("backend declaration %q must be a name or '<local> = <imported>[, <imported>...]' with optional @default", line)
+		}
+		for _, attr := range attrs {
+			if strings.TrimSpace(attr) != KeywordDefault {
+				return BackendConfig{}, fmt.Errorf("backend %s uses unsupported attribute @%s", backend.Name, attr)
+			}
+			backend.Default = true
+		}
+		config.Entries = append(config.Entries, backend)
+	}
+	return config, nil
+}
+
+func parseBackendSources(value string) []string {
+	parts := strings.Split(value, ",")
+	sources := make([]string, 0, len(parts))
+	for _, part := range parts {
+		source := strings.TrimSpace(part)
+		if source != "" {
+			sources = append(sources, source)
+		}
+	}
+	return sources
+}
+
+func hasInvalidBackendSourceSpacing(sources []string) bool {
+	for _, source := range sources {
+		if strings.ContainsAny(source, " \t") {
+			return true
+		}
+	}
+	return false
 }
 
 func parseAlias(line string) (Alias, error) {

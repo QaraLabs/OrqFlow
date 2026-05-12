@@ -1,3 +1,4 @@
+// Package database persists OrqFlow runtime state.
 package database
 
 import (

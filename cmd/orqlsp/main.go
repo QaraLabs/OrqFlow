@@ -1,3 +1,4 @@
+// Package main provides the orqlsp command.
 package main
 
 import (

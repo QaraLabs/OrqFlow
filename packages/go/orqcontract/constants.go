@@ -25,6 +25,7 @@ const (
 	KeywordPackage        = "package"
 	KeywordOption         = "option"
 	KeywordImport         = "import"
+	KeywordBackends       = "backends"
 	KeywordType           = "type"
 	KeywordEntity         = "entity"
 	KeywordEvent          = "event"

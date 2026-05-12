@@ -1,3 +1,4 @@
+// Package system reports backend system metadata.
 package system
 
 import "runtime"

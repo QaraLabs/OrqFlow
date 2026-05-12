@@ -1,3 +1,4 @@
+// Package orqcontract parses and validates OrqFlow contracts.
 package orqcontract
 
 type Document struct {
@@ -5,6 +6,7 @@ type Document struct {
 	Package   string
 	Options   map[string]string
 	Imports   []Import
+	Backends  BackendConfig
 	Aliases   []Alias
 	Structs   []Struct
 	Enums     []Enum
@@ -17,6 +19,17 @@ type Document struct {
 type Import struct {
 	Path  string
 	Alias string
+}
+
+type BackendConfig struct {
+	Declared bool
+	Entries  []Backend
+}
+
+type Backend struct {
+	Name    string
+	Sources []string
+	Default bool
 }
 
 type Alias struct {

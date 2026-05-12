@@ -1,3 +1,4 @@
+// Package config loads backend runtime configuration.
 package config
 
 import (

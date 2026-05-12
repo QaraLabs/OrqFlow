@@ -3,6 +3,7 @@
 .orqflow/
 .codex
 .playwright-mcp
+.direnv/
 
 # Build outputs and local binaries.
 bin/

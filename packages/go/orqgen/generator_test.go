@@ -124,11 +124,7 @@ receiver ApproveOrderReceiver {
 }
 
 func TestGenerateGoForOrdersMiniWorkflow(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "examples", "orders-mini", "workflow.orq"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := orqcontract.ParseBytes(raw)
+	doc, _, err := orqcontract.ResolveFile(filepath.Join(repoRoot(t), "examples", "orders-mini", "workflow.orq"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +143,7 @@ func TestGenerateGoForOrdersMiniWorkflow(t *testing.T) {
 		"Items      []CreateOrderItem",
 		"var ErrValidateOrderCustomerNotFound",
 		"type CreateOrderFlow struct",
-		"var ErrValidateOrderV2CustomerNotFound",
+		"var ErrStepsValidateOrderV2CustomerNotFound",
 		"HandleApproveOrderReceiverV2(ctx context.Context, input ApproveOrderV2) error",
 	} {
 		if !strings.Contains(generated, want) {

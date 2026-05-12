@@ -1,3 +1,4 @@
+// Package modeler serves local workflow layout editing.
 package modeler
 
 import (

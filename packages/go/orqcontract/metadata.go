@@ -37,7 +37,7 @@ type DSLConstructMetadata struct {
 }
 
 var (
-	topLevelPreambleKeywords = []string{KeywordSyntax, KeywordPackage, KeywordOption, KeywordImport}
+	topLevelPreambleKeywords = []string{KeywordSyntax, KeywordPackage, KeywordOption, KeywordImport, KeywordBackends}
 	receiverFieldKeywords    = []string{KeywordAccepts, KeywordReturns, KeywordEmits, KeywordBackend, KeywordIdempotencyKey, KeywordTimeout}
 	cubeFieldKeywords        = []string{KeywordInput, KeywordOutput, KeywordBackend, KeywordError, KeywordOnError, KeywordOnFail, KeywordRetry}
 	retryFieldKeywords       = []string{KeywordMaxAttempts, KeywordBackoff}
@@ -47,6 +47,7 @@ var (
 )
 
 var topLevelBlockMetadata = []DSLConstructMetadata{
+	{Keyword: KeywordBackends, BlockKind: KeywordBackends, VisualLabel: "Backends", VisualIcon: "server", VisualCategory: DSLCategoryContract, LSPSymbolKind: DSLSymbolKindObject, DocsSummary: "Logical runtime backend names.", DocsExample: "backends { orders = order, legacy_order @default; pricing; }"},
 	{Keyword: KeywordEntity, BlockKind: KeywordEntity, AllowedFields: []string{KeywordRelation}, VisualLabel: "Entity", VisualIcon: "database", VisualCategory: DSLCategorySchema, LSPSymbolKind: DSLSymbolKindStruct, DocsSummary: "Persistent domain object.", DocsExample: "entity Customer { id: uuid = 1; }"},
 	{Keyword: KeywordType, BlockKind: KeywordType, VisualLabel: "Type", VisualIcon: "braces", VisualCategory: DSLCategorySchema, LSPSymbolKind: DSLSymbolKindStruct, DocsSummary: "Reusable struct or type alias.", DocsExample: "type Money = decimal;"},
 	{Keyword: KeywordEvent, BlockKind: KeywordEvent, VisualLabel: "Event", VisualIcon: "radio", VisualCategory: DSLCategorySchema, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Message emitted by workflow activity.", DocsExample: "event OrderCreated { id: uuid = 1; }"},

@@ -161,6 +161,52 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestDefinitionResolvesBackendReferencesAndAliases(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+backends {
+  orders = order, legacy_order @default;
+  pricing;
+}
+
+command CreateOrder {
+  id: string = 1;
+}
+
+cube ValidateOrder {
+  backend = order;
+  input CreateOrder;
+  output CreateOrder;
+}
+
+cube PriceOrder {
+  backend = pricing;
+  input CreateOrder;
+  output CreateOrder;
+}
+`
+	for _, tt := range []struct {
+		name        string
+		linePattern string
+		word        string
+		wantLine    int
+	}{
+		{name: "source alias", linePattern: "backend = order", word: "order", wantLine: 4},
+		{name: "local backend", linePattern: "backend = pricing", word: "pricing", wantLine: 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, tt.linePattern, tt.word))
+			if location == nil {
+				t.Fatal("expected definition location")
+			}
+			if location.Range.Start.Line != tt.wantLine {
+				t.Fatalf("unexpected definition for %s: %+v", tt.word, location.Range)
+			}
+		})
+	}
+}
+
 func TestDefinitionResolvesEverySupportedReferenceKind(t *testing.T) {
 	text := `syntax = "orq/v1";
 package demo.orders.v1;
@@ -298,6 +344,11 @@ func TestDocumentSymbolsUseContractMetadataKinds(t *testing.T) {
 	text := `syntax = "orq/v1";
 package demo.orders.v1;
 
+backends {
+  orders @default;
+  pricing;
+}
+
 command CreateOrder {
   id: string = 1;
 }
@@ -318,6 +369,13 @@ flow CreateOrderFlow {
 }
 `
 	symbols := DocumentSymbols(text)
+	backendsSymbol := findDocumentSymbol(symbols, "backends")
+	if backendsSymbol == nil {
+		t.Fatalf("expected backends document symbol, got %+v", symbols)
+	}
+	if backendsSymbol.Kind != int(symbolKindForTopLevel(t, orqcontract.KeywordBackends)) {
+		t.Fatalf("backends symbol kind = %d, want %d", backendsSymbol.Kind, symbolKindForTopLevel(t, orqcontract.KeywordBackends))
+	}
 	flowSymbol := findDocumentSymbol(symbols, "CreateOrderFlow")
 	if flowSymbol == nil {
 		t.Fatalf("expected flow document symbol, got %+v", symbols)

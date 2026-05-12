@@ -615,11 +615,11 @@ func topicDeclarations(sourceContract string) map[string]TopicUsage {
 	}
 	for _, receiver := range doc.Receivers {
 		topic := kebab(receiver.Name)
-		usages[topic] = TopicUsage{Topic: topic, Kind: "receiver", Name: receiver.Name, Backend: receiver.Backend, Deprecated: receiver.Deprecated}
+		usages[topic] = TopicUsage{Topic: topic, Kind: "receiver", Name: receiver.Name, Backend: orqcontract.ResolveBackend(doc, receiver.Backend), Deprecated: receiver.Deprecated}
 	}
 	for _, cube := range doc.Cubes {
 		topic := kebab(cube.Name)
-		usages[topic] = TopicUsage{Topic: topic, Kind: "cube", Name: cube.Name, Backend: cube.Backend, Deprecated: cube.Deprecated}
+		usages[topic] = TopicUsage{Topic: topic, Kind: "cube", Name: cube.Name, Backend: orqcontract.ResolveBackend(doc, cube.Backend), Deprecated: cube.Deprecated}
 	}
 	return usages
 }

@@ -8,6 +8,7 @@
   "event"
   "command"
   "enum"
+  "backends"
   "receiver"
   "cube"
   "flow"

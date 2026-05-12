@@ -1,3 +1,4 @@
+// Package main provides the orqflow command.
 package main
 
 import (

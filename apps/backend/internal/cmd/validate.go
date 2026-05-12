@@ -4,8 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
+	"strings"
 
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 	"github.com/spf13/cobra"
 )
 
@@ -13,12 +17,17 @@ func newValidateCommand() *cobra.Command {
 	var workflowPath string
 	var payloadFile string
 	var payloadJSON string
+	var runtimeEnv bool
 	cmd := &cobra.Command{
-		Use:   "validate",
+		Use:   "validate [workflow.orq]",
 		Short: "Validate a workflow .orq file",
-		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			definition, _, err := workflow.LoadDefinitionFile(workflowPath)
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			resolvedWorkflowPath, err := resolveWorkflowPathArg(cmd, args, workflowPath, "workflow.orq")
+			if err != nil {
+				return err
+			}
+			definition, _, err := workflow.LoadDefinitionFile(resolvedWorkflowPath)
 			if err != nil {
 				if validation, ok := err.(workflow.ValidationErrors); ok {
 					for _, issue := range validation.Issues {
@@ -50,6 +59,12 @@ func newValidateCommand() *cobra.Command {
 				}
 				fmt.Println("payload is valid")
 			}
+			if runtimeEnv {
+				if err := validateRuntimeEnvironment(resolvedWorkflowPath); err != nil {
+					return err
+				}
+				fmt.Println("runtime environment is valid")
+			}
 			fmt.Printf("workflow %s is valid\n", definition.Name)
 			return nil
 		},
@@ -57,5 +72,44 @@ func newValidateCommand() *cobra.Command {
 	cmd.Flags().StringVar(&workflowPath, "workflow", "workflow.orq", "path to workflow .orq file")
 	cmd.Flags().StringVar(&payloadFile, "payload-file", "", "optional path to JSON payload file validated against entry.schema")
 	cmd.Flags().StringVar(&payloadJSON, "payload-json", "", "optional inline JSON payload validated against entry.schema")
+	cmd.Flags().BoolVar(&runtimeEnv, "runtime-env", false, "also validate runtime environment variables against the workflow contract")
 	return cmd
+}
+
+func resolveWorkflowPathArg(cmd *cobra.Command, args []string, flagValue string, defaultValue string) (string, error) {
+	if len(args) > 0 && cmd.Flags().Changed("workflow") {
+		return "", fmt.Errorf("provide workflow path either as positional workflow.orq or --workflow, not both")
+	}
+	if len(args) > 0 {
+		return args[0], nil
+	}
+	if cmd.Flags().Changed("workflow") || flagValue != "" {
+		return flagValue, nil
+	}
+	return defaultValue, nil
+}
+
+func validateRuntimeEnvironment(workflowPath string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	doc, _, err := orqcontract.ResolveFile(workflowPath)
+	if err != nil {
+		return err
+	}
+	missing := make([]string, 0)
+	if !doc.Backends.Declared {
+		return nil
+	}
+	for _, backend := range doc.Backends.Entries {
+		if _, ok := cfg.Backends[backend.Name]; !ok {
+			missing = append(missing, backend.Name)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return fmt.Errorf("ORQFLOW_BACKENDS is missing backend(s) declared in backends: %s", strings.Join(missing, ", "))
+	}
+	return nil
 }

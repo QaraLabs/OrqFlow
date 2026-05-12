@@ -1,3 +1,4 @@
+// Package operator supports operator console queries.
 package operator
 
 import (

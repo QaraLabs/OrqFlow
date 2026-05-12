@@ -3,6 +3,7 @@ package orqcontract
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,6 +12,11 @@ func TestParseContract(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
+
+backends {
+  orders = order, legacy_order @default;
+  risk;
+}
 
 type UUID = uuid;
 
@@ -83,6 +89,9 @@ flow CreateOrderFlow {
 	}
 	if doc.Receivers[0].Backend != "orders" || doc.Cubes[0].Backend != "risk" {
 		t.Fatalf("unexpected backend metadata: receivers=%+v cubes=%+v", doc.Receivers, doc.Cubes)
+	}
+	if !doc.Backends.Declared || len(doc.Backends.Entries) != 2 || !slices.Equal(doc.Backends.Entries[0].Sources, []string{"order", "legacy_order"}) || !doc.Backends.Entries[0].Default {
+		t.Fatalf("unexpected backends: %+v", doc.Backends)
 	}
 }
 
@@ -161,7 +170,7 @@ reciever CreateOrderReceiver {
 	if err == nil {
 		t.Fatal("expected typo diagnostic")
 	}
-	if got := err.Error(); !strings.Contains(got, `did you mean "receiver"`) || !strings.Contains(got, "use one of entity") {
+	if got := err.Error(); !strings.Contains(got, `did you mean "receiver"`) || !strings.Contains(got, "use one of backends") {
 		t.Fatalf("unexpected typo diagnostic: %s", got)
 	}
 }

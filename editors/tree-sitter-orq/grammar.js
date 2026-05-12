@@ -18,6 +18,7 @@ module.exports = grammar({
         $.package_declaration,
         $.option_declaration,
         $.import_declaration,
+        $.backends_block,
         $.type_alias,
         $.declaration,
         $.field_declaration,
@@ -51,7 +52,22 @@ module.exports = grammar({
 
     option_declaration: ($) => seq("option", field("name", $.identifier), "=", $._value),
 
-    import_declaration: ($) => seq("import", $.string),
+    import_declaration: ($) => seq("import", $.string, field("alias", $.identifier)),
+
+    backends_block: ($) =>
+      seq(
+        "backends",
+        "{",
+        repeat(choice($.terminator, $.backend_entry)),
+        "}",
+      ),
+
+    backend_entry: ($) =>
+      prec.right(seq(
+        field("name", $.identifier),
+        optional(seq("=", commaSep1(field("source", $.identifier)))),
+        optional($.attribute),
+      )),
 
     type_alias: ($) =>
       seq(
@@ -121,7 +137,7 @@ module.exports = grammar({
       prec.right(seq(
         "receive",
         field("name", $.identifier),
-        optional(seq("=", field("receiver", $.identifier))),
+        optional(seq("=", field("receiver", $.qualified_identifier))),
         repeat($._flow_modifier),
         optional($.edge),
       )),
@@ -131,7 +147,7 @@ module.exports = grammar({
         "step",
         field("name", $.identifier),
         "=",
-        field("cube", $.identifier),
+        field("cube", $.qualified_identifier),
         repeat($._flow_modifier),
         optional($.edge),
       )),

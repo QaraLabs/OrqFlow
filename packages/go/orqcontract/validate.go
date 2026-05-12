@@ -2,6 +2,7 @@ package orqcontract
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -96,11 +97,15 @@ func Validate(doc *Document) error {
 			seenValues[value.Value] = value.Name
 		}
 	}
+	backends, hasBackends, err := validateBackends(doc)
+	if err != nil {
+		return err
+	}
 	for _, receiver := range doc.Receivers {
 		if receiver.Accepts == "" {
 			return fmt.Errorf("receiver %s must declare accepts", receiver.Name)
 		}
-		if err := validateBackendName(receiver.Backend); err != nil {
+		if err := validateBackendReference(receiver.Backend, backends, hasBackends); err != nil {
 			return fmt.Errorf("receiver %s backend: %w", receiver.Name, err)
 		}
 		if err := validateNamedType(receiver.Accepts, types, imports); err != nil {
@@ -116,7 +121,7 @@ func Validate(doc *Document) error {
 		if cube.Input == "" || cube.Output == "" {
 			return fmt.Errorf("cube %s must declare input and output", cube.Name)
 		}
-		if err := validateBackendName(cube.Backend); err != nil {
+		if err := validateBackendReference(cube.Backend, backends, hasBackends); err != nil {
 			return fmt.Errorf("cube %s backend: %w", cube.Name, err)
 		}
 		if err := validateNamedType(cube.Input, types, imports); err != nil {
@@ -160,6 +165,97 @@ func Validate(doc *Document) error {
 		}
 	}
 	return nil
+}
+
+func validateBackends(doc *Document) (map[string]string, bool, error) {
+	if !doc.Backends.Declared {
+		return nil, false, nil
+	}
+	if len(doc.Backends.Entries) == 0 {
+		return nil, true, fmt.Errorf("backends block must contain at least one backend")
+	}
+	values := map[string]string{}
+	declaredNames := map[string]struct{}{}
+	defaults := 0
+	for _, backend := range doc.Backends.Entries {
+		if err := validateBackendName(backend.Name); err != nil {
+			return nil, true, fmt.Errorf("backend %s: %w", backend.Name, err)
+		}
+		seenSources := map[string]struct{}{}
+		for _, source := range backend.Sources {
+			if err := validateBackendName(source); err != nil {
+				return nil, true, fmt.Errorf("backend %s source %s: %w", backend.Name, source, err)
+			}
+			if _, ok := seenSources[source]; ok {
+				return nil, true, fmt.Errorf("backend %s repeats source alias %s", backend.Name, source)
+			}
+			seenSources[source] = struct{}{}
+		}
+		if _, ok := declaredNames[backend.Name]; ok {
+			return nil, true, fmt.Errorf("backends repeats backend %s", backend.Name)
+		}
+		declaredNames[backend.Name] = struct{}{}
+		if backend.Default {
+			defaults++
+		}
+		values[backend.Name] = backend.Name
+		for _, source := range backend.Sources {
+			if previous, ok := values[source]; ok && previous != backend.Name {
+				return nil, true, fmt.Errorf("backends maps source backend %s more than once", source)
+			}
+			values[source] = backend.Name
+		}
+	}
+	if len(doc.Backends.Entries) == 1 {
+		return values, true, nil
+	}
+	if defaults != 1 {
+		return nil, true, fmt.Errorf("backends block with multiple entries must declare exactly one @default backend")
+	}
+	return values, true, nil
+}
+
+func validateBackendReference(value string, declared map[string]string, hasDeclarations bool) error {
+	if err := validateBackendName(value); err != nil {
+		return err
+	}
+	if value == "" {
+		return nil
+	}
+	if !hasDeclarations {
+		return fmt.Errorf("backend %s is declared but no backends block exists", value)
+	}
+	if _, ok := declared[value]; !ok {
+		return fmt.Errorf("backend %s is not declared in backends", value)
+	}
+	return nil
+}
+
+func DefaultBackend(doc *Document) string {
+	if !doc.Backends.Declared || len(doc.Backends.Entries) == 0 {
+		return ""
+	}
+	for _, backend := range doc.Backends.Entries {
+		if backend.Default {
+			return backend.Name
+		}
+	}
+	if len(doc.Backends.Entries) == 1 {
+		return doc.Backends.Entries[0].Name
+	}
+	return ""
+}
+
+func ResolveBackend(doc *Document, value string) string {
+	if value != "" {
+		for _, backend := range doc.Backends.Entries {
+			if value == backend.Name || slices.Contains(backend.Sources, value) {
+				return backend.Name
+			}
+		}
+		return value
+	}
+	return DefaultBackend(doc)
 }
 
 func validateCubeErrors(cube Cube) error {

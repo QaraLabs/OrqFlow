@@ -1,3 +1,4 @@
+// Package main drives the orders mini example workflow.
 package main
 
 import (

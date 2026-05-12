@@ -131,22 +131,22 @@ var ErrValidateOrderCustomerNotFound = fmt.Errorf("ValidateOrder.CustomerNotFoun
 
 var ErrValidateOrderProductNotFound = fmt.Errorf("ValidateOrder.ProductNotFound")
 
-type ValidateOrderV2Cube interface {
+type StepsValidateOrderV2Cube interface {
 	Run(ctx context.Context, input CreateOrder) (CreateOrder, error)
 }
 
-var ErrValidateOrderV2CustomerNotFound = fmt.Errorf("ValidateOrderV2.CustomerNotFound")
+var ErrStepsValidateOrderV2CustomerNotFound = fmt.Errorf("steps.ValidateOrderV2.CustomerNotFound")
 
-var ErrValidateOrderV2ProductNotFound = fmt.Errorf("ValidateOrderV2.ProductNotFound")
+var ErrStepsValidateOrderV2ProductNotFound = fmt.Errorf("steps.ValidateOrderV2.ProductNotFound")
 
-type PriceOrderCube interface {
+type StepsPriceOrderCube interface {
 	Run(ctx context.Context, input CreateOrder) (Order, error)
 }
 
 type CreateOrderFlow struct {
 	Receiver   CreateOrderReceiver
-	ValidateV2 ValidateOrderV2Cube
-	Price      PriceOrderCube
+	ValidateV2 StepsValidateOrderV2Cube
+	Price      StepsPriceOrderCube
 	ApprovalV2 ApproveOrderReceiverV2
 }
 

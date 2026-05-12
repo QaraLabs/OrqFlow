@@ -12,7 +12,7 @@ The root `Taskfile.yml` is the command source of truth. Run `task` or `task --li
 - `task test:e2e`: run Postgres-backed Go e2e tests with the `e2e` build tag for backend app/database packages.
 - `task lint`: run generation, `sqlc vet`, contract check, `go vet ./...`, cached `golangci-lint run ./...`, cached web lint, and cached web type-check.
 - `task fmt`: format Go files with gofumpt/gci and web files with Prettier.
-- `task example APPROVE=y`: prepare local runtime files, start runtime/receiver/web processes, and deploy the current local example workflow.
+- `task example APPROVE=y`: prepare local runtime files, preflight-validate the example `.orq` file and runtime env, start runtime/receiver/web processes, and deploy the current local example workflow.
 - `task demo`: drive the running bundled example through HTTP API and operator flows.
 - `task stop`: stop local OrqFlow runtime, modeler, example receiver, and web dev processes. `task kill` is an alias.
 - `task clean APPROVE=y`: stop local processes, stop Compose services, remove the Postgres Docker volume, and remove local runtime/build artifacts.
@@ -53,27 +53,28 @@ Deploys a committed `.orq` file. Without an explicit path, the CLI discovers the
 Deploys current local file content without requiring a clean git commit. The deploy client uses `--url`, then `ORQFLOW_URL`, then `ORQFLOW_API`, then `http://127.0.0.1:17400`. It uses `--token`, then `ORQFLOW_TOKEN`, then `ORQFLOW_DEPLOY_TOKEN`.
 
 ```bash
-./bin/orqflow modeler --workflow examples/orders-mini/workflow.orq
+./bin/orqflow modeler examples/orders-mini/workflow.orq
 ```
 
-Runs the local layout modeler on `:17402` by default. Omit `--workflow` only when the current git repository has exactly one tracked `.orq` file. Use `--addr` to change the listen address and `--no-open` to avoid launching a browser.
+Runs the local layout modeler on `:17402` by default. Omit the path only when the current git repository has exactly one tracked `.orq` file. Use `--addr` to change the listen address and `--no-open` to avoid launching a browser. The legacy `--workflow examples/orders-mini/workflow.orq` form still works.
 
 ```bash
-./bin/orqflow validate --workflow examples/orders-mini/workflow.orq
-./bin/orqflow validate --workflow examples/orders-mini/workflow.orq --payload-json '{"customer_id":"..."}'
+./bin/orqflow validate examples/orders-mini/workflow.orq
+./bin/orqflow validate examples/orders-mini/workflow.orq --payload-json '{"customer_id":"..."}'
+./bin/orqflow validate examples/orders-mini/workflow.orq --runtime-env
 ```
 
-Validates a workflow file and optionally validates a JSON payload against the entry schema.
+Validates a workflow file and optionally validates a JSON payload against the entry schema. `--runtime-env` also checks that runtime environment variables provide URLs for declared logical backends. The legacy `--workflow examples/orders-mini/workflow.orq` form still works.
 
 ## Contract CLI
 
 ```bash
-./bin/orqc check --in examples/orders-mini/workflow.orq
-./bin/orqc generate --in examples/orders-mini/workflow.orq --out examples/orders-mini/gen
-./bin/orqc compatibility --old previous.orq --new examples/orders-mini/workflow.orq
+./bin/orqc check examples/orders-mini/workflow.orq
+./bin/orqc generate examples/orders-mini/workflow.orq examples/orders-mini/gen
+./bin/orqc compatibility previous.orq examples/orders-mini/workflow.orq
 ```
 
-`orqc generate` writes the native Go package plus `rpc/contract.proto`, protobuf Go files, grpc-gateway files, `contract.gateway.yaml`, and `contract.swagger.json`. See [Contract DSL](./contract-dsl.md) and [Go And Generation](../docs/agents/go-and-generation.md).
+`orqc generate` writes the native Go package plus `rpc/contract.proto`, protobuf Go files, grpc-gateway files, `contract.gateway.yaml`, and `contract.swagger.json`. Legacy flag forms still work: `check --in`, `generate --in --out`, and `compatibility --old --new`. See [Contract DSL](./contract-dsl.md) and [Go And Generation](../docs/agents/go-and-generation.md).
 
 ## Language Server
 
@@ -90,7 +91,7 @@ See [Editor Support](./editors.md) for install and extension rebuild commands.
 
 ## Example Process Graph
 
-`task example APPROVE=y` ultimately runs `pnpm run example`, which starts:
+`task example APPROVE=y` validates `examples/orders-mini/workflow.orq` and runtime backend env first, then ultimately runs `pnpm run example`, which starts:
 
 - `./bin/orqflow serve` in the default `all` role
 - `go run ./examples/orders-mini`

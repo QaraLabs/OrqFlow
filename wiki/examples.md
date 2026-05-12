@@ -17,7 +17,7 @@ Path: `examples/orders-mini`
 task example APPROVE=y
 ```
 
-The command creates local `.env` and `.orqflow`, stops stale local processes, starts the runtime without an active workflow, deploys current local `examples/orders-mini/workflow.orq` content through `orqflow deploy --local`, starts the receiver backend, and starts the web UI.
+The command creates local `.env` and `.orqflow`, stops stale local processes, validates `examples/orders-mini/workflow.orq` plus runtime backend env, starts the runtime without an active workflow, deploys current local workflow content through `orqflow deploy --local`, starts the receiver backend, and starts the web UI.
 
 The example deploy script retries until the runtime API is reachable:
 
@@ -45,6 +45,8 @@ See [Getting Started](./getting-started.md) and [Commands](./commands.md).
 `workflow.orq` demonstrates:
 
 - typed aliases, entities, relations, events, commands, and enum stability;
+- imported service cubes with `import "github.com/QaraLabs/OrqFlow/examples/orders-mini/cubes.orq" steps`;
+- logical backends with import mapping through `backends { orders = order, legacy_order @default; pricing }`;
 - receivers with timeouts, idempotency, optional returns, emitted events, and deprecation;
 - service cubes with typed input/output, declared business errors, `on_error`, `on_fail`, and retry policy;
 - explicit graph edges with `->`;
@@ -55,11 +57,11 @@ See [Getting Started](./getting-started.md) and [Commands](./commands.md).
 - `kill` token terminals and `finish` request terminals;
 - block colors, edge notes, and persisted modeler layout.
 
-The active flow receives `CreateOrderReceiver`, validates the order with `ValidateOrderV2`, prices it with `PriceOrder`, passes through a loop gateway, routes known customers to a timer plus `ApproveOrderReceiverV2`, routes other usable orders through an automatic task, and finishes through `done`. Invalid/no-data paths can kill a token through `skip_notify`.
+The active flow receives `CreateOrderReceiver`, validates the order with `steps.ValidateOrderV2`, prices it with `steps.PriceOrder`, passes through a loop gateway, routes known customers to a timer plus `ApproveOrderReceiverV2`, routes other usable orders through an automatic task, and finishes through `done`. Invalid/no-data paths can kill a token through `skip_notify`.
 
 ## Service Input And Context
 
-Service cube execution posts to the backend service URL selected by the cube's logical `backend` name. The bundled example routes order validation to the `orders` backend on `:18080` and pricing to the `pricing` backend on `:18081` through `ORQFLOW_BACKENDS`. The runtime sends request metadata, the active execution, the block/topic/backend, typed `input`, and full workflow `context`. Service responses return an `output` object whose fields are merged into workflow context.
+Service cube execution posts to the backend service URL selected by the cube's logical `backend` name. The bundled example imports cubes from `github.com/QaraLabs/OrqFlow/examples/orders-mini/cubes.orq`, maps imported aliases `order` and `legacy_order` to the root runtime name with `orders = order, legacy_order @default`, routes order validation to the `orders` backend on `:18080`, and routes pricing to the `pricing` backend on `:18081` through `ORQFLOW_BACKENDS`. A same-project import can also be written as `import "cubes.orq" steps`. Workflows that omit both `backends` and `backend = ...` use the implicit default backend from `ORQFLOW_BACKEND_URL`. The runtime sends request metadata, the active execution, the block/topic/backend, typed `input`, and full workflow `context`. Service responses return an `output` object whose fields are merged into workflow context.
 
 Each service request includes `Idempotency-Key: <requestId>:<executionId>:<blockId>`. Example backends should treat that key as the durable deduplication key for side effects.
 

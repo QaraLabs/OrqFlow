@@ -178,6 +178,61 @@
     }
   },
   {
+    "type": "backend_entry",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "source": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "attribute",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "backends_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "backend_entry",
+          "named": true
+        },
+        {
+          "type": "terminator",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "block",
     "named": true,
     "fields": {},
@@ -191,6 +246,10 @@
         },
         {
           "type": "attribute",
+          "named": true
+        },
+        {
+          "type": "backends_block",
           "named": true
         },
         {
@@ -548,7 +607,7 @@
         "required": false,
         "types": [
           {
-            "type": "identifier",
+            "type": "qualified_identifier",
             "named": true
           }
         ]
@@ -582,7 +641,7 @@
         "required": true,
         "types": [
           {
-            "type": "identifier",
+            "type": "qualified_identifier",
             "named": true
           }
         ]
@@ -760,7 +819,18 @@
   {
     "type": "import_declaration",
     "named": true,
-    "fields": {},
+    "fields": {
+      "alias": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": false,
       "required": true,
@@ -1087,6 +1157,10 @@
           "named": true
         },
         {
+          "type": "backends_block",
+          "named": true
+        },
+        {
           "type": "declaration",
           "named": true
         },
@@ -1324,6 +1398,10 @@
   },
   {
     "type": "backend",
+    "named": false
+  },
+  {
+    "type": "backends",
     "named": false
   },
   {

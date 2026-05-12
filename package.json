@@ -22,5 +22,11 @@
   },
   "devDependencies": {
     "npm-run-all2": "^8.0.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "lightningcss"
+    ]
   }
 }

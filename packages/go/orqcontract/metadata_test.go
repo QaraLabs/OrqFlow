@@ -8,6 +8,7 @@ func TestDSLMetadataCoversKeywordsAndFlowKinds(t *testing.T) {
 		KeywordReceiver,
 		KeywordCube,
 		KeywordFlow,
+		KeywordBackends,
 		KeywordStep,
 		KeywordBackend,
 		KeywordOnError,
@@ -38,11 +39,21 @@ func TestDSLMetadataCoversKeywordsAndFlowKinds(t *testing.T) {
 
 func TestMetadataAccessorsReturnCopies(t *testing.T) {
 	constructs := TopLevelBlockMetadata()
-	if len(constructs) == 0 || len(constructs[0].AllowedFields) == 0 {
+	if len(constructs) == 0 {
 		t.Fatalf("expected top-level metadata with allowed fields, got %+v", constructs)
 	}
-	constructs[0].AllowedFields[0] = "mutated"
-	if TopLevelBlockMetadata()[0].AllowedFields[0] == "mutated" {
+	fieldIndex := -1
+	for index, construct := range constructs {
+		if len(construct.AllowedFields) > 0 {
+			fieldIndex = index
+			break
+		}
+	}
+	if fieldIndex < 0 {
+		t.Fatalf("expected at least one top-level metadata item with allowed fields, got %+v", constructs)
+	}
+	constructs[fieldIndex].AllowedFields[0] = "mutated"
+	if TopLevelBlockMetadata()[fieldIndex].AllowedFields[0] == "mutated" {
 		t.Fatal("top-level metadata accessor leaked mutable allowed fields")
 	}
 

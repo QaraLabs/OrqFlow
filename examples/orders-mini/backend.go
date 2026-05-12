@@ -1,3 +1,4 @@
+// Package main runs the orders mini example backend.
 package main
 
 import (
@@ -97,7 +98,7 @@ func handleOrdersService(w http.ResponseWriter, r *http.Request) {
 	topic := strings.TrimPrefix(r.URL.Path, "/services/")
 	var output map[string]any
 	switch topic {
-	case "validate-order", "validate-order-v2":
+	case "validate-order", "validate-order-v2", "steps-validate-order-v2":
 		output = createOrderOutput(input.Input)
 	default:
 		http.Error(w, "unknown service topic", http.StatusNotFound)
@@ -118,7 +119,7 @@ func handlePricingService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	topic := strings.TrimPrefix(r.URL.Path, "/services/")
-	if topic != "price-order" {
+	if topic != "price-order" && topic != "steps-price-order" {
 		http.Error(w, "unknown service topic", http.StatusNotFound)
 		return
 	}

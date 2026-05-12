@@ -1,3 +1,4 @@
+// Package orqgen generates transport code from OrqFlow contracts.
 package orqgen
 
 import (

@@ -189,6 +189,54 @@ func TestRootAndValidateCommands(t *testing.T) {
 	}
 }
 
+func TestValidateCommandAcceptsPositionalWorkflowAndRejectsConflict(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	if err := os.WriteFile(workflowPath, []byte(validWorkflowSource()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := newValidateCommand()
+	cmd.SilenceUsage = true
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{workflowPath, "--payload-json", `{"customer_id":"customer-1"}`})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd = newValidateCommand()
+	cmd.SilenceUsage = true
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{workflowPath, "--workflow", workflowPath})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "positional workflow.orq or --workflow") {
+		t.Fatalf("expected workflow conflict error, got %v", err)
+	}
+}
+
+func TestModelerCommandAcceptsPositionalWorkflowAndRejectsConflict(t *testing.T) {
+	cmd := newModelerCommand()
+	if err := cmd.Args(cmd, []string{"workflow.orq"}); err != nil {
+		t.Fatalf("expected positional modeler workflow arg to pass validation: %v", err)
+	}
+
+	workflowPath, err := resolveWorkflowPathArg(cmd, []string{"workflow.orq"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workflowPath != "workflow.orq" {
+		t.Fatalf("unexpected resolved workflow path: %q", workflowPath)
+	}
+
+	cmd = newModelerCommand()
+	cmd.SilenceUsage = true
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"workflow.orq", "--workflow", "other.orq"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "positional workflow.orq or --workflow") {
+		t.Fatalf("expected workflow conflict error, got %v", err)
+	}
+}
+
 func TestCommandArgValidators(t *testing.T) {
 	tests := []struct {
 		name string
@@ -243,6 +291,53 @@ func TestValidateCommandRejectsInvalidPayload(t *testing.T) {
 	cmd.SetArgs([]string{"--workflow", workflowPath, "--payload-json", `{`})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "parse payload json") {
 		t.Fatalf("expected payload parse error, got %v", err)
+	}
+}
+
+func TestValidateCommandChecksRuntimeEnvironmentBackends(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	if err := os.WriteFile(workflowPath, []byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+backends {
+  orders @default;
+  pricing;
+}
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  backend = orders;
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable")
+	t.Setenv("ORQFLOW_BACKEND_URL", "http://127.0.0.1:18080")
+	t.Setenv("ORQFLOW_BACKENDS", `{"orders":"http://127.0.0.1:18080"}`)
+
+	cmd := newValidateCommand()
+	cmd.SilenceUsage = true
+	cmd.SetArgs([]string{"--workflow", workflowPath, "--runtime-env"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "missing backend(s) declared in backends: pricing") {
+		t.Fatalf("expected missing runtime backend error, got %v", err)
+	}
+
+	t.Setenv("ORQFLOW_BACKENDS", `{"orders":"http://127.0.0.1:18080","pricing":"http://127.0.0.1:18081"}`)
+	cmd = newValidateCommand()
+	cmd.SilenceUsage = true
+	cmd.SetArgs([]string{"--workflow", workflowPath, "--runtime-env"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
 	}
 }
 

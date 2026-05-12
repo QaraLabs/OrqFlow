@@ -53,6 +53,9 @@ func resolveFile(path string, stack map[string]bool) (*Document, []ResolvedFile,
 
 func resolveImport(baseDir string, item Import, stack map[string]bool) (*Document, []ResolvedFile, error) {
 	if isRemoteImport(item.Path) {
+		if localPath, ok := resolveRemoteImportFromLocalCheckout(baseDir, item.Path); ok {
+			return resolveFile(localPath, stack)
+		}
 		content, ref, err := fetchRemoteImport(item.Path)
 		if err != nil {
 			return nil, nil, err
@@ -71,6 +74,68 @@ func resolveImport(baseDir string, item Import, stack map[string]bool) (*Documen
 		path = filepath.Join(baseDir, path)
 	}
 	return resolveFile(path, stack)
+}
+
+func resolveRemoteImportFromLocalCheckout(baseDir string, importPath string) (string, bool) {
+	root, ok := findGitRoot(baseDir)
+	if !ok {
+		return "", false
+	}
+	filePath, ok := localGitRemoteImportFilePath(root, importPath)
+	if !ok {
+		return "", false
+	}
+	path := filepath.Join(root, filepath.FromSlash(filePath))
+	if _, err := os.Stat(path); err != nil {
+		return "", false
+	}
+	return path, true
+}
+
+func findGitRoot(start string) (string, bool) {
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return "", false
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir, true
+		}
+		next := filepath.Dir(dir)
+		if next == dir {
+			return "", false
+		}
+		dir = next
+	}
+}
+
+func localGitRemoteImportFilePath(root string, importPath string) (string, bool) {
+	out, err := gitOutput(root, "remote", "get-url", "origin")
+	if err != nil {
+		return "", false
+	}
+	repoPath := normalizeRemoteRepo(out)
+	importPath = normalizeRemoteRepo(normalizeRemoteImportPath(importPath))
+	if !strings.HasPrefix(importPath, repoPath+"/") {
+		return "", false
+	}
+	filePath := strings.TrimPrefix(importPath, repoPath+"/")
+	if filePath == "" {
+		return "", false
+	}
+	return filePath, true
+}
+
+func normalizeRemoteRepo(remote string) string {
+	remote = strings.TrimSpace(remote)
+	remote = strings.TrimSuffix(remote, ".git")
+	remote = strings.TrimPrefix(remote, "https://")
+	remote = strings.TrimPrefix(remote, "http://")
+	if strings.HasPrefix(remote, "git@") {
+		remote = strings.TrimPrefix(remote, "git@")
+		remote = strings.Replace(remote, ":", "/", 1)
+	}
+	return strings.Trim(remote, "/")
 }
 
 func isRemoteImport(path string) bool {
@@ -114,6 +179,7 @@ func fetchRemoteImport(path string) ([]byte, string, error) {
 
 func parseRemoteImport(path string) (remoteImportSpec, error) {
 	path, ref := splitImportRef(path)
+	path = normalizeRemoteImportPath(path)
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	if len(segments) < 2 {
 		return remoteImportSpec{}, fmt.Errorf("remote import must be host/repo[/path]")
@@ -122,7 +188,7 @@ func parseRemoteImport(path string) (remoteImportSpec, error) {
 	rest := segments[1:]
 	filePath := "workflow.orq"
 	repoParts := rest
-	if host == "github.com" && len(rest) >= 2 {
+	if isTwoSegmentRemoteHost(host) && len(rest) >= 2 {
 		repoParts = rest[:2]
 		if len(rest) > 2 {
 			filePath = strings.Join(rest[2:], "/")
@@ -154,6 +220,22 @@ func parseRemoteImport(path string) (remoteImportSpec, error) {
 		FilePath: filePath,
 		Ref:      ref,
 	}, nil
+}
+
+func isTwoSegmentRemoteHost(host string) bool {
+	switch host {
+	case "github.com", "bitbucket.org", "codeberg.org":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeRemoteImportPath(path string) string {
+	path = strings.TrimSpace(path)
+	path = strings.TrimPrefix(path, "https://")
+	path = strings.TrimPrefix(path, "http://")
+	return path
 }
 
 func firstOrqPathIndex(parts []string) int {
@@ -286,12 +368,18 @@ func mergeImported(doc *Document, alias string, imported *Document) {
 		item.Name = qualify(alias, item.Name)
 		item.Accepts = qualifyName(alias, imported, item.Accepts)
 		item.Returns = qualifyName(alias, imported, item.Returns)
+		if item.Backend == "" {
+			item.Backend = DefaultBackend(imported)
+		}
 		doc.Receivers = append(doc.Receivers, item)
 	}
 	for _, item := range imported.Cubes {
 		item.Name = qualify(alias, item.Name)
 		item.Input = qualifyName(alias, imported, item.Input)
 		item.Output = qualifyName(alias, imported, item.Output)
+		if item.Backend == "" {
+			item.Backend = DefaultBackend(imported)
+		}
 		doc.Cubes = append(doc.Cubes, item)
 	}
 	for _, item := range imported.Flows {

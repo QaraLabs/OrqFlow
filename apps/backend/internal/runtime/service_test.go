@@ -602,13 +602,17 @@ func TestTopicUsagesReportsDeprecatedAndPinnedActiveRequests(t *testing.T) {
 	repo.snapshots[repo.activeSnapshotID] = mustSnapshotWithSource(t, repo.snapshots[repo.activeSnapshotID], `syntax = "orq/v1";
 package demo.orders.v1;
 
+backends {
+  orders @default;
+  risk;
+}
+
 command ApproveOrder {
   id: string = 1;
 }
 
 receiver ApproveOrderReceiver {
   @deprecated(reason="Use ApproveOrderReceiverV2")
-  backend = orders
   accepts ApproveOrder;
 }
 

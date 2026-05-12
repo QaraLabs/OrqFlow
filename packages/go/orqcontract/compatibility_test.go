@@ -9,6 +9,10 @@ const compatibilityBaseline = `syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
 
+backends {
+  orders @default;
+}
+
 type UUID = uuid;
 
 entity Order {

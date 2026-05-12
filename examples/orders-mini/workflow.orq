@@ -20,6 +20,15 @@ package commerce.orders.v1
 // It follows the same `module/path;package` convention as proto generators.
 option go_package = "github.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1;ordersv1"
 
+import "github.com/QaraLabs/OrqFlow/examples/orders-mini/cubes.orq" steps
+
+// Backends are logical service pools. Runtime URLs are supplied by
+// ORQFLOW_BACKENDS, while contracts reference these stable names.
+backends {
+  orders = order, legacy_order @default
+  pricing
+}
+
 // Aliases keep domain names stable even when the wire type is scalar.
 type UUID = uuid
 type Money = decimal
@@ -95,19 +104,15 @@ type CreateOrderItem {
 // Receivers are integration entrypoints. Generated Go code creates a typed
 // interface, a Func adapter, an HTTP server route, and a client method.
 receiver CreateOrderReceiver {
-  backend = orders
   accepts CreateOrder
   returns OrderCreated
 
   idempotency_key = customer_id
   timeout = 5s
-
-  emits OrderCreated
 }
 
 receiver ApproveOrderReceiver {
   @deprecated(reason="Use ApproveOrderReceiverV2")
-  backend = orders
   accepts ApproveOrder
   returns OrderCreated
 
@@ -115,7 +120,6 @@ receiver ApproveOrderReceiver {
 }
 
 receiver ApproveOrderReceiverV2 {
-  backend = orders
   accepts ApproveOrderV2
 
   timeout = 24h
@@ -125,7 +129,6 @@ receiver ApproveOrderReceiverV2 {
 // output so the compiler can validate flow wiring and generated adapters.
 cube ValidateOrder {
   @deprecated(reason="Use ValidateOrderV2")
-  backend = orders
   input CreateOrder
   output CreateOrder
 
@@ -133,29 +136,6 @@ cube ValidateOrder {
   error ProductNotFound
   on_error CustomerNotFound -> skip_notify
   on_error ProductNotFound -> skip_notify
-}
-
-cube ValidateOrderV2 {
-  backend = orders
-  input CreateOrder
-  output CreateOrder
-
-  error CustomerNotFound
-  error ProductNotFound
-  on_error CustomerNotFound -> skip_notify
-  on_error ProductNotFound -> skip_notify
-}
-
-cube PriceOrder {
-  backend = pricing
-  input CreateOrder
-  output Order
-  on_fail -> skip_notify
-
-  retry {
-    max_attempts = 3
-    backoff = 1s
-  }
 }
 
 // Showcase flow for every workflow feature currently implemented by OrqFlow:
@@ -166,8 +146,8 @@ cube PriceOrder {
 flow CreateOrderFlow {
   receive CreateOrderReceiver
 
-  step validate_v2 = ValidateOrderV2 color blue -> price note "Validate request before pricing"
-  step price = PriceOrder color blue -> reprice_loop note "Pricing result may request a reprice"
+  step validate_v2 = steps.ValidateOrderV2 color blue -> price note "Validate request before pricing"
+  step price = steps.PriceOrder color blue -> reprice_loop note "Pricing result may request a reprice"
 
   loop reprice_loop color purple {
     repeat when status == "retry" -> price note "Re-run pricing while order status requests it"

@@ -1,3 +1,4 @@
+// Package cmd defines the OrqFlow backend CLI commands.
 package cmd
 
 import (

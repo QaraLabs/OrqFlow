@@ -37,7 +37,7 @@ task stop
 
 `task generate` refreshes SQLC output, Go generate outputs, and the committed example contract artifacts. Run it after changing SQL queries/migrations, `.orq` parsing/validation/generation, or `examples/orders-mini/workflow.orq`.
 
-`task example` creates local `.orqflow` state, asks whether to refresh `.env` from `.env.example`, loads `.env.example` defaults for the example process, overlays an existing `.env` when present, stops stale local processes, starts the runtime, deploys the current local `examples/orders-mini/workflow.orq` through `orqflow deploy --local`, starts the receiver backend, and starts the web UI. Answer `n` to leave `.env` unchanged and continue startup. Use `task example APPROVE=y` when you want to refresh `.env` without a prompt. After it is running, `task demo` drives the live API and operator flow. Use `task stop` to stop local processes.
+`task example` creates local `.orqflow` state, asks whether to refresh `.env` from `.env.example`, loads `.env.example` defaults for the example process, overlays an existing `.env` when present, stops stale local processes, validates `examples/orders-mini/workflow.orq` plus runtime backend env, starts the runtime, deploys the current local workflow through `orqflow deploy --local`, starts the receiver backend, and starts the web UI. Answer `n` to leave `.env` unchanged and continue startup. Use `task example APPROVE=y` when you want to refresh `.env` without a prompt. After it is running, `task demo` drives the live API and operator flow. Use `task stop` to stop local processes.
 
 ## Runtime Model
 
@@ -49,7 +49,7 @@ task stop
 - New requests use the active snapshot at creation time.
 - Existing requests advance with their stored `workflowSnapshotId`, so later deployments do not silently move in-flight work to a new graph.
 - Worker instances claim executable rows from Postgres with `FOR UPDATE SKIP LOCKED`. Each execution has a lease owner and lease expiry, so many workers can run concurrently without all of them scanning the same active requests.
-- Service task dispatch resolves each cube's logical backend name through `ORQFLOW_BACKENDS`, then posts to `/services/{topic}`. Dispatch is guarded by a `requestId:executionId:blockId` idempotency key. The runtime records service-call results and sends the same key as the `Idempotency-Key` HTTP header.
+- Service task dispatch resolves each cube's logical backend name through `ORQFLOW_BACKENDS`, then posts to `/services/{topic}`. Contracts declare named service pools with `backends { orders @default; pricing }`; imported backend names can be mapped with `backends { orders = order, legacy_order @default; pricing }`. Workflows without a `backends` block and without `backend = ...` use one implicit default backend from `ORQFLOW_BACKEND_URL`. `task example` preflight validates both the `.orq` file and runtime environment before starting processes. Dispatch is guarded by a `requestId:executionId:blockId` idempotency key. The runtime records service-call results and sends the same key as the `Idempotency-Key` HTTP header.
 
 ## Scaling Model
 

@@ -410,14 +410,18 @@ func TestDefinitionFromContractAppliesLayoutRetryErrorsAndDeprecatedTitles(t *te
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 
+backends {
+  orders @default;
+  risk;
+}
+
 command CreateOrder {
   id: string = 1;
 }
 
 receiver CreateOrderReceiver {
-  @deprecated(reason="Use CreateOrderReceiverV2")
-  backend = orders
-  accepts CreateOrder;
+	@deprecated(reason="Use CreateOrderReceiverV2")
+	accepts CreateOrder;
 }
 
 cube ValidateOrder {
@@ -543,6 +547,11 @@ func TestDefinitionFromContractSupportsQualifiedImportedNames(t *testing.T) {
 		Structs: []orqcontract.Struct{
 			{Kind: orqcontract.StructCommand, Name: "shared.CreateOrder", Fields: []orqcontract.Field{{Name: "id", Type: orqcontract.TypeRef{Name: "string"}, Tag: 1}}},
 		},
+		Backends: orqcontract.BackendConfig{Declared: true, Entries: []orqcontract.Backend{
+			{Name: "shared-orders", Default: true},
+			{Name: "shared-approvals"},
+			{Name: "shared-risk"},
+		}},
 		Receivers: []orqcontract.Receiver{
 			{Name: "shared.CreateOrderReceiver", Accepts: "shared.CreateOrder", Backend: "shared-orders"},
 			{Name: "shared.ApproveOrderReceiver", Accepts: "shared.CreateOrder", Backend: "shared-approvals"},

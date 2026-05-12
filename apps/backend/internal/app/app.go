@@ -1,3 +1,4 @@
+// Package app wires the backend runtime application.
 package app
 
 import (

@@ -17,6 +17,8 @@ sleep_seconds="${ORQFLOW_EXAMPLE_SMOKE_SLEEP_SECONDS:-0.5}"
 example_pid=""
 runtime_payload=""
 
+export ORQFLOW_DEMO_TIMEOUT_SECONDS="${ORQFLOW_DEMO_TIMEOUT_SECONDS:-90}"
+
 cleanup() {
 	status=$?
 	if [ -n "${runtime_payload}" ]; then

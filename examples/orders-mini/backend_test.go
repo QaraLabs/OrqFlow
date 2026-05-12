@@ -31,7 +31,7 @@ func TestValidateServiceReturnsDomainOutputOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/services/validate-order-v2", bytes.NewReader(raw))
+	req := httptest.NewRequest(http.MethodPost, "/services/steps-validate-order-v2", bytes.NewReader(raw))
 	rec := httptest.NewRecorder()
 	handleOrdersService(rec, req)
 
@@ -60,12 +60,12 @@ func TestPriceOrderServiceUsesInputInsteadOfContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/services/price-order", bytes.NewReader(raw))
+	req := httptest.NewRequest(http.MethodPost, "/services/steps-price-order", bytes.NewReader(raw))
 	rec := httptest.NewRecorder()
 	handlePricingService(rec, req)
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected price-order status 200, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected steps-price-order status 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var response struct {
 		Output map[string]any `json:"output"`
