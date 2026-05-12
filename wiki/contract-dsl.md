@@ -34,7 +34,9 @@ Supported top-level statements:
 - `flow`
 - `layout`
 
-The parser exposes keyword metadata for editor/LSP suggestions. Current DSL keywords include `syntax`, `package`, `option`, `import`, `type`, `entity`, `event`, `command`, `enum`, `receiver`, `cube`, `flow`, `layout`, `relation`, `accepts`, `returns`, `emits`, `idempotency_key`, `timeout`, `input`, `output`, `error`, `retry`, `max_attempts`, `backoff`, `on_fail`, `on_error`, `receive`, `step`, `task`, `timer`, `kill`, `finish`, `exclusive`, `loop`, `if`, `repeat`, `exit`, `when`, `default`, `block`, `at`, `by`, `color`, and `note`.
+The parser exposes keyword metadata for editor/LSP suggestions. Current DSL keywords include `syntax`, `package`, `option`, `import`, `type`, `entity`, `event`, `command`, `enum`, `receiver`, `cube`, `flow`, `layout`, `relation`, `accepts`, `returns`, `emits`, `backend`, `idempotency_key`, `timeout`, `input`, `output`, `error`, `retry`, `max_attempts`, `backoff`, `on_fail`, `on_error`, `receive`, `step`, `task`, `timer`, `kill`, `finish`, `exclusive`, `loop`, `if`, `repeat`, `exit`, `when`, `default`, `block`, `at`, `by`, `color`, and `note`.
+
+Editor support is split between syntax grammars and `orqlsp`. VS Code uses the TextMate grammar in `editors/vscode/orqflow-syntax`; Zed uses the Tree-sitter grammar in `editors/tree-sitter-orq`. Both editor extensions use `orqlsp` for semantic diagnostics and navigation. See [Editor Support](./editors.md).
 
 ## Imports And Qualified Names
 

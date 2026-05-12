@@ -2,6 +2,7 @@
 /workflow.orq
 .orqflow/
 .codex
+.playwright-mcp
 
 # Build outputs and local binaries.
 bin/

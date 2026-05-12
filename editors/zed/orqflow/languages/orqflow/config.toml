@@ -1,0 +1,12 @@
+name = "OrqFlow"
+grammar = "orq"
+path_suffixes = ["orq"]
+line_comments = ["// "]
+language_servers = ["orqlsp"]
+autoclose_before = ";:.,=}])"
+brackets = [
+  { start = "{", end = "}", close = true, newline = true },
+  { start = "[", end = "]", close = true, newline = true },
+  { start = "(", end = ")", close = true, newline = true },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["comment", "string"] },
+]

@@ -11,6 +11,7 @@ packages/go/orqgen       Go/transport code generator
 packages/go/orqlsp       .orq language server implementation
 examples/orders-mini     self-contained example workflow, generated code, backend, demo
 editors                  editor integrations
+editors/tree-sitter-orq  Tree-sitter grammar used by the Zed extension
 docs                     technical agent/development notes
 wiki                     technical user/developer documentation
 ```
@@ -31,6 +32,14 @@ wiki                     technical user/developer documentation
 - `apps/web/src/main.tsx` routes `/` to the operator console and `/modeler` to the local modeler UI.
 - `examples/orders-mini/backend.go` runs the generated receiver/service backend on `:18080` by default.
 - `examples/orders-mini/cmd/run-demo/main.go` is the live API demo driver.
+
+## Editor Integrations
+
+- `editors/vscode/orqflow-syntax`: VS Code TextMate grammar and extension bridge for `orqlsp`.
+- `editors/zed/orqflow`: Zed language extension, Tree-sitter queries, and Rust/WASM bridge for `orqlsp`.
+- `editors/tree-sitter-orq`: Tree-sitter grammar source and generated parser for `.orq` files.
+
+Both editor extensions use `orqlsp` for parser/validator diagnostics, document symbols, and go-to-definition. Zed uses Tree-sitter queries for syntax highlighting; VS Code uses the committed TextMate grammar.
 
 ## Backend Boundaries
 

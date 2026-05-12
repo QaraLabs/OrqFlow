@@ -17,6 +17,7 @@ The runtime starts without an active workflow, waits for a deployment event, and
 - Operator console: `apps/web` renders the active graph, request tokens, request search/details, runtime stream, logs, topics, create-request controls, and operator actions.
 - Modeler: `orqflow modeler` runs a separate local-only server that edits `.orq` layout blocks on disk.
 - CLI: `orqflow` serves/deploys/models/validates runtime workflows, `orqc` validates/generates contracts, and `orqlsp` powers editor support.
+- Editor extensions: `editors/vscode/orqflow-syntax` and `editors/zed/orqflow` provide `.orq` highlighting and LSP-backed diagnostics/navigation.
 
 See [Monorepo / Architecture](./wiki/monorepo.md) and [Runtime and Storage](./wiki/runtime-storage.md) for package and persistence details.
 
@@ -78,6 +79,33 @@ Git deployments use the real commit hash from the deployed repository. Local dep
 - Full build: `task build`
 - Live example: `task clean APPROVE=y`, `task example APPROVE=y`, `task demo`, `task stop`, `task clean APPROVE=y`
 
+## Editor Support
+
+Build the language server first:
+
+```bash
+task build
+```
+
+Zed local install on Linux:
+
+```bash
+mkdir -p ~/.local/share/zed/extensions/installed
+ln -sfn "$PWD/editors/zed/orqflow" ~/.local/share/zed/extensions/installed/orqflow
+```
+
+The Zed extension uses Tree-sitter highlighting and starts `./bin/orqlsp` from the opened worktree. Run `task build` first.
+
+VS Code local development:
+
+```bash
+code --extensionDevelopmentPath="$PWD/editors/vscode/orqflow-syntax" "$PWD"
+```
+
+If the VS Code workspace does not have `bin/orqlsp`, set `orqflow.lsp.path` to an absolute executable path.
+
+See [Editor Support](./wiki/editors.md) for extension development, rebuild, and troubleshooting commands.
+
 ## Required Dependencies
 
 - Go 1.26.1 or newer, matching `go.mod`.
@@ -92,6 +120,12 @@ Git deployments use the real commit hash from the deployed repository. Local dep
 - git, bash, sort, xargs, sha256sum, mkdir, cp, and rm for Taskfile build/cache/cleanup commands.
 - lsof or fuser, plus pgrep on Linux, for `task stop` process discovery.
 
+Optional editor-extension development dependencies:
+
+- Nix with direnv for the repo dev shell.
+- cargo-component for Zed Rust/WASM extension components.
+- tree-sitter CLI for regenerating and testing `editors/tree-sitter-orq`.
+
 ## Documentation
 
 - [Getting Started](./wiki/getting-started.md)
@@ -101,6 +135,7 @@ Git deployments use the real commit hash from the deployed repository. Local dep
 - [Contract DSL](./wiki/contract-dsl.md)
 - [Examples](./wiki/examples.md)
 - [Modeler](./wiki/modeler.md)
+- [Editor Support](./wiki/editors.md)
 - [Monorepo / Architecture](./wiki/monorepo.md)
 - [Runtime and Storage](./wiki/runtime-storage.md)
 

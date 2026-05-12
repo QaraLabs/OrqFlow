@@ -13,7 +13,11 @@ If `bin/orqlsp` is not in the current workspace, set `orqflow.lsp.path` to an ab
 For local development, start VS Code with:
 
 ```bash
-code --extensionDevelopmentPath="$PWD"
+code --extensionDevelopmentPath="$PWD/editors/vscode/orqflow-syntax" "$PWD"
 ```
 
 The extension has no runtime npm dependencies.
+
+The Zed extension uses a separate Tree-sitter grammar under
+`editors/tree-sitter-orq`. Keep the TextMate grammar here aligned with DSL
+keyword changes until the editor grammars are generated from shared metadata.

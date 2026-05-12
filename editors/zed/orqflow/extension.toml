@@ -1,0 +1,22 @@
+id = "orqflow"
+name = "OrqFlow"
+version = "0.1.0"
+schema_version = 1
+description = "Syntax highlighting, diagnostics, and navigation for OrqFlow .orq contracts."
+repository = "https://github.com/QaraLabs/OrqFlow"
+authors = ["QaraLabs"]
+languages = ["languages/orqflow"]
+
+[lib]
+kind = "Rust"
+version = "0.7.0"
+
+[grammars.orq]
+repository = "file://../../tree-sitter-orq"
+rev = "main"
+
+[language_servers.orqlsp]
+languages = ["OrqFlow"]
+
+[language_servers.orqlsp.language_ids]
+"OrqFlow" = "orq"

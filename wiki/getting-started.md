@@ -12,6 +12,12 @@
 - gofumpt and gci for `task fmt`.
 - protoc plus the Go, gRPC, grpc-gateway, and OpenAPI protobuf plugins for generated transport artifacts.
 
+Optional editor-extension development:
+
+- Nix with direnv for the repo dev shell.
+- cargo-component for the Zed Rust/WASM extension.
+- tree-sitter CLI for regenerating and testing the `.orq` grammar used by Zed.
+
 ## Fresh Checkout
 
 ```bash
@@ -90,9 +96,29 @@ task modeler -- --workflow examples/orders-mini/workflow.orq
 
 The modeler is separate from `task serve`. It edits only `.orq` layout coordinates through local `/api/v1/modeler/*` endpoints. See [Modeler](./modeler.md).
 
+## Editor Extensions
+
+After `task build`, local editor extensions can use `bin/orqlsp` for diagnostics, document symbols, and go-to-definition.
+
+Zed on Linux:
+
+```bash
+mkdir -p ~/.local/share/zed/extensions/installed
+ln -sfn "$PWD/editors/zed/orqflow" ~/.local/share/zed/extensions/installed/orqflow
+```
+
+VS Code:
+
+```bash
+code --extensionDevelopmentPath="$PWD/editors/vscode/orqflow-syntax" "$PWD"
+```
+
+See [Editor Support](./editors.md).
+
 ## Next Pages
 
 - [Commands](./commands.md)
 - [Configuration](./configuration.md)
 - [Runtime and Storage](./runtime-storage.md)
 - [Examples](./examples.md)
+- [Editor Support](./editors.md)

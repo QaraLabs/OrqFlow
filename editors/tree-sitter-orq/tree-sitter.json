@@ -1,0 +1,26 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "orq",
+      "camelcase": "Orq",
+      "scope": "source.orq",
+      "path": ".",
+      "file-types": ["orq"]
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "Apache-2.0",
+    "description": "Tree-sitter grammar for OrqFlow .orq contracts.",
+    "authors": [
+      {
+        "name": "QaraLabs"
+      }
+    ]
+  },
+  "bindings": {
+    "c": true,
+    "node": true
+  }
+}

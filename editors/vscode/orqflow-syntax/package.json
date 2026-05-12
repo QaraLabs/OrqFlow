@@ -6,7 +6,7 @@
   "publisher": "qaralabs",
   "license": "Apache-2.0",
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.118.0"
   },
   "categories": ["Programming Languages"],
   "main": "./extension.js",
@@ -38,6 +38,6 @@
     ]
   },
   "devDependencies": {
-    "@types/vscode": "^1.90.0"
+    "@types/vscode": "^1.118.0"
   }
 }

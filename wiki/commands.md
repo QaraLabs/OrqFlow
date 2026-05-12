@@ -81,7 +81,12 @@ Validates a workflow file and optionally validates a JSON payload against the en
 ./bin/orqlsp
 ```
 
-`orqlsp` speaks LSP over stdin/stdout. The VS Code extension in `editors/vscode/orqflow-syntax` uses the workspace `bin/orqlsp` when present.
+`orqlsp` speaks LSP over stdin/stdout. The editor extensions use the workspace `bin/orqlsp` when present:
+
+- VS Code: `editors/vscode/orqflow-syntax`.
+- Zed: `editors/zed/orqflow`.
+
+See [Editor Support](./editors.md) for install and extension rebuild commands.
 
 ## Example Process Graph
 

@@ -1,0 +1,22 @@
+{
+  "name": "tree-sitter-orq",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for OrqFlow .orq contracts.",
+  "main": "grammar.js",
+  "license": "Apache-2.0",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "parse:example": "tree-sitter parse -q ../../examples/orders-mini/workflow.orq",
+    "query:highlights": "tree-sitter query ../zed/orqflow/languages/orqflow/highlights.scm ../../examples/orders-mini/workflow.orq",
+    "build:zed": "tree-sitter build --wasm . --output ../zed/orqflow/grammars/orq.wasm"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.orq",
+      "file-types": ["orq"]
+    }
+  ],
+  "devDependencies": {
+    "tree-sitter-cli": "^0.26.8"
+  }
+}
