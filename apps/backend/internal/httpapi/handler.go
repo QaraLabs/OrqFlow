@@ -27,6 +27,7 @@ type workflowService interface {
 	DeployWorkflow(ctx context.Context, input workflow.CreateDeploymentInput) (workflow.WorkflowDeployment, error)
 	TopicUsages(ctx context.Context) ([]workflow.TopicUsage, error)
 	ActiveWorkflow(ctx context.Context) (workflow.WorkflowSnapshot, error)
+	WorkflowByCommitHash(ctx context.Context, commitHash string) (workflow.WorkflowSnapshot, error)
 	RuntimeStatus(ctx context.Context) (workflow.RuntimeStatus, error)
 }
 
@@ -430,7 +431,16 @@ func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) activeWorkflowForRead(w http.ResponseWriter, r *http.Request) (workflow.WorkflowSnapshot, bool) {
-	snapshot, err := h.service.ActiveWorkflow(r.Context())
+	commitHash := strings.TrimSpace(r.URL.Query().Get("commitHash"))
+	var (
+		snapshot workflow.WorkflowSnapshot
+		err      error
+	)
+	if commitHash != "" {
+		snapshot, err = h.service.WorkflowByCommitHash(r.Context(), commitHash)
+	} else {
+		snapshot, err = h.service.ActiveWorkflow(r.Context())
+	}
 	if err != nil {
 		if errors.Is(err, workflow.ErrNoActiveWorkflow) {
 			writeJSON(w, http.StatusNotFound, APIError{Error: ErrorBody{Code: ErrorCodeNoActiveWorkflow, Message: err.Error()}})

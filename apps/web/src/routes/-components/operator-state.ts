@@ -1,5 +1,10 @@
 import type { FlowToken } from "./flow-canvas";
-import type { Request, RequestEvent, RuntimeSummary } from "./types";
+import type {
+  Request,
+  RequestEvent,
+  RuntimeSummary,
+  WorkflowDoc,
+} from "./types";
 
 import {
   isLiveBlockStatus,
@@ -121,6 +126,31 @@ export function buildWorkflowCommitOptions(
   return [...commits.entries()]
     .sort((left, right) => right[1].localeCompare(left[1]))
     .map(([commitHash]) => commitHash);
+}
+
+export function shouldLoadWorkflowCommit(
+  selectedCommitHash: string,
+  activeCommitHash?: string,
+) {
+  return (
+    selectedCommitHash !== "all" &&
+    Boolean(selectedCommitHash) &&
+    selectedCommitHash !== activeCommitHash
+  );
+}
+
+export function workflowForSelectedCommit(input: {
+  activeWorkflow?: WorkflowDoc;
+  selectedWorkflow?: WorkflowDoc;
+  selectedCommitHash: string;
+  activeCommitHash?: string;
+}) {
+  return shouldLoadWorkflowCommit(
+    input.selectedCommitHash,
+    input.activeCommitHash,
+  )
+    ? input.selectedWorkflow
+    : input.activeWorkflow;
 }
 
 export function displayWorkflowVersion(

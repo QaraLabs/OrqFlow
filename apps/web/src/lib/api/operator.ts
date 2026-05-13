@@ -176,6 +176,7 @@ export const RUNTIME_REFETCH_INTERVAL_MS = 2000;
 
 const operatorQueryKeys = {
   runtime: ["runtime"] as const,
+  workflow: (commitHash: string) => ["workflow", commitHash] as const,
   requests: ["requests"] as const,
   requestsPage: ["requests-page"] as const,
   request: (requestId: string) => ["request", requestId] as const,
@@ -184,6 +185,17 @@ const operatorQueryKeys = {
 async function fetchRuntimeSummary(options: RequestOptions) {
   const response = await api.get("/api/v1/operator/runtime", options);
   return response.data as RuntimeSummaryResponse;
+}
+
+async function fetchWorkflowDefinition(
+  commitHash: string,
+  options: RequestOptions,
+) {
+  const response = await api.get("/api/v1/workflow", {
+    ...options,
+    params: { commitHash },
+  });
+  return (response.data as { definition: WorkflowDocResponse }).definition;
 }
 
 async function fetchRequests(options: RequestOptions) {
@@ -278,6 +290,14 @@ const runtimeQueryOptions = () =>
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
+const workflowQueryOptions = (commitHash: string, enabled: boolean) =>
+  queryOptions({
+    queryKey: operatorQueryKeys.workflow(commitHash),
+    queryFn: ({ signal }) => fetchWorkflowDefinition(commitHash, { signal }),
+    enabled,
+    refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
+  });
+
 const requestsQueryOptions = () =>
   queryOptions({
     queryKey: operatorQueryKeys.requests,
@@ -316,6 +336,10 @@ const requestDetailsQueryOptions = (requestId: string) =>
 
 export function useRuntimeQuery() {
   return useQuery(runtimeQueryOptions());
+}
+
+export function useWorkflowQuery(commitHash: string, enabled: boolean) {
+  return useQuery(workflowQueryOptions(commitHash, enabled));
 }
 
 export function useRequestsQuery() {

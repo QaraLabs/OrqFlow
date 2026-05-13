@@ -9,6 +9,7 @@ import {
   useRequestsPageQuery,
   useRequestsQuery,
   useRuntimeQuery,
+  useWorkflowQuery,
 } from "@/lib/api/operator";
 
 import type { Request } from "./types";
@@ -22,6 +23,8 @@ import {
   buildRequestCounts,
   buildWorkflowCommitOptions,
   filterRequestsByWorkflowCommitHash,
+  shouldLoadWorkflowCommit,
+  workflowForSelectedCommit,
 } from "./operator-state";
 
 export type SyncErrorNotice = {
@@ -68,6 +71,14 @@ export function useOperatorRuntime(props: {
     activeWorkflowCommitHash ||
     commitOptions[0] ||
     "all";
+  const shouldFetchSelectedWorkflow = shouldLoadWorkflowCommit(
+    effectiveWorkflowCommitHashFilter,
+    activeWorkflowCommitHash,
+  );
+  const selectedWorkflowQuery = useWorkflowQuery(
+    effectiveWorkflowCommitHashFilter,
+    shouldFetchSelectedWorkflow,
+  );
   const pagedRequests = useRequestsPageQuery({
     tab: requestTab,
     workflowCommitHash: effectiveWorkflowCommitHashFilter,
@@ -86,9 +97,15 @@ export function useOperatorRuntime(props: {
       ),
     [allRequests, effectiveWorkflowCommitHashFilter],
   );
-  const workflow = runtime.data?.workflowDefinition;
-  const entrySchema = workflow?.entry?.schema;
-  const entryExample = workflow?.entry?.example ?? {};
+  const activeWorkflow = runtime.data?.workflowDefinition;
+  const workflow = workflowForSelectedCommit({
+    activeWorkflow,
+    selectedWorkflow: selectedWorkflowQuery.data,
+    selectedCommitHash: effectiveWorkflowCommitHashFilter,
+    activeCommitHash: activeWorkflowCommitHash,
+  });
+  const entrySchema = activeWorkflow?.entry?.schema;
+  const entryExample = activeWorkflow?.entry?.example ?? {};
   const randomRequestExample = useMemo(
     () => randomPayloadText(entrySchema, entryExample),
     [entryExample, entrySchema],
@@ -118,6 +135,13 @@ export function useOperatorRuntime(props: {
           errorUpdatedAt: runtime.errorUpdatedAt,
         },
         {
+          label: "Workflow version",
+          error: shouldFetchSelectedWorkflow
+            ? selectedWorkflowQuery.error
+            : null,
+          errorUpdatedAt: selectedWorkflowQuery.errorUpdatedAt,
+        },
+        {
           label: "Requests",
           error: requests.error,
           errorUpdatedAt: requests.errorUpdatedAt,
@@ -143,6 +167,9 @@ export function useOperatorRuntime(props: {
       requests.errorUpdatedAt,
       runtime.error,
       runtime.errorUpdatedAt,
+      selectedWorkflowQuery.error,
+      selectedWorkflowQuery.errorUpdatedAt,
+      shouldFetchSelectedWorkflow,
     ],
   );
 
@@ -281,6 +308,7 @@ export function useOperatorRuntime(props: {
     requestTab,
     runtime,
     scopedRequests,
+    selectedWorkflowQuery,
     setCreateRequestBody,
     setCreateRequestError,
     setIsWorkbenchOpen,

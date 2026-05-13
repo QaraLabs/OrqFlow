@@ -32,6 +32,16 @@ func TestHandlerHealthReadyWorkflowAndOpenAPI(t *testing.T) {
 		t.Fatalf("unexpected workflow response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
+	oldSnapshot := service.version
+	oldSnapshot.CommitHash = "old12345"
+	oldSnapshot.ShortCommitHash = "old12345"
+	oldSnapshot.Definition.Name = "OldFlow"
+	service.versionsByCommit[oldSnapshot.CommitHash] = oldSnapshot
+	rec = perform(handler, http.MethodGet, "/api/v1/workflow?commitHash=old12345", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"OldFlow"`) {
+		t.Fatalf("unexpected workflow version response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
 	rec = perform(handler, http.MethodGet, "/api/v1/openapi.json", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openapi":"3.1.0"`) {
 		t.Fatalf("unexpected openapi response: code=%d body=%s", rec.Code, rec.Body.String())
@@ -532,6 +542,7 @@ type fakeService struct {
 	err              error
 	requests         []workflow.Request
 	version          workflow.WorkflowSnapshot
+	versionsByCommit map[string]workflow.WorkflowSnapshot
 	workflowStatus   workflow.RuntimeStatus
 	deployment       workflow.WorkflowDeployment
 	lastCorrelation  string
@@ -559,6 +570,9 @@ func newFakeService() *fakeService {
 	}
 	return &fakeService{
 		version: version,
+		versionsByCommit: map[string]workflow.WorkflowSnapshot{
+			version.CommitHash: version,
+		},
 		workflowStatus: workflow.RuntimeStatus{
 			ObservedAt:      now,
 			Healthy:         true,
@@ -639,6 +653,17 @@ func (s *fakeService) TopicUsages(context.Context) ([]workflow.TopicUsage, error
 
 func (s *fakeService) ActiveWorkflow(context.Context) (workflow.WorkflowSnapshot, error) {
 	return s.version, s.err
+}
+
+func (s *fakeService) WorkflowByCommitHash(_ context.Context, commitHash string) (workflow.WorkflowSnapshot, error) {
+	if s.err != nil {
+		return workflow.WorkflowSnapshot{}, s.err
+	}
+	snapshot, ok := s.versionsByCommit[commitHash]
+	if !ok {
+		return workflow.WorkflowSnapshot{}, workflow.ErrNotFound
+	}
+	return snapshot, nil
 }
 
 func (s *fakeService) DeployWorkflow(_ context.Context, input workflow.CreateDeploymentInput) (workflow.WorkflowDeployment, error) {

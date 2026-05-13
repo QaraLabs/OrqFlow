@@ -95,13 +95,11 @@ export function RequestWorkbench(props: {
   pageSize: number;
   requestFilter: string;
   executionFilter: string;
-  canCreateRequest: boolean;
   onChangeTab: (tab: RequestTab) => void;
   onChangeRequestFilter: (value: string) => void;
   onChangeExecutionFilter: (value: string) => void;
   onChangePage: (page: number) => void;
   onOpenDetails: (requestId: string) => void;
-  onOpenCreateRequest: () => void;
   onHide: () => void;
 }) {
   const tabs: { id: RequestTab; label: string }[] = [
@@ -145,15 +143,6 @@ export function RequestWorkbench(props: {
               ))}
             </div>
             <div className="flex items-center gap-2">
-              {props.canCreateRequest ? (
-                <Button
-                  size="sm"
-                  variant="default"
-                  onClick={props.onOpenCreateRequest}
-                >
-                  New Request
-                </Button>
-              ) : null}
               <Button size="sm" variant="secondary" onClick={props.onHide}>
                 Hide
               </Button>

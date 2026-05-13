@@ -434,6 +434,10 @@ func (s *Service) ActiveWorkflow(ctx context.Context) (WorkflowSnapshot, error) 
 	return s.repo.ActiveSnapshot(ctx)
 }
 
+func (s *Service) WorkflowByCommitHash(ctx context.Context, commitHash string) (WorkflowSnapshot, error) {
+	return s.repo.WorkflowSnapshotByCommitHash(ctx, commitHash)
+}
+
 func (s *Service) RuntimeStatus(ctx context.Context) (RuntimeStatus, error) {
 	return s.repo.RuntimeStatus(ctx)
 }

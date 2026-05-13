@@ -1,4 +1,4 @@
-import { ClipboardList, EyeOff, ListFilter, Plus, Square } from "lucide-react";
+import { ClipboardList, EyeOff, ListFilter, Square } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -39,8 +39,8 @@ export function FlowPanel(props: {
   onShowWorkbench: () => void;
 }) {
   return (
-    <Card className="gap-0 overflow-hidden py-0">
-      <div className="relative h-[30rem]">
+    <Card className="h-full min-h-0 gap-0 overflow-hidden py-0">
+      <div className="relative min-h-0 flex-1">
         <FlowCanvas
           framed={false}
           blocks={props.workflow?.blocks ?? []}
@@ -53,15 +53,19 @@ export function FlowPanel(props: {
       {props.isWorkbenchOpen ? (
         <RequestWorkbench
           embedded
-          className="m-0 h-[16rem] border-t"
+          className="m-0 h-[16rem] shrink-0 border-t"
           {...props.requestSidebar}
         />
       ) : (
-        <div className="flex min-h-[12rem] flex-col items-center justify-center gap-3 border-t p-6 text-center">
-          <ClipboardList className="h-8 w-8 text-muted-foreground" />
-          <div className="text-sm font-medium">Process instances hidden</div>
-          <Button size="sm" variant="secondary" onClick={props.onShowWorkbench}>
-            Show workbench
+        <div className="shrink-0 border-t bg-card/95 px-3 py-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 w-full justify-center gap-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={props.onShowWorkbench}
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            Process instances hidden
           </Button>
         </div>
       )}
@@ -81,13 +85,11 @@ type RequestWorkbenchProps = {
   pageSize: number;
   requestFilter: string;
   executionFilter: string;
-  canCreateRequest: boolean;
   onChangeTab: (tab: RequestTab) => void;
   onChangeRequestFilter: (value: string) => void;
   onChangeExecutionFilter: (value: string) => void;
   onChangePage: (page: number) => void;
   onOpenDetails: (requestId: string) => void;
-  onOpenCreateRequest: () => void;
   onHide: () => void;
 };
 
@@ -135,16 +137,6 @@ function RequestWorkbench(props: RequestWorkbenchProps) {
             </TabsList>
           </Tabs>
           <div className="flex items-center gap-2">
-            {props.canCreateRequest ? (
-              <Button
-                size="sm"
-                variant="default"
-                onClick={props.onOpenCreateRequest}
-              >
-                <Plus className="mr-2 h-4 w-4" />
-                New Request
-              </Button>
-            ) : null}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

@@ -59,14 +59,20 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
         onChangeWorkflowCommitHash={operator.changeWorkflowCommitHash}
         onOpenCreateRequest={openCreateRequest}
       />
-      <SidebarInset className="h-svh overflow-hidden">
+      <SidebarInset className="h-svh overflow-hidden md:h-[calc(100svh-1rem)]">
         <RuntimeHeader
           runtime={operator.runtime.data}
           activeCommitHash={operator.effectiveWorkflowCommitHashFilter}
         />
         <SyncErrorToast notice={operator.syncErrorNotice} />
-        <main className="@container/main min-h-0 flex-1 overflow-auto bg-muted/20">
-          <div className="flex flex-col gap-3 p-3 lg:p-4">
+        <main
+          className={
+            view === "instances"
+              ? "@container/main min-h-0 flex-1 overflow-hidden bg-muted/20"
+              : "@container/main min-h-0 flex-1 overflow-auto bg-muted/20"
+          }
+        >
+          <div className="flex h-full min-h-0 flex-col gap-3 p-3 lg:p-4">
             {view === "instances" ? (
               <FlowPanel
                 workflow={operator.workflow}
@@ -87,15 +93,11 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
                     operator.pagedRequests.data?.pageSize ?? REQUEST_PAGE_SIZE,
                   requestFilter: operator.requestFilter,
                   executionFilter: operator.executionFilter,
-                  canCreateRequest: Boolean(
-                    operator.runtime.data?.operatorCreateRequestsEnabled,
-                  ),
                   onChangeTab: operator.changeRequestTab,
                   onChangeRequestFilter: operator.changeRequestFilter,
                   onChangeExecutionFilter: operator.changeExecutionFilter,
                   onChangePage: operator.setRequestPage,
                   onOpenDetails: selection.openRequestDetails,
-                  onOpenCreateRequest: openCreateRequest,
                   onHide: () => operator.setIsWorkbenchOpen(false),
                 }}
               />

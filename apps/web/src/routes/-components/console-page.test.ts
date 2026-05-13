@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { Request, RuntimeSummary } from "./types";
 
-import { buildFlowTokens, buildWorkflowCommitOptions } from "./operator-state";
+import {
+  buildFlowTokens,
+  buildWorkflowCommitOptions,
+  shouldLoadWorkflowCommit,
+  workflowForSelectedCommit,
+} from "./operator-state";
 
 const baseRequest: Request = {
   requestId: "req_1",
@@ -164,5 +169,35 @@ describe("operator console helpers", () => {
         runtime,
       ),
     ).toEqual(["def678901234", "abc123456789", "789abc123456"]);
+  });
+
+  it("uses the selected workflow definition for older commits", () => {
+    const activeWorkflow = { name: "CurrentFlow", blocks: [] };
+    const selectedWorkflow = { name: "OldFlow", blocks: [] };
+
+    expect(shouldLoadWorkflowCommit("old123456789", "new123456789")).toBe(true);
+    expect(
+      workflowForSelectedCommit({
+        activeWorkflow,
+        selectedWorkflow,
+        selectedCommitHash: "old123456789",
+        activeCommitHash: "new123456789",
+      }),
+    ).toBe(selectedWorkflow);
+    expect(
+      workflowForSelectedCommit({
+        activeWorkflow,
+        selectedWorkflow,
+        selectedCommitHash: "new123456789",
+        activeCommitHash: "new123456789",
+      }),
+    ).toBe(activeWorkflow);
+    expect(
+      workflowForSelectedCommit({
+        activeWorkflow,
+        selectedCommitHash: "old123456789",
+        activeCommitHash: "new123456789",
+      }),
+    ).toBeUndefined();
   });
 });
