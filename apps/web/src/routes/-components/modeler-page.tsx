@@ -14,7 +14,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import type { OpenWorkflowContentPayload } from "@/lib/api/modeler";
 
@@ -152,6 +152,40 @@ export function ModelerPage() {
   function applyAutoLayout() {
     dispatch({ type: "auto-layout" });
   }
+
+  const reloadFromDisk = useCallback(async () => {
+    const next = await state.refetch({ cancelRefetch: false });
+    dispatch({ type: "reload", state: next.data });
+  }, [state]);
+
+  useEffect(() => {
+    if (view !== "editor") {
+      return;
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== "z"
+      ) {
+        return;
+      }
+      if (event.shiftKey) {
+        if (draft.redoBlocks.length === 0) {
+          return;
+        }
+        event.preventDefault();
+        dispatch({ type: "redo" });
+        return;
+      }
+      if (draft.undoBlocks.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      dispatch({ type: "undo" });
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [draft.redoBlocks.length, draft.undoBlocks.length, view]);
 
   function openPath(path: string) {
     if (!path.trim()) {
@@ -302,8 +336,8 @@ export function ModelerPage() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!draft.dirty}
-            onClick={() => dispatch({ type: "reload", state: state.data })}
+            disabled={state.isFetching}
+            onClick={() => void reloadFromDisk()}
           >
             <RefreshCcw className="mr-2 h-4 w-4" />
             Reload from disk
@@ -311,8 +345,10 @@ export function ModelerPage() {
           <Badge variant={draft.dirty ? "outline" : "secondary"}>
             {draft.dirty ? "Unsaved local layout" : "Synced"}
           </Badge>
-          <ThemeToggle />
         </Card>
+        <div className="absolute top-5 right-5 z-20 rounded-md border border-border bg-card/95 p-1 text-card-foreground shadow-xl backdrop-blur">
+          <ThemeToggle />
+        </div>
         <Card className="absolute right-5 bottom-5 z-20 w-[22rem] rounded-md border-border bg-card/95 p-4 text-sm shadow-xl backdrop-blur">
           {selectedEdge ? (
             <div className="space-y-3">

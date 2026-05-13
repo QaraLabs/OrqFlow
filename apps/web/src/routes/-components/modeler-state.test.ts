@@ -106,6 +106,55 @@ describe("modeler draft reducer", () => {
     expect(edited.blocks[0].outgoing?.[0].annotation).toBe("Happy path");
   });
 
+  it("undoes and redoes local changes before save", () => {
+    const loaded = modelerDraftReducer(initialModelerDraftState, {
+      type: "remote",
+      state: remote("hash_a"),
+    });
+    const moved = modelerDraftReducer(loaded, {
+      type: "move-block",
+      blockId: "start",
+      position: { x: 44, y: 66 },
+    });
+    const undone = modelerDraftReducer(moved, { type: "undo" });
+    const redone = modelerDraftReducer(undone, { type: "redo" });
+
+    expect(moved.dirty).toBe(true);
+    expect(moved.undoBlocks).toHaveLength(1);
+    expect(undone.dirty).toBe(false);
+    expect(undone.blocks[0].layout).toBeUndefined();
+    expect(undone.redoBlocks).toHaveLength(1);
+    expect(redone.dirty).toBe(true);
+    expect(redone.blocks[0].layout).toEqual({ x: 44, y: 66 });
+  });
+
+  it("clears local history after save", () => {
+    const loaded = modelerDraftReducer(initialModelerDraftState, {
+      type: "remote",
+      state: remote("hash_a"),
+    });
+    const moved = modelerDraftReducer(loaded, {
+      type: "move-block",
+      blockId: "start",
+      position: { x: 44, y: 66 },
+    });
+    const saved = modelerDraftReducer(moved, {
+      type: "saved",
+      state: {
+        ...remote("hash_b"),
+        definition: {
+          name: "orders",
+          blocks: moved.blocks,
+        },
+      },
+    });
+
+    expect(saved.dirty).toBe(false);
+    expect(saved.baseBlocks[0].layout).toEqual({ x: 44, y: 66 });
+    expect(saved.undoBlocks).toHaveLength(0);
+    expect(saved.redoBlocks).toHaveLength(0);
+  });
+
   it("reloads from remote after a conflict", () => {
     const dirty = {
       ...initialModelerDraftState,

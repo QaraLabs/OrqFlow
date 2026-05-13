@@ -68,6 +68,9 @@ const LOOP_BACK_ANNOTATION_Y_OFFSET = 12;
 const GATEWAY_ANNOTATION_LANE_OFFSET = 12;
 const ANNOTATION_Y_OFFSET = 24;
 const ANNOTATION_STACK_GAP = 8;
+const ANNOTATION_BOX_WIDTH = 192;
+const ANNOTATION_BOX_HEIGHT = 72;
+const ANNOTATION_COLLISION_GAP = 16;
 const OUTGOING_PORT_GAP = 20;
 const INCOMING_PORT_GAP = 14;
 const DEFAULT_MARKER_DISTANCE = 28;
@@ -91,6 +94,8 @@ export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
     };
   });
   applyHorizontalTextSpacing(nodes);
+  avoidNodeOverlaps(nodes);
+  applyBranchSubtreeSpacing(nodes);
   avoidNodeOverlaps(nodes);
   return nodes;
 }
@@ -171,7 +176,7 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
     }
   }
   const incomingIndex = new Map<string, number>();
-  return nodes.flatMap((source) => {
+  const edges = nodes.flatMap((source) => {
     return (source.block.outgoing ?? []).flatMap((outgoing, outgoingIndex) => {
       const target = byId.get(outgoing.to);
       if (!target) {
@@ -257,6 +262,37 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
       ];
     });
   });
+  return avoidAnnotationOverlaps(edges);
+}
+
+function avoidAnnotationOverlaps(edges: RoutedEdge[]) {
+  const annotated = edges
+    .filter((edge) => edge.annotation)
+    .sort(
+      (a, b) => a.annotationX - b.annotationX || a.annotationY - b.annotationY,
+    );
+
+  for (let index = 0; index < annotated.length; index++) {
+    const edge = annotated[index];
+    for (let previousIndex = 0; previousIndex < index; previousIndex++) {
+      const previous = annotated[previousIndex];
+      if (!annotationBoxesOverlap(previous, edge)) {
+        continue;
+      }
+      edge.annotationY =
+        previous.annotationY + ANNOTATION_BOX_HEIGHT + ANNOTATION_COLLISION_GAP;
+    }
+  }
+  return edges;
+}
+
+function annotationBoxesOverlap(a: RoutedEdge, b: RoutedEdge) {
+  return (
+    a.annotationX < b.annotationX + ANNOTATION_BOX_WIDTH &&
+    a.annotationX + ANNOTATION_BOX_WIDTH > b.annotationX &&
+    a.annotationY < b.annotationY + ANNOTATION_BOX_HEIGHT &&
+    a.annotationY + ANNOTATION_BOX_HEIGHT > b.annotationY
+  );
 }
 
 function annotationXForForwardEdge(
@@ -383,6 +419,115 @@ function avoidNodeOverlaps(nodes: CanvasNode[]) {
       return;
     }
   }
+}
+
+function applyBranchSubtreeSpacing(nodes: CanvasNode[]) {
+  const byId = new Map(nodes.map((node) => [node.block.id, node]));
+  const incomingCount = new Map<string, number>();
+  for (const node of nodes) {
+    for (const edge of node.block.outgoing ?? []) {
+      incomingCount.set(edge.to, (incomingCount.get(edge.to) ?? 0) + 1);
+    }
+  }
+
+  const sources = [...nodes].sort((a, b) => a.x - b.x || a.y - b.y);
+  for (const source of sources) {
+    const targets = (source.block.outgoing ?? [])
+      .flatMap((edge) => {
+        const target = byId.get(edge.to);
+        return target && target.x > source.x ? [target] : [];
+      })
+      .sort((a, b) => a.y - b.y || a.x - b.x);
+    if (targets.length <= COUNT_INCREMENT) {
+      continue;
+    }
+
+    let previousBottom = Number.NEGATIVE_INFINITY;
+    for (const target of targets) {
+      const reach = branchVerticalReach(target, byId, incomingCount);
+      const minimumTop = previousBottom + NODE_PADDING;
+      if (reach.top < minimumTop) {
+        shiftSubgraphY(
+          nodes,
+          byId,
+          incomingCount,
+          target.block.id,
+          minimumTop - reach.top,
+        );
+      }
+      previousBottom = Math.max(
+        previousBottom,
+        branchVerticalReach(target, byId, incomingCount).bottom,
+      );
+    }
+  }
+}
+
+function branchVerticalReach(
+  root: CanvasNode,
+  byId: Map<string, CanvasNode>,
+  incomingCount: Map<string, number>,
+) {
+  const branch = reachableBranchNodes(root.block.id, byId, incomingCount);
+  return branch.reduce(
+    (reach, node) => ({
+      top: Math.min(reach.top, node.y),
+      bottom: Math.max(reach.bottom, node.y + node.height),
+    }),
+    { top: root.y, bottom: root.y + root.height },
+  );
+}
+
+function shiftSubgraphY(
+  nodes: CanvasNode[],
+  byId: Map<string, CanvasNode>,
+  incomingCount: Map<string, number>,
+  rootId: string,
+  deltaY: number,
+) {
+  const branch = new Set(
+    reachableBranchNodes(rootId, byId, incomingCount).map(
+      (node) => node.block.id,
+    ),
+  );
+  for (const node of nodes) {
+    if (branch.has(node.block.id)) {
+      node.y += deltaY;
+    }
+  }
+}
+
+function reachableBranchNodes(
+  rootId: string,
+  byId: Map<string, CanvasNode>,
+  incomingCount: Map<string, number>,
+) {
+  const root = byId.get(rootId);
+  if (!root) {
+    return [];
+  }
+  const visited = new Set<string>();
+  const branch: CanvasNode[] = [];
+  const queue = [rootId];
+  for (const nodeId of queue) {
+    const node = byId.get(nodeId);
+    if (!node || visited.has(node.block.id)) {
+      continue;
+    }
+    visited.add(node.block.id);
+    branch.push(node);
+    for (const edge of node.block.outgoing ?? []) {
+      const next = byId.get(edge.to);
+      if (
+        next &&
+        next.x >= root.x &&
+        (incomingCount.get(next.block.id) ?? 0) <= COUNT_INCREMENT
+      ) {
+        queue.push(next.block.id);
+      }
+    }
+  }
+  return branch;
 }
 
 function rectsOverlap(a: CanvasNode, b: CanvasNode, padding: number) {

@@ -162,6 +162,79 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestModelerOpenContentSaveResolvesImportsFromActiveWorkflowPath(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	cubesPath := filepath.Join(dir, "cubes.orq")
+	cubes := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+cube ValidateOrderV2 {
+  input CreateOrder;
+  output CreateOrder;
+}
+`) + "\n"
+	source := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+option go_package = "github.com/acme/demo/ordersv1;ordersv1";
+
+import "cubes.orq" steps
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+  returns CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  step validate_v2 = steps.ValidateOrderV2 -> done
+  finish done
+}
+`) + "\n"
+	if err := os.WriteFile(cubesPath, []byte(cubes), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	server := New(workflowPath, "")
+	handler := server.Handler()
+
+	payload, _ := json.Marshal(OpenContentInput{
+		Name:    "workflow.orq",
+		Content: source,
+	})
+	rec := perform(handler, http.MethodPost, "/api/v1/modeler/open-content", payload)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "not available") {
+		t.Fatalf("unexpected open-content response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var state State
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.WorkflowPath != workflowPath {
+		t.Fatalf("expected browser source to preserve active path %q, got %q", workflowPath, state.WorkflowPath)
+	}
+
+	savePayload, _ := json.Marshal(LayoutInput{
+		Flow:       "CreateOrderFlow",
+		SourceHash: state.SourceHash,
+		Blocks: []LayoutBlock{
+			{BlockID: "start", X: 0, Y: 0},
+			{BlockID: "validate-v2", X: 520, Y: 0},
+			{BlockID: "done", X: 1040, Y: 0},
+		},
+	})
+	rec = perform(handler, http.MethodPut, "/api/v1/modeler/layout", savePayload)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "not available") {
+		t.Fatalf("unexpected save response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestUpdateEdgeAnnotationsRewritesFlowEdgeNotes(t *testing.T) {
 	source := strings.TrimSpace(`syntax = "orq/v1";
 package demo.orders.v1;

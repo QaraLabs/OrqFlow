@@ -308,4 +308,132 @@ describe("flow layout", () => {
       expect(edge.annotationX + 192).toBeLessThan(target?.x ?? 0);
     }
   });
+
+  it("keeps nested fan-out branches in separate vertical bands", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "post-review-fanout",
+        title: "Post Review Fanout",
+        kind: "parallel_gateway",
+        layout: { x: 4160, y: -90 },
+        outgoing: [
+          {
+            id: "post-review-fanout-to-audit-order",
+            from: "post-review-fanout",
+            to: "audit-order",
+            annotation: "Always audit reviewed orders",
+          },
+          {
+            id: "post-review-fanout-to-optional-notify",
+            from: "post-review-fanout",
+            to: "optional-notify",
+            annotation: "Evaluate optional notification branches",
+          },
+        ],
+      },
+      {
+        id: "audit-order",
+        title: "Audit Order",
+        kind: "task",
+        layout: { x: 4680, y: -180 },
+        outgoing: [
+          {
+            id: "audit-order-to-finish-route",
+            from: "audit-order",
+            to: "finish-route",
+            annotation: "Audit branch continues the main request",
+          },
+        ],
+      },
+      {
+        id: "optional-notify",
+        title: "Optional Notify",
+        kind: "inclusive_gateway",
+        layout: { x: 4680, y: 80 },
+        outgoing: [
+          {
+            id: "optional-notify-to-send-notification",
+            from: "optional-notify",
+            to: "send-notification",
+            annotation: "Notify when order has line items",
+          },
+          {
+            id: "optional-notify-to-loyalty-note",
+            from: "optional-notify",
+            to: "loyalty-note",
+            annotation: "Known customer loyalty note",
+          },
+          {
+            id: "optional-notify-to-no-optional-notify",
+            from: "optional-notify",
+            to: "no-optional-notify",
+            annotation: "No optional notification work",
+            default: true,
+          },
+        ],
+      },
+      {
+        id: "finish-route",
+        title: "Finish Route",
+        kind: "exclusive_gateway",
+        layout: { x: 5200, y: -260 },
+      },
+      {
+        id: "send-notification",
+        title: "Send Notification",
+        kind: "task",
+        layout: { x: 5200, y: -20 },
+      },
+      {
+        id: "loyalty-note",
+        title: "Loyalty Note",
+        kind: "task",
+        layout: { x: 5200, y: 160 },
+      },
+      {
+        id: "no-optional-notify",
+        title: "No Optional Notify",
+        kind: "kill",
+        layout: { x: 5200, y: 320 },
+      },
+    ];
+
+    const nodes = layoutBlocks(blocks);
+    const audit = nodes.find((node) => node.block.id === "audit-order");
+    const send = nodes.find((node) => node.block.id === "send-notification");
+    const optional = nodes.find((node) => node.block.id === "optional-notify");
+    const edges = routeEdges(nodes);
+    const topOptionalBranch = edges.find(
+      (edge) => edge.id === "optional-notify-to-send-notification",
+    );
+
+    expect(audit).toBeDefined();
+    expect(send).toBeDefined();
+    expect(optional).toBeDefined();
+    expect(send?.y).toBeGreaterThan((audit?.y ?? 0) + (audit?.height ?? 0));
+    expect(optional?.y).toBeGreaterThan((audit?.y ?? 0) + (audit?.height ?? 0));
+    expect(topOptionalBranch?.annotationY).toBeGreaterThan(
+      (audit?.y ?? 0) + (audit?.height ?? 0),
+    );
+    const annotations = edges.filter((edge) => edge.annotation);
+    for (let index = 0; index < annotations.length; index++) {
+      for (let next = index + 1; next < annotations.length; next++) {
+        expect(
+          annotationBoxesOverlap(annotations[index], annotations[next]),
+        ).toBe(false);
+      }
+    }
+  });
 });
+
+function annotationBoxesOverlap(
+  a: { annotationX: number; annotationY: number },
+  b: { annotationX: number; annotationY: number },
+) {
+  return (
+    a.annotationX < b.annotationX + 192 &&
+    a.annotationX + 192 > b.annotationX &&
+    a.annotationY < b.annotationY + 72 &&
+    a.annotationY + 72 > b.annotationY
+  );
+}

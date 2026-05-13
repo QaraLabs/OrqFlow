@@ -301,29 +301,15 @@ export function FlowCanvas(props: {
   }
 
   useEffect(() => {
-    setDragPositions((current) => {
-      const next = { ...current };
-      let changed = false;
-      const basePositions = new Map(
-        baseCanvasNodes.map((node) => [
-          node.block.id,
-          { x: node.x, y: node.y },
-        ]),
-      );
-      for (const [blockId, position] of Object.entries(current)) {
-        const basePosition = basePositions.get(blockId);
-        if (
-          !position ||
-          !basePosition ||
-          (basePosition.x === position.x && basePosition.y === position.y)
-        ) {
-          delete next[blockId];
-          changed = true;
-        }
-      }
-      return changed ? next : current;
-    });
+    setDragPositions({});
   }, [baseCanvasNodes]);
+
+  useEffect(() => {
+    if (mode !== "modeler") {
+      return;
+    }
+    instance?.setNodes(nodes);
+  }, [instance, mode, nodes]);
 
   return (
     <section

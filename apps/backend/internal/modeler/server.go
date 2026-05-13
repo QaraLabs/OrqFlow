@@ -226,7 +226,7 @@ func (s *Server) state() (State, error) {
 		return State{}, errNoWorkflowOpen
 	}
 	if path, raw, updatedAt, ok := s.activeBrowserSource(); ok {
-		definition, _, err := workflow.LoadDefinitionFromContractBytes(raw)
+		definition, err := loadDefinitionFromSource(path, raw)
 		state := State{
 			WorkflowPath:    path,
 			SourceHash:      hash(raw),
@@ -290,7 +290,7 @@ func (s *Server) saveLayout(input LayoutInput) (State, int, error) {
 			return State{}, http.StatusBadRequest, err
 		}
 	}
-	if _, _, err := workflow.LoadDefinitionFromContractBytes([]byte(updated)); err != nil {
+	if _, err := loadDefinitionFromSource(workflowPath, []byte(updated)); err != nil {
 		return State{}, http.StatusUnprocessableEntity, err
 	}
 	if browserManaged {
@@ -351,6 +351,7 @@ func (s *Server) openWorkflowContent(input OpenContentInput) (State, int, error)
 	if strings.TrimSpace(input.Content) == "" {
 		return State{}, http.StatusBadRequest, errors.New("workflow content is required")
 	}
+	sourcePath := s.browserSourcePath(name)
 	updatedAt := time.Now().UTC()
 	if input.LastModified != "" {
 		if parsed, err := time.Parse(time.RFC3339, input.LastModified); err == nil {
@@ -358,7 +359,7 @@ func (s *Server) openWorkflowContent(input OpenContentInput) (State, int, error)
 		}
 	}
 	s.mu.Lock()
-	s.workflowPath = name
+	s.workflowPath = sourcePath
 	s.source = []byte(input.Content)
 	s.sourceTime = updatedAt
 	s.mu.Unlock()
@@ -367,6 +368,17 @@ func (s *Server) openWorkflowContent(input OpenContentInput) (State, int, error)
 		return State{}, http.StatusInternalServerError, err
 	}
 	return state, http.StatusOK, nil
+}
+
+func (s *Server) browserSourcePath(name string) string {
+	current := s.activeWorkflowPath()
+	if current == "" || !filepath.IsAbs(current) || !readableFile(current) {
+		return name
+	}
+	if filepath.Base(current) != filepath.Base(name) {
+		return name
+	}
+	return current
 }
 
 func (s *Server) activeWorkflowPath() string {
@@ -391,6 +403,14 @@ func (s *Server) readActiveSource(path string) ([]byte, bool, error) {
 	}
 	raw, _, err := readSource(path)
 	return raw, false, err
+}
+
+func loadDefinitionFromSource(path string, raw []byte) (workflow.WorkflowDefinition, error) {
+	doc, _, err := orqcontract.ResolveBytes(path, raw)
+	if err != nil {
+		return workflow.WorkflowDefinition{}, err
+	}
+	return workflow.LoadDefinitionFromContract(doc)
 }
 
 func (s *Server) recentWorkflows() []RecentWorkflow {

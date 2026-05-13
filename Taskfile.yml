@@ -79,6 +79,7 @@ tasks:
       - task: _stop-processes
       - sqlc generate
       - task: _build-orqflow
+      - bash scripts/open-url-when-ready.sh http://localhost:5173 90 &
       - pnpm run dev
 
   init:
