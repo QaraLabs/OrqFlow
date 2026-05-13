@@ -96,18 +96,31 @@ export function buildWorkflowCommitOptions(
   requests: Request[],
   runtime?: RuntimeSummary,
 ) {
-  const commits = new Set<string>();
-  for (const request of requests) {
-    if (request.workflowCommitHash) {
-      commits.add(request.workflowCommitHash);
+  const commits = new Map<string, string>();
+  for (const deployment of runtime?.deployments ?? []) {
+    if (deployment.commitHash && !commits.has(deployment.commitHash)) {
+      commits.set(deployment.commitHash, deployment.createdAt);
     }
   }
-  if (runtime?.workflowStatus.commitHash) {
-    commits.add(runtime.workflowStatus.commitHash);
+  for (const request of requests) {
+    if (
+      request.workflowCommitHash &&
+      !commits.has(request.workflowCommitHash)
+    ) {
+      commits.set(request.workflowCommitHash, request.createdAt);
+    }
   }
-  return [...commits].sort((left, right) =>
-    right.localeCompare(left, undefined, { numeric: true }),
-  );
+  if (
+    runtime?.workflowStatus.commitHash &&
+    !commits.has(runtime.workflowStatus.commitHash)
+  ) {
+    const deployedAt =
+      runtime.workflowStatus.contractUpdatedAt ?? runtime.system.now;
+    commits.set(runtime.workflowStatus.commitHash, deployedAt);
+  }
+  return [...commits.entries()]
+    .sort((left, right) => right[1].localeCompare(left[1]))
+    .map(([commitHash]) => commitHash);
 }
 
 export function displayWorkflowVersion(

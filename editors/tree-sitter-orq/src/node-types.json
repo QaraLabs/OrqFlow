@@ -301,6 +301,10 @@
           "named": true
         },
         {
+          "type": "inclusive_gateway",
+          "named": true
+        },
+        {
           "type": "keyword_assignment",
           "named": true
         },
@@ -318,6 +322,10 @@
         },
         {
           "type": "package_declaration",
+          "named": true
+        },
+        {
+          "type": "parallel_gateway",
           "named": true
         },
         {
@@ -843,6 +851,40 @@
     }
   },
   {
+    "type": "inclusive_gateway",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "keyword_assignment",
     "named": true,
     "fields": {},
@@ -1006,6 +1048,40 @@
       "types": [
         {
           "type": "qualified_identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "parallel_gateway",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
           "named": true
         }
       ]
@@ -1209,6 +1285,10 @@
           "named": true
         },
         {
+          "type": "inclusive_gateway",
+          "named": true
+        },
+        {
           "type": "keyword_assignment",
           "named": true
         },
@@ -1226,6 +1306,10 @@
         },
         {
           "type": "package_declaration",
+          "named": true
+        },
+        {
+          "type": "parallel_gateway",
           "named": true
         },
         {
@@ -1506,6 +1590,10 @@
     "named": false
   },
   {
+    "type": "inclusive",
+    "named": false
+  },
+  {
     "type": "input",
     "named": false
   },
@@ -1563,6 +1651,10 @@
   },
   {
     "type": "package",
+    "named": false
+  },
+  {
+    "type": "parallel",
     "named": false
   },
   {

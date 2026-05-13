@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
 
 func LoadDefinitionDeploymentSource(ctx context.Context, source DeploymentSource) (WorkflowDefinition, string, SourceMetadata, error) {
@@ -34,16 +36,25 @@ func LoadDefinitionLocalSource(source DeploymentSource) (WorkflowDefinition, str
 		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source content is required")
 	}
 	content := []byte(source.Content)
-	definition, sourceContract, err := LoadDefinitionFromContractBytes(content)
+	doc, files, err := orqcontract.ResolveBytes(source.Path, content)
 	if err != nil {
 		return WorkflowDefinition{}, "", SourceMetadata{}, err
 	}
-	meta := SourceMetadataForContent(content)
+	definition, err := LoadDefinitionFromContract(doc)
+	if err != nil {
+		return definition, string(content), SourceMetadataForResolvedFiles(source.Path, files), err
+	}
+	meta := SourceMetadataForResolvedFiles(source.Path, files)
 	meta.SourceRef = SourcePrefixLocal + source.Path
 	for idx := range meta.SourceGraph {
-		meta.SourceGraph[idx].Ref = source.Path
+		if meta.SourceGraph[idx].Ref == source.Path {
+			continue
+		}
+		if rel, err := filepath.Rel(filepath.Dir(source.Path), meta.SourceGraph[idx].Ref); err == nil && !strings.HasPrefix(rel, "..") {
+			meta.SourceGraph[idx].Ref = filepath.ToSlash(filepath.Join(filepath.Dir(source.Path), rel))
+		}
 	}
-	return definition, sourceContract, meta, nil
+	return definition, string(content), meta, nil
 }
 
 func LoadDefinitionGitSource(ctx context.Context, source DeploymentSource) (WorkflowDefinition, string, SourceMetadata, error) {

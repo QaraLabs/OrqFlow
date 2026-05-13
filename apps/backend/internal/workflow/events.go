@@ -21,6 +21,8 @@ const (
 	EventTypeServiceTopicErrorRouted    EventType = "service_topic_error_routed"
 	EventTypeGatewayRouted              EventType = "gateway_routed"
 	EventTypeLoopRouted                 EventType = "loop_routed"
+	EventTypeParallelRouted             EventType = "parallel_routed"
+	EventTypeInclusiveRouted            EventType = "inclusive_routed"
 	EventTypeRequestFailed              EventType = "request_failed"
 	EventTypeRequestCompleted           EventType = "request_completed"
 	EventTypeTokenKilled                EventType = "token_killed"
@@ -44,6 +46,8 @@ const (
 	EventPayloadRetryAt                  = "retryAt"
 	EventPayloadWakeUpAt                 = "wakeUpAt"
 	EventPayloadLoopRole                 = "loopRole"
+	EventPayloadEdgeIDs                  = "edgeIds"
+	EventPayloadTargets                  = "targets"
 	EventPayloadFinishBlockID            = "finishBlockId"
 	EventPayloadWorkflowCommitHash       = "workflowCommitHash"
 	EventPayloadTargetWorkflowCommitHash = "targetWorkflowCommitHash"
@@ -75,6 +79,10 @@ func PayloadEdgeID(edgeID string) EventPayloadField {
 	return EventPayloadField{key: EventPayloadEdgeID, value: edgeID}
 }
 
+func PayloadEdgeIDs(edgeIDs []string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadEdgeIDs, value: edgeIDs}
+}
+
 func PayloadTopic(topic string) EventPayloadField {
 	return EventPayloadField{key: EventPayloadTopic, value: topic}
 }
@@ -92,6 +100,10 @@ func PayloadError(err string) EventPayloadField {
 
 func PayloadTo(to string) EventPayloadField {
 	return EventPayloadField{key: EventPayloadTo, value: to}
+}
+
+func PayloadTargets(targets []string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadTargets, value: targets}
 }
 
 func PayloadAttempt(attempt int) EventPayloadField {

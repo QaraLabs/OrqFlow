@@ -8,6 +8,7 @@ import (
 type Repository interface {
 	BootstrapEmpty(ctx context.Context, status RuntimeStatus) error
 	ListRequests(ctx context.Context, includeCompleted bool) ([]Request, error)
+	ListDeployments(ctx context.Context, limit int) ([]WorkflowDeploymentSummary, error)
 	GetRequest(ctx context.Context, requestID string) (Request, error)
 	CreateRequest(ctx context.Context, request Request, events []RequestEvent) error
 	UpdateRequest(ctx context.Context, request Request, events []RequestEvent, expectedRevision int64) error

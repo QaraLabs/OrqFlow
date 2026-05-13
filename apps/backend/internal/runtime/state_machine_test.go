@@ -369,6 +369,110 @@ func TestLoopGatewayRoutesRepeatAndExit(t *testing.T) {
 	}
 }
 
+func TestParallelGatewayFansOutExecutionTokens(t *testing.T) {
+	ctx := context.Background()
+	definition := WorkflowDefinition{
+		Name:  "ParallelFlow",
+		Entry: EntrySpec{Schema: map[string]any{"type": "object"}},
+		Blocks: []BlockSpec{
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "fan-out")}},
+			{ID: "fan-out", Kind: BlockKindParallelGateway, Gateway: &GatewaySpec{Mode: workflow.GatewayModeParallel}, Outgoing: []FlowEdgeSpec{
+				{ID: "fan-out->audit-1", From: "fan-out", To: "audit"},
+				{ID: "fan-out->email-2", From: "fan-out", To: "email"},
+			}},
+			{ID: "audit", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("audit", "done")}},
+			{ID: "email", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("email", "done")}},
+			{ID: "done", Kind: BlockKindFinish},
+		},
+	}
+	request := runUntilGatewayRoutes(t, ctx, definition, map[string]any{})
+	if len(request.ActiveExecutions) != 2 {
+		t.Fatalf("expected two branch executions, got %+v", request.ActiveExecutions)
+	}
+	parentID := request.ActiveExecutions[0].ParentExecutionID
+	if parentID == "" || request.ActiveExecutions[1].ParentExecutionID != parentID {
+		t.Fatalf("expected sibling executions with same parent, got %+v", request.ActiveExecutions)
+	}
+	gotBlocks := map[string]bool{}
+	for _, execution := range request.ActiveExecutions {
+		gotBlocks[execution.BlockID] = true
+	}
+	if !gotBlocks["audit"] || !gotBlocks["email"] {
+		t.Fatalf("expected audit and email branches, got %+v", request.ActiveExecutions)
+	}
+	if !hasEvent(request.Events, workflow.EventTypeParallelRouted) {
+		t.Fatalf("expected parallel_routed event, got %+v", request.Events)
+	}
+}
+
+func TestInclusiveGatewayFansOutMatchesAndUsesDefault(t *testing.T) {
+	ctx := context.Background()
+	definition := WorkflowDefinition{
+		Name:  "InclusiveFlow",
+		Entry: EntrySpec{Schema: map[string]any{"type": "object"}},
+		Blocks: []BlockSpec{
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "optional")}},
+			{ID: "optional", Kind: BlockKindInclusiveGateway, Gateway: &GatewaySpec{Mode: workflow.GatewayModeInclusive}, Outgoing: []FlowEdgeSpec{
+				{ID: "optional->email-1", From: "optional", To: "email", Condition: `needs_email == true`},
+				{ID: "optional->audit-2", From: "optional", To: "audit", Condition: `needs_audit == true`},
+				{ID: "optional->skip-3", From: "optional", To: "skip", IsDefault: true},
+			}},
+			{ID: "email", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("email", "done")}},
+			{ID: "audit", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("audit", "done")}},
+			{ID: "skip", Kind: BlockKindKill},
+			{ID: "done", Kind: BlockKindFinish},
+		},
+	}
+
+	matched := runUntilGatewayRoutes(t, ctx, definition, map[string]any{"needs_email": true, "needs_audit": true})
+	if len(matched.ActiveExecutions) != 2 {
+		t.Fatalf("expected two matched executions, got %+v", matched.ActiveExecutions)
+	}
+	gotBlocks := map[string]bool{}
+	for _, execution := range matched.ActiveExecutions {
+		gotBlocks[execution.BlockID] = true
+		if execution.ParentExecutionID == "" {
+			t.Fatalf("expected child execution parent id, got %+v", execution)
+		}
+	}
+	if !gotBlocks["email"] || !gotBlocks["audit"] || gotBlocks["skip"] {
+		t.Fatalf("expected email and audit branches only, got %+v", matched.ActiveExecutions)
+	}
+	if !hasEvent(matched.Events, workflow.EventTypeInclusiveRouted) {
+		t.Fatalf("expected inclusive_routed event, got %+v", matched.Events)
+	}
+
+	fallback := runUntilGatewayRoutes(t, ctx, definition, map[string]any{"needs_email": false, "needs_audit": false})
+	if len(fallback.ActiveExecutions) != 1 || fallback.ActiveExecutions[0].BlockID != "skip" {
+		t.Fatalf("expected default skip branch, got %+v", fallback.ActiveExecutions)
+	}
+}
+
+func TestInclusiveGatewayConditionErrorIncidentsBeforeFanOut(t *testing.T) {
+	ctx := context.Background()
+	definition := WorkflowDefinition{
+		Name:  "InclusiveFlow",
+		Entry: EntrySpec{Schema: map[string]any{"type": "object"}},
+		Blocks: []BlockSpec{
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "optional")}},
+			{ID: "optional", Kind: BlockKindInclusiveGateway, Gateway: &GatewaySpec{Mode: workflow.GatewayModeInclusive}, Outgoing: []FlowEdgeSpec{
+				{ID: "optional->broken-1", From: "optional", To: "email", Condition: `missing_path > 1`},
+				{ID: "optional->skip-2", From: "optional", To: "skip", IsDefault: true},
+			}},
+			{ID: "email", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("email", "done")}},
+			{ID: "skip", Kind: BlockKindKill},
+			{ID: "done", Kind: BlockKindFinish},
+		},
+	}
+	request := runUntilGatewayRoutes(t, ctx, definition, map[string]any{})
+	if request.Status != RequestStatusIncidentRestartable || request.Incident == nil || !strings.Contains(request.Incident.Reason, "optional->broken-1") {
+		t.Fatalf("expected inclusive condition incident, got %+v", request)
+	}
+	if len(request.ActiveExecutions) != 1 || request.ActiveExecutions[0].BlockID != "optional" {
+		t.Fatalf("expected original execution to stay incident at gateway, got %+v", request.ActiveExecutions)
+	}
+}
+
 func TestUnsupportedDocumentedKindCreatesIncident(t *testing.T) {
 	ctx := context.Background()
 	definition := linearDefinition("SubprocessFlow", BlockSpec{ID: "subprocess", Kind: workflow.BlockKindSubprocess, Outgoing: []FlowEdgeSpec{edge("subprocess", "done")}})

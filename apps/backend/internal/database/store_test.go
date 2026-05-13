@@ -183,6 +183,13 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	if loadedSameCommit, err := store.WorkflowSnapshot(ctx, sameCommitSnapshot.SnapshotID); err != nil || loadedSameCommit.CommitHash != snapshot2.CommitHash || loadedSameCommit.SourceRef != "other.orq" {
 		t.Fatalf("same commit snapshots should coexist, snapshot=%+v err=%v", loadedSameCommit, err)
 	}
+	deployments, err := store.ListDeployments(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deployments) != 1 || deployments[0].CommitHash != sameCommitSnapshot.CommitHash || deployments[0].WorkflowPath != "other.orq" {
+		t.Fatalf("unexpected deployments: %+v", deployments)
+	}
 	failedSnapshot := storeTestSnapshot("fail67890", 4)
 	failedSnapshot.SnapshotID = "failed-graph"
 	failedSnapshot.SourceGraphHash = failedSnapshot.SnapshotID

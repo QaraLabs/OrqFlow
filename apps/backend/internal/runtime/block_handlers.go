@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/google/uuid"
 )
 
 func (step advanceStep) handleExecution(idx int, execution ExecutionState, block BlockSpec) {
@@ -16,6 +17,10 @@ func (step advanceStep) handleExecution(idx int, execution ExecutionState, block
 		step.handleServiceBlock(idx, execution, block)
 	case BlockKindExclusiveGateway, BlockKindLoopGateway:
 		step.handleGatewayBlock(idx, execution, block)
+	case BlockKindParallelGateway:
+		step.handleParallelGatewayBlock(idx, execution, block)
+	case BlockKindInclusiveGateway:
+		step.handleInclusiveGatewayBlock(idx, execution, block)
 	case BlockKindReceive:
 		step.handleReceiveBlock(idx, execution, block)
 	case BlockKindTimer:
@@ -127,6 +132,50 @@ func (step advanceStep) handleGatewayBlock(idx int, execution ExecutionState, bl
 	}
 	step.addEvent(execution.ExecutionID, eventType, fmt.Sprintf("%s %s selected %s", block.Kind, block.ID, next.To), workflow.NewEventPayload(fields...))
 	step.addActivatedEvent(execution.ExecutionID, next.To, next.ID)
+}
+
+func (step advanceStep) handleParallelGatewayBlock(idx int, execution ExecutionState, block BlockSpec) {
+	step.completeBlock(block.ID)
+	step.fanOutGateway(idx, execution, block, block.Outgoing, workflow.EventTypeParallelRouted)
+}
+
+func (step advanceStep) handleInclusiveGatewayBlock(idx int, execution ExecutionState, block BlockSpec) {
+	selected, err := selectInclusiveOutgoing(block, step.request.Context)
+	if err != nil {
+		step.markIncident(idx, execution, block, err.Error(), "inclusive gateway condition failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+		return
+	}
+	step.completeBlock(block.ID)
+	step.fanOutGateway(idx, execution, block, selected, workflow.EventTypeInclusiveRouted)
+}
+
+func (step advanceStep) fanOutGateway(idx int, execution ExecutionState, block BlockSpec, outgoing []FlowEdgeSpec, eventType workflow.EventType) {
+	if len(outgoing) == 0 {
+		step.markIncident(idx, execution, block, "gateway has no outgoing edge", "", nil)
+		return
+	}
+	step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+	step.request.ActiveExecutions[idx].UpdatedAt = step.now
+
+	edgeIDs := make([]string, 0, len(outgoing))
+	targets := make([]string, 0, len(outgoing))
+	for _, next := range outgoing {
+		childExecutionID := uuid.NewString()
+		step.request.ActiveExecutions = append(step.request.ActiveExecutions, ExecutionState{
+			ExecutionID:       childExecutionID,
+			ParentExecutionID: execution.ExecutionID,
+			BlockID:           next.To,
+			Status:            ExecutionStatusActive,
+			StartedAt:         step.now,
+			UpdatedAt:         step.now,
+		})
+		step.request.Blocks[next.To] = BlockState{BlockID: next.To, Status: BlockRuntimeStatusActive, ExecutionID: childExecutionID, ActivatedAt: ptr(step.now)}
+		edgeIDs = append(edgeIDs, next.ID)
+		targets = append(targets, next.To)
+		step.addActivatedEvent(childExecutionID, next.To, next.ID)
+	}
+
+	step.addEvent(execution.ExecutionID, eventType, fmt.Sprintf("%s %s activated %d branch(es)", block.Kind, block.ID, len(outgoing)), workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadEdgeIDs(edgeIDs), workflow.PayloadTargets(targets)))
 }
 
 func (step advanceStep) handleReceiveBlock(idx int, execution ExecutionState, block BlockSpec) {

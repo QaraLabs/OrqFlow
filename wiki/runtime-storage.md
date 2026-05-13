@@ -95,6 +95,8 @@ Runtime transitions append request events to `request_events`. Current event typ
 - `service_topic_error_routed`
 - `gateway_routed`
 - `loop_routed`
+- `parallel_routed`
+- `inclusive_routed`
 - `request_failed`
 - `request_completed`
 - `token_killed`

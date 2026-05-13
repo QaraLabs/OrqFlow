@@ -55,15 +55,19 @@ export function useOperatorRuntime(props: {
     () => buildWorkflowCommitOptions(allRequests, runtime.data),
     [allRequests, runtime.data],
   );
+  const activeWorkflowCommitHash = runtime.data?.workflowStatus.commitHash;
 
   useEffect(() => {
-    if (workflowCommitHashFilter === "" && commitOptions.length > 0) {
-      setWorkflowCommitHashFilter(commitOptions[0]);
+    if (activeWorkflowCommitHash) {
+      setWorkflowCommitHashFilter(activeWorkflowCommitHash);
     }
-  }, [commitOptions, workflowCommitHashFilter]);
+  }, [activeWorkflowCommitHash]);
 
   const effectiveWorkflowCommitHashFilter =
-    workflowCommitHashFilter || commitOptions[0] || "all";
+    workflowCommitHashFilter ||
+    activeWorkflowCommitHash ||
+    commitOptions[0] ||
+    "all";
   const pagedRequests = useRequestsPageQuery({
     tab: requestTab,
     workflowCommitHash: effectiveWorkflowCommitHashFilter,

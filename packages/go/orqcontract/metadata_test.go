@@ -65,7 +65,7 @@ func TestMetadataAccessorsReturnCopies(t *testing.T) {
 }
 
 func TestParserKeywordScopesComeFromMetadata(t *testing.T) {
-	if !sameStringSet(FlowFieldKeywords(), []string{KeywordReceive, KeywordStep, KeywordTask, KeywordTimer, KeywordKill, KeywordFinish, KeywordExclusive, KeywordIf, KeywordLoop, KeywordReturns}) {
+	if !sameStringSet(FlowFieldKeywords(), []string{KeywordReceive, KeywordStep, KeywordTask, KeywordTimer, KeywordKill, KeywordFinish, KeywordExclusive, KeywordIf, KeywordLoop, KeywordParallel, KeywordInclusive, KeywordReturns}) {
 		t.Fatalf("unexpected flow field keywords: %+v", FlowFieldKeywords())
 	}
 	if FlowStepKeyword(FlowStepKindService) != KeywordStep {

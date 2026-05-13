@@ -569,6 +569,10 @@ func gatewayHeaderFrom(line string) (string, bool) {
 		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "exclusive "), "{"))), true
 	case strings.HasPrefix(line, "loop ") && strings.HasSuffix(line, "{"):
 		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "loop "), "{"))), true
+	case strings.HasPrefix(line, "parallel ") && strings.HasSuffix(line, "{"):
+		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "parallel "), "{"))), true
+	case strings.HasPrefix(line, "inclusive ") && strings.HasSuffix(line, "{"):
+		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "inclusive "), "{"))), true
 	case strings.HasPrefix(line, "if ") && strings.HasSuffix(line, "{"):
 		header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "if "), "{"))
 		name, _, ok := strings.Cut(header, " when ")

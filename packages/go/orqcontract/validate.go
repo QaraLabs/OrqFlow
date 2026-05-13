@@ -360,6 +360,14 @@ func validateFlows(doc *Document, imports map[string]struct{}) error {
 				if err := validateLoopRoutes(flow.Name, step); err != nil {
 					return err
 				}
+			case FlowStepKindParallelGateway:
+				if err := validateParallelRoutes(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindInclusiveGateway:
+				if err := validateInclusiveRoutes(flow.Name, step); err != nil {
+					return err
+				}
 			case FlowStepKindTask, FlowStepKindTimer, FlowStepKindKill, FlowStepKindFinish:
 			default:
 				return fmt.Errorf("flow %s step %s has unsupported kind %s", flow.Name, step.Name, step.Kind)
@@ -415,6 +423,59 @@ func validateLoopRoutes(flowName string, step FlowStep) error {
 	}
 	if defaults != 1 {
 		return fmt.Errorf("flow %s loop %s must define exactly one default route", flowName, step.Name)
+	}
+	return nil
+}
+
+func validateParallelRoutes(flowName string, step FlowStep) error {
+	if len(step.Routes) < 2 {
+		return fmt.Errorf("flow %s parallel %s must define at least two routes", flowName, step.Name)
+	}
+	targets := map[string]struct{}{}
+	for _, route := range step.Routes {
+		if route.IsDefault || strings.TrimSpace(route.Condition) != "" {
+			return fmt.Errorf("flow %s parallel %s route to %s must use an unconditional arrow route", flowName, step.Name, route.Target)
+		}
+		if route.Role != "" {
+			return fmt.Errorf("flow %s parallel %s route to %s must not use a loop role", flowName, step.Name, route.Target)
+		}
+		if _, ok := targets[route.Target]; ok {
+			return fmt.Errorf("flow %s parallel %s repeats route target %s", flowName, step.Name, route.Target)
+		}
+		targets[route.Target] = struct{}{}
+	}
+	return nil
+}
+
+func validateInclusiveRoutes(flowName string, step FlowStep) error {
+	defaults := 0
+	conditionals := 0
+	targets := map[string]struct{}{}
+	for _, route := range step.Routes {
+		if route.Role != "" {
+			return fmt.Errorf("flow %s inclusive %s route to %s must not use a loop role", flowName, step.Name, route.Target)
+		}
+		if _, ok := targets[route.Target]; ok {
+			return fmt.Errorf("flow %s inclusive %s repeats route target %s", flowName, step.Name, route.Target)
+		}
+		targets[route.Target] = struct{}{}
+		if route.IsDefault {
+			if strings.TrimSpace(route.Condition) != "" {
+				return fmt.Errorf("flow %s inclusive %s default route to %s must not define a condition", flowName, step.Name, route.Target)
+			}
+			defaults++
+			continue
+		}
+		if strings.TrimSpace(route.Condition) == "" {
+			return fmt.Errorf("flow %s inclusive %s has a non-default route to %s without condition", flowName, step.Name, route.Target)
+		}
+		conditionals++
+	}
+	if defaults != 1 {
+		return fmt.Errorf("flow %s inclusive %s must define exactly one default route", flowName, step.Name)
+	}
+	if conditionals == 0 {
+		return fmt.Errorf("flow %s inclusive %s must define at least one conditional route", flowName, step.Name)
 	}
 	return nil
 }

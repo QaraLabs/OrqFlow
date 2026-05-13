@@ -11,6 +11,8 @@ const (
 	FlowStepKindFinish           FlowStepKind = "finish"
 	FlowStepKindExclusiveGateway FlowStepKind = "exclusive_gateway"
 	FlowStepKindLoopGateway      FlowStepKind = "loop_gateway"
+	FlowStepKindParallelGateway  FlowStepKind = "parallel_gateway"
+	FlowStepKindInclusiveGateway FlowStepKind = "inclusive_gateway"
 )
 
 type FlowRouteRole string
@@ -58,6 +60,8 @@ const (
 	KeywordFinish         = "finish"
 	KeywordExclusive      = "exclusive"
 	KeywordLoop           = "loop"
+	KeywordParallel       = "parallel"
+	KeywordInclusive      = "inclusive"
 	KeywordIf             = "if"
 	KeywordRepeat         = "repeat"
 	KeywordExit           = "exit"

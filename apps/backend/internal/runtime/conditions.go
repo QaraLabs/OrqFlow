@@ -35,6 +35,32 @@ func selectConditionalOutgoing(block BlockSpec, context map[string]any) (FlowEdg
 	return FlowEdgeSpec{}, fmt.Errorf("%s %s has no default route", block.Kind, block.ID)
 }
 
+func selectInclusiveOutgoing(block BlockSpec, context map[string]any) ([]FlowEdgeSpec, error) {
+	defaultRoute, hasDefault := FlowEdgeSpec{}, false
+	selected := make([]FlowEdgeSpec, 0, len(block.Outgoing))
+	for _, outgoing := range block.Outgoing {
+		if outgoing.IsDefault {
+			defaultRoute = outgoing
+			hasDefault = true
+			continue
+		}
+		matched, err := EvaluateCondition(outgoing.Condition, context)
+		if err != nil {
+			return nil, fmt.Errorf("%s %s route %s: %w", block.Kind, block.ID, outgoing.ID, err)
+		}
+		if matched {
+			selected = append(selected, outgoing)
+		}
+	}
+	if len(selected) > 0 {
+		return selected, nil
+	}
+	if hasDefault {
+		return []FlowEdgeSpec{defaultRoute}, nil
+	}
+	return nil, fmt.Errorf("%s %s has no default route", block.Kind, block.ID)
+}
+
 func (step advanceStep) completeAndActivateFirstOutgoing(idx int, execution ExecutionState, block BlockSpec, eventType workflow.EventType, message string, payload func(FlowEdgeSpec) map[string]any) {
 	step.completeBlock(block.ID)
 	step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, eventType, message, payload)

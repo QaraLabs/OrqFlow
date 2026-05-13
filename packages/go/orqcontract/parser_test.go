@@ -320,6 +320,94 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestParseParallelRoutes(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  status: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  parallel notify_all color purple {
+    -> send_email note "Notify customer";
+    -> audit_order note "Audit trail";
+  }
+  task send_email -> done;
+  task audit_order -> done;
+  finish done;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	step := doc.Flows[0].Steps[0]
+	if step.Name != "notify_all" || step.Kind != FlowStepKindParallelGateway || step.Color != "purple" {
+		t.Fatalf("unexpected parallel step: %+v", step)
+	}
+	if len(step.Routes) != 2 {
+		t.Fatalf("expected 2 parallel routes, got %+v", step.Routes)
+	}
+	if got := step.Routes[0]; got.Target != "send_email" || got.Condition != "" || got.IsDefault || got.Annotation != "Notify customer" {
+		t.Fatalf("unexpected parallel route: %+v", got)
+	}
+}
+
+func TestParseInclusiveRoutes(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  needs_email: bool = 1;
+  needs_audit: bool = 2;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  inclusive optional_work color purple {
+    when needs_email == true -> send_email note "Optional email";
+    when needs_audit == true -> audit_order note "Optional audit";
+    default -> skip_optional note "Nothing optional";
+  }
+  task send_email -> done;
+  task audit_order -> done;
+  kill skip_optional;
+  finish done;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	step := doc.Flows[0].Steps[0]
+	if step.Name != "optional_work" || step.Kind != FlowStepKindInclusiveGateway || step.Color != "purple" {
+		t.Fatalf("unexpected inclusive step: %+v", step)
+	}
+	if len(step.Routes) != 3 {
+		t.Fatalf("expected 3 inclusive routes, got %+v", step.Routes)
+	}
+	if got := step.Routes[0]; got.Condition != "needs_email == true" || got.Target != "send_email" || got.Annotation != "Optional email" {
+		t.Fatalf("unexpected inclusive conditional route: %+v", got)
+	}
+	if got := step.Routes[2]; !got.IsDefault || got.Target != "skip_optional" || got.Annotation != "Nothing optional" {
+		t.Fatalf("unexpected inclusive default route: %+v", got)
+	}
+}
+
 func TestParseRejectsEmptyArrowAndDefaultRouteTargets(t *testing.T) {
 	tests := []struct {
 		name  string

@@ -123,12 +123,32 @@ describe("operator console helpers", () => {
     ).toEqual([]);
   });
 
-  it("sorts workflow commits with the latest first", () => {
+  it("sorts workflow commits by deployment time with the latest first", () => {
     const runtime = {
+      system: {
+        now: "2026-05-08T00:05:00Z",
+      },
       workflowStatus: {
         healthy: true,
         commitHash: "def678901234",
+        contractUpdatedAt: "2026-05-08T00:03:00Z",
       },
+      deployments: [
+        {
+          deploymentId: "dep-1",
+          status: "active",
+          commitHash: "abc123456789",
+          snapshotCommitHash: "abc123456789",
+          createdAt: "2026-05-08T00:01:00Z",
+        },
+        {
+          deploymentId: "dep-2",
+          status: "active",
+          commitHash: "def678901234",
+          snapshotCommitHash: "def678901234",
+          createdAt: "2026-05-08T00:03:00Z",
+        },
+      ],
     } as RuntimeSummary;
 
     expect(

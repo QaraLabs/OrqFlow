@@ -52,6 +52,8 @@ type GatewayMode string
 const (
 	GatewayModeExclusive GatewayMode = "exclusive"
 	GatewayModeLoop      GatewayMode = "loop"
+	GatewayModeParallel  GatewayMode = "parallel"
+	GatewayModeInclusive GatewayMode = "inclusive"
 )
 
 type LoopRole string
@@ -258,6 +260,36 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 					IsDefault:  route.IsDefault,
 					Annotation: route.Annotation,
 					LoopRole:   loopRoleFromContract(route.Role),
+				})
+			}
+			blocks = append(blocks, gateway)
+			previous = ""
+			continue
+		case orqcontract.FlowStepKindParallelGateway:
+			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindParallelGateway, Description: "Parallel gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeParallel}}
+			for routeIndex, route := range step.Routes {
+				target := orqcontract.KebabName(route.Target)
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
+					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
+					From:       id,
+					To:         target,
+					Annotation: route.Annotation,
+				})
+			}
+			blocks = append(blocks, gateway)
+			previous = ""
+			continue
+		case orqcontract.FlowStepKindInclusiveGateway:
+			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindInclusiveGateway, Description: "Inclusive gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeInclusive}}
+			for routeIndex, route := range step.Routes {
+				target := orqcontract.KebabName(route.Target)
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
+					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
+					From:       id,
+					To:         target,
+					Condition:  route.Condition,
+					IsDefault:  route.IsDefault,
+					Annotation: route.Annotation,
 				})
 			}
 			blocks = append(blocks, gateway)

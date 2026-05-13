@@ -120,6 +120,7 @@ export type RuntimeSummary = {
   system: {
     now: string;
   };
+  deployments?: WorkflowDeploymentSummary[];
   activeRequests: number;
   completedRequests: number;
   incidentRequests: number;
@@ -137,6 +138,18 @@ export type RuntimeSummary = {
     validationIssues?: ValidationIssue[];
   };
   recentEvents: RequestEvent[];
+};
+
+export type WorkflowDeploymentSummary = {
+  deploymentId: string;
+  status: string;
+  snapshotId?: string;
+  commitHash: string;
+  shortCommitHash?: string;
+  sourceRef?: string;
+  workflowPath?: string;
+  snapshotCommitHash: string;
+  createdAt: string;
 };
 
 export type Modal =

@@ -55,6 +55,65 @@ func TestLoadDefinitionLocalSourceParsesInlineContent(t *testing.T) {
 	}
 }
 
+func TestLoadDefinitionLocalSourceResolvesImportsFromSourcePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("steps.orq", []byte(`syntax = "orq/v1";
+package imported.v1;
+
+backends {
+  order @default
+}
+
+command ImportedInput {
+  id: string = 1
+}
+
+cube ImportedCube {
+  input ImportedInput
+  output ImportedInput
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := `syntax = "orq/v1";
+package root.v1;
+
+import "steps.orq" steps
+
+backends {
+  orders = order @default
+}
+
+receiver CreateOrderReceiver {
+  accepts steps.ImportedInput
+}
+
+flow DeployFlow {
+  receive CreateOrderReceiver
+  step validate = steps.ImportedCube
+}
+`
+
+	definition, sourceContract, meta, err := LoadDefinitionLocalSource(DeploymentSource{
+		Type:    "local",
+		Path:    "workflow.orq",
+		Content: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if definition.Name != "DeployFlow" || !strings.Contains(sourceContract, `import "steps.orq" steps`) {
+		t.Fatalf("unexpected loaded definition=%+v source=%s", definition, sourceContract)
+	}
+	if len(definition.Blocks) < 2 || definition.Blocks[1].Title != "steps.ImportedCube" {
+		t.Fatalf("expected imported cube block, got %+v", definition.Blocks)
+	}
+	if meta.SourceRef != SourcePrefixLocal+"workflow.orq" || len(meta.SourceGraph) != 2 {
+		t.Fatalf("unexpected source metadata: %+v", meta)
+	}
+}
+
 func TestLoadDefinitionDeploymentSourceDispatchesLocalAndGitDefaults(t *testing.T) {
 	definition, sourceContract, meta, err := LoadDefinitionDeploymentSource(context.Background(), DeploymentSource{
 		Type:    "local",

@@ -252,6 +252,53 @@ func (q *Queries) LatestSnapshotRevision(ctx context.Context, sourceGraphHash st
 	return column_1, err
 }
 
+const listWorkflowDeployments = `-- name: ListWorkflowDeployments :many
+SELECT deployment_id,
+       status,
+       snapshot_id,
+       source,
+       ci,
+       actor,
+       commit_hash,
+       workflow_path,
+       snapshot_commit_hash,
+       created_at
+FROM workflow_deployments
+ORDER BY created_at DESC
+LIMIT $1
+`
+
+func (q *Queries) ListWorkflowDeployments(ctx context.Context, limitCount int32) ([]WorkflowDeployment, error) {
+	rows, err := q.db.Query(ctx, listWorkflowDeployments, limitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowDeployment{}
+	for rows.Next() {
+		var i WorkflowDeployment
+		if err := rows.Scan(
+			&i.DeploymentID,
+			&i.Status,
+			&i.SnapshotID,
+			&i.Source,
+			&i.Ci,
+			&i.Actor,
+			&i.CommitHash,
+			&i.WorkflowPath,
+			&i.SnapshotCommitHash,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const runtimeStatus = `-- name: RuntimeStatus :one
 SELECT status
 FROM workflow_runtime

@@ -109,6 +109,52 @@ flow RootFlow {
 	}
 }
 
+func TestResolveBytesUsesSourcePathForImports(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	importedPath := filepath.Join(repo, "contracts", "shared.orq")
+	if err := os.MkdirAll(filepath.Dir(importedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	imported := `syntax = "orq/v1";
+package imported.v1;
+
+command ImportedInput {
+  id: string = 1;
+}
+
+receiver ImportedReceiver {
+  accepts ImportedInput;
+}
+`
+	if err := os.WriteFile(importedPath, []byte(imported), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init")
+	runGit(t, repo, "remote", "add", "origin", "git@github.com:QaraLabs/OrqFlow.git")
+
+	rootPath := filepath.Join(repo, "workflow.orq")
+	root := `syntax = "orq/v1";
+package root.v1;
+import "github.com/QaraLabs/OrqFlow/contracts/shared.orq" shared;
+
+flow RootFlow {
+  receive shared.ImportedReceiver;
+}
+`
+
+	doc, files, err := ResolveBytes(rootPath, []byte(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 || files[0].Ref != rootPath || files[1].Ref != importedPath {
+		t.Fatalf("expected source path plus imported file, got %+v", files)
+	}
+	if len(doc.Receivers) != 1 || doc.Receivers[0].Name != "shared.ImportedReceiver" {
+		t.Fatalf("expected qualified imported receiver, got %+v", doc.Receivers)
+	}
+}
+
 func TestResolveRemoteImportFromLocalCheckoutUsesOriginPrefixAsRepoPath(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "repo")

@@ -610,10 +610,24 @@ func parseFlow(name string, body []string) (Flow, error) {
 			}
 			flow.Steps = append(flow.Steps, step)
 			index = nextIndex
+		case strings.HasPrefix(line, "parallel "):
+			step, nextIndex, err := parseRouteGatewayFlowStep(body, index, KeywordParallel, FlowStepKindParallelGateway)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "inclusive "):
+			step, nextIndex, err := parseRouteGatewayFlowStep(body, index, KeywordInclusive, FlowStepKindInclusiveGateway)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
 		case strings.HasPrefix(line, "returns "):
 			flow.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
 		default:
-			return Flow{}, statementError("flow", line, FlowFieldKeywords(), "flow blocks support receive, step, task, timer, kill, finish, exclusive, if, loop, returns, and @deprecated")
+			return Flow{}, statementError("flow", line, FlowFieldKeywords(), "flow blocks support receive, step, task, timer, kill, finish, exclusive, if, loop, parallel, inclusive, returns, and @deprecated")
 		}
 	}
 	return flow, nil
@@ -726,6 +740,28 @@ func parseLoopFlowStep(body []string, index int) (FlowStep, int, error) {
 	step := FlowStep{Name: name, Kind: FlowStepKindLoopGateway, Color: color}
 	nextIndex, err := traverseNestedBlock(body, index, fmt.Sprintf("loop gateway %s", name), func(line string) error {
 		route, err := parseLoopRouteLine(line)
+		if err != nil {
+			return err
+		}
+		step.Routes = append(step.Routes, route)
+		return nil
+	})
+	if err != nil {
+		return FlowStep{}, nextIndex, err
+	}
+	return step, nextIndex, nil
+}
+
+func parseRouteGatewayFlowStep(body []string, index int, keyword string, kind FlowStepKind) (FlowStep, int, error) {
+	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], keyword+" "), "{"))
+	header, color := parseFlowColor(header)
+	name := strings.TrimSpace(header)
+	if name == "" {
+		return FlowStep{}, index, fmt.Errorf("%s gateway requires a name", keyword)
+	}
+	step := FlowStep{Name: name, Kind: kind, Color: color}
+	nextIndex, err := traverseNestedBlock(body, index, fmt.Sprintf("%s gateway %s", keyword, name), func(line string) error {
+		route, err := parseRouteLine(line)
 		if err != nil {
 			return err
 		}

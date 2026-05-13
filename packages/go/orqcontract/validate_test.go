@@ -426,6 +426,131 @@ flow CreateOrderFlow {
 `,
 			wantErr: "loop reprice must define at least one exit route",
 		},
+		{
+			name: "parallel single route",
+			source: `syntax = "orq/v1"
+package demo.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  parallel notify {
+    -> audit
+  }
+  task audit -> done
+  finish done
+}
+`,
+			wantErr: "parallel notify must define at least two routes",
+		},
+		{
+			name: "parallel conditional route",
+			source: `syntax = "orq/v1"
+package demo.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  parallel notify {
+    when customer_id != "" -> audit
+    -> email
+  }
+  task audit -> done
+  task email -> done
+  finish done
+}
+`,
+			wantErr: "parallel notify route to audit must use an unconditional arrow route",
+		},
+		{
+			name: "inclusive without default",
+			source: `syntax = "orq/v1"
+package demo.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  inclusive notify {
+    when customer_id != "" -> audit
+  }
+  task audit -> done
+  finish done
+}
+`,
+			wantErr: "inclusive notify must define exactly one default route",
+		},
+		{
+			name: "inclusive route without condition",
+			source: `syntax = "orq/v1"
+package demo.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  inclusive notify {
+    -> audit
+    default -> skip
+  }
+  task audit -> done
+  kill skip
+  finish done
+}
+`,
+			wantErr: "inclusive notify has a non-default route to audit without condition",
+		},
+		{
+			name: "inclusive duplicate route target",
+			source: `syntax = "orq/v1"
+package demo.v1
+
+command CreateOrder {
+  customer_id: string = 1
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  inclusive notify {
+    when customer_id != "" -> audit
+    default -> audit
+  }
+  task audit -> done
+  finish done
+}
+`,
+			wantErr: "inclusive notify repeats route target audit",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

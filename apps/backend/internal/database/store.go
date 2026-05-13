@@ -164,6 +164,25 @@ func (s *Store) ListRequests(ctx context.Context, includeCompleted bool) ([]work
 	return requests, nil
 }
 
+func (s *Store) ListDeployments(ctx context.Context, limit int) ([]workflow.WorkflowDeploymentSummary, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.queries.ListWorkflowDeployments(ctx, int32(limit))
+	if err != nil {
+		return nil, err
+	}
+	items := make([]workflow.WorkflowDeploymentSummary, 0, len(rows))
+	for _, row := range rows {
+		item, err := decodeDeploymentSummary(row)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
 func (s *Store) GetRequest(ctx context.Context, requestID string) (workflow.Request, error) {
 	row, err := s.queries.GetRequest(ctx, requestID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -688,6 +707,50 @@ func decodeEvents(rows []dbgen.RequestEvent) ([]workflow.RequestEvent, error) {
 		events = append(events, event)
 	}
 	return events, nil
+}
+
+func decodeDeploymentSummary(row dbgen.WorkflowDeployment) (workflow.WorkflowDeploymentSummary, error) {
+	var source workflow.DeploymentSource
+	if len(row.Source) > 0 {
+		if err := json.Unmarshal(row.Source, &source); err != nil {
+			return workflow.WorkflowDeploymentSummary{}, fmt.Errorf("decode workflow deployment source: %w", err)
+		}
+	}
+	commitHash := firstNonEmpty(row.SnapshotCommitHash, row.CommitHash, source.CommitHash)
+	shortCommitHash := firstNonEmpty(source.ShortCommitHash, workflow.ShortCommit(commitHash))
+	return workflow.WorkflowDeploymentSummary{
+		DeploymentID:       row.DeploymentID,
+		Status:             workflow.WorkflowDeploymentStatus(row.Status),
+		SnapshotID:         row.SnapshotID,
+		CommitHash:         commitHash,
+		ShortCommitHash:    shortCommitHash,
+		SourceRef:          deploymentSourceRef(source, row.WorkflowPath),
+		WorkflowPath:       row.WorkflowPath,
+		SnapshotCommitHash: commitHash,
+		CreatedAt:          row.CreatedAt.Time,
+	}, nil
+}
+
+func deploymentSourceRef(source workflow.DeploymentSource, workflowPath string) string {
+	path := firstNonEmpty(source.Path, workflowPath)
+	switch source.Type {
+	case "local":
+		return workflow.SourcePrefixLocal + path
+	case "git":
+		if source.Remote != "" && source.CommitHash != "" && path != "" {
+			return fmt.Sprintf("git+%s@%s:%s", source.Remote, source.CommitHash, path)
+		}
+	}
+	return path
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func decodeWorkflowExecution(row dbgen.WorkflowExecution) workflow.WorkflowExecution {

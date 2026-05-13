@@ -19,7 +19,20 @@ func ResolveFile(path string) (*Document, []ResolvedFile, error) {
 	return resolveFile(path, map[string]bool{})
 }
 
+// ResolveBytes parses root content while resolving imports relative to path.
+func ResolveBytes(path string, content []byte) (*Document, []ResolvedFile, error) {
+	return resolveContent(path, content, map[string]bool{})
+}
+
 func resolveFile(path string, stack map[string]bool) (*Document, []ResolvedFile, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return resolveContent(path, content, stack)
+}
+
+func resolveContent(path string, content []byte, stack map[string]bool) (*Document, []ResolvedFile, error) {
 	key := path
 	if abs, err := filepath.Abs(path); err == nil {
 		key = abs
@@ -30,10 +43,6 @@ func resolveFile(path string, stack map[string]bool) (*Document, []ResolvedFile,
 	stack[key] = true
 	defer delete(stack, key)
 
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
 	doc, err := ParseBytes(content)
 	if err != nil {
 		return nil, nil, err

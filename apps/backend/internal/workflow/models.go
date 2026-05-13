@@ -265,19 +265,32 @@ type WorkflowDeployment struct {
 	CreatedAt    time.Time                `json:"createdAt"`
 }
 
+type WorkflowDeploymentSummary struct {
+	DeploymentID       string                   `json:"deploymentId"`
+	Status             WorkflowDeploymentStatus `json:"status"`
+	SnapshotID         string                   `json:"snapshotId,omitempty"`
+	CommitHash         string                   `json:"commitHash"`
+	ShortCommitHash    string                   `json:"shortCommitHash,omitempty"`
+	SourceRef          string                   `json:"sourceRef,omitempty"`
+	WorkflowPath       string                   `json:"workflowPath,omitempty"`
+	SnapshotCommitHash string                   `json:"snapshotCommitHash"`
+	CreatedAt          time.Time                `json:"createdAt"`
+}
+
 type RuntimeSummary struct {
-	System                        RuntimeSystem      `json:"system"`
-	WorkflowStatus                RuntimeStatus      `json:"workflowStatus"`
-	ActiveRequests                int                `json:"activeRequests"`
-	CompletedRequests             int                `json:"completedRequests"`
-	IncidentRequests              int                `json:"incidentRequests"`
-	ServiceTopics                 []string           `json:"serviceTopics"`
-	RecentEvents                  []RequestEvent     `json:"recentEvents"`
-	RecentLogs                    []LogEntry         `json:"recentLogs,omitempty"`
-	WorkflowDefinition            WorkflowDefinition `json:"workflowDefinition"`
-	WorkflowValidation            []ValidationIssue  `json:"workflowValidation,omitempty"`
-	LatestRequestByID             map[string]Request `json:"latestRequestById,omitempty"`
-	OperatorCreateRequestsEnabled bool               `json:"operatorCreateRequestsEnabled"`
+	System                        RuntimeSystem               `json:"system"`
+	WorkflowStatus                RuntimeStatus               `json:"workflowStatus"`
+	Deployments                   []WorkflowDeploymentSummary `json:"deployments,omitempty"`
+	ActiveRequests                int                         `json:"activeRequests"`
+	CompletedRequests             int                         `json:"completedRequests"`
+	IncidentRequests              int                         `json:"incidentRequests"`
+	ServiceTopics                 []string                    `json:"serviceTopics"`
+	RecentEvents                  []RequestEvent              `json:"recentEvents"`
+	RecentLogs                    []LogEntry                  `json:"recentLogs,omitempty"`
+	WorkflowDefinition            WorkflowDefinition          `json:"workflowDefinition"`
+	WorkflowValidation            []ValidationIssue           `json:"workflowValidation,omitempty"`
+	LatestRequestByID             map[string]Request          `json:"latestRequestById,omitempty"`
+	OperatorCreateRequestsEnabled bool                        `json:"operatorCreateRequestsEnabled"`
 }
 
 type RuntimeSystem struct {

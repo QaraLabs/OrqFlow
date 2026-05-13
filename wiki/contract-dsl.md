@@ -10,7 +10,7 @@ Prefer the positional CLI forms:
 ./bin/orqc check examples/orders-mini/workflow.orq
 ./bin/orqc generate examples/orders-mini/workflow.orq examples/orders-mini/gen
 ./bin/orqc compatibility previous.orq examples/orders-mini/workflow.orq
-./bin/orqflow validate examples/orders-mini/workflow.orq --runtime-env
+orqflow validate examples/orders-mini/workflow.orq --runtime-env
 ```
 
 Legacy flag forms still work for compatibility:
@@ -19,7 +19,7 @@ Legacy flag forms still work for compatibility:
 ./bin/orqc check --in examples/orders-mini/workflow.orq
 ./bin/orqc generate --in examples/orders-mini/workflow.orq --out examples/orders-mini/gen
 ./bin/orqc compatibility --old previous.orq --new examples/orders-mini/workflow.orq
-./bin/orqflow validate --workflow examples/orders-mini/workflow.orq --runtime-env
+orqflow validate --workflow examples/orders-mini/workflow.orq --runtime-env
 ```
 
 `task generate` validates and regenerates committed local outputs. `task example` runs a preflight before starting processes: it validates the example `.orq` file and checks runtime environment backend configuration.
@@ -342,6 +342,8 @@ Supported blocks:
 - `exclusive name { ... }`: ordered conditional gateway with one `default`.
 - `if name when condition { ... }`: shorthand exclusive gateway.
 - `loop name { ... }`: explicit cycle gateway with `repeat` and `exit` routes.
+- `parallel name { ... }`: split into one execution token per outgoing route.
+- `inclusive name { ... }`: split into every matching conditional route, with one `default` fallback.
 - `returns step.output`: flow return metadata.
 
 Linear blocks can define color, target, and edge note inline:
@@ -388,6 +390,29 @@ loop reprice_loop color purple {
 
 Loop validation requires at least one `repeat`, at least one `exit`, and exactly one default route.
 
+Parallel gateways create independent execution tokens for every outgoing route. Routes are unconditional arrow routes; conditions and defaults are rejected because all branches always start:
+
+```orq
+parallel post_review_fanout color purple {
+  -> audit_order note "Always audit reviewed orders"
+  -> optional_notify note "Evaluate optional notification branches"
+}
+```
+
+Parallel validation requires at least two routes and each target may appear only once.
+
+Inclusive gateways evaluate all non-default routes. Every true route starts a separate execution token. If none match, the single default route is used:
+
+```orq
+inclusive optional_notify color purple {
+  when items != null -> send_notification note "Notify when order has line items"
+  when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> loyalty_note
+  default -> no_optional_notify note "No optional notification work"
+}
+```
+
+Inclusive validation requires at least one conditional route, exactly one default route, and unique targets. Inclusive gateways are split-only: they do not imply a join or wait for sibling branches.
+
 Conditions are small, side-effect-free expressions:
 
 - paths such as `customer_id`, `items`, `price.output.total`, and `request.requestId`;
@@ -424,7 +449,7 @@ kill impossible
 finish done
 ```
 
-`finish` cancels other active tokens for the request. `kill` is token-local and is useful for dead branches, optional notifications, or defensive fallbacks.
+`finish` cancels other active tokens for the request, including tokens created by parallel or inclusive gateways. `kill` is token-local and is useful for dead branches, optional notifications, or defensive fallbacks.
 
 ## Layout
 

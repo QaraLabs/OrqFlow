@@ -14,17 +14,14 @@ The root `Taskfile.yml` is the command source of truth. Run `task` or `task --li
 - `task dev`: run the OrqFlow runtime and Vite web dev server.
 - `task example APPROVE=y`: prepare local runtime files, preflight-validate the example `.orq` file and runtime env, start runtime/receiver/web processes, and deploy the current local example workflow.
 - `task demo`: drive the running bundled example through HTTP API and operator flows.
-- `task deploy`: build and run `orqflow deploy` for a workflow file.
 - `task init`: create or merge local `.env`.
-- `task modeler`: build and run `orqflow modeler`.
 - `task clean APPROVE=y`: stop local processes, stop Compose services, remove the Postgres Docker volume, and remove local runtime/build artifacts.
-- `task validate`: build and run `orqflow validate`.
 
 Internal tasks start with `_` and are hidden from `task --list`.
 
 ## Runtime CLI
 
-`task build` writes binaries to `bin/`.
+`task build` writes binaries to `bin/`. Inside the direnv-enabled project shell, `orqflow` resolves to the repo-local `./bin/orqflow` wrapper and runs `task build` first when that binary is missing.
 
 ```bash
 ./bin/orqflow serve
@@ -35,27 +32,27 @@ Internal tasks start with `_` and are hidden from `task --list`.
 Starts the runtime. The default role is `all`, which runs the HTTP API and worker loop in one process. `--role api` runs only the HTTP API; `--role worker` runs only execution workers. Split roles when scaling API and workers independently. With the default localhost Postgres URL, `serve` can start the local Compose `postgres` service if Postgres is unavailable.
 
 ```bash
-./bin/orqflow deploy examples/orders-mini/workflow.orq
+orqflow deploy examples/orders-mini/workflow.orq
 ```
 
 Deploys a committed `.orq` file. Without an explicit path, the CLI discovers the only tracked `.orq` file in the git repository. Git deployments require a tracked, clean workflow file and send remote URL, commit hash, branch, actor, and CI metadata.
 
 ```bash
-./bin/orqflow deploy --local examples/orders-mini/workflow.orq
+orqflow deploy --local examples/orders-mini/workflow.orq
 ```
 
 Deploys current local file content without requiring a clean git commit. The deploy client uses `--url`, then `ORQFLOW_URL`, then `ORQFLOW_API`, then `http://127.0.0.1:17400`. It uses `--token`, then `ORQFLOW_TOKEN`, then `ORQFLOW_DEPLOY_TOKEN`.
 
 ```bash
-./bin/orqflow modeler examples/orders-mini/workflow.orq
+orqflow modeler examples/orders-mini/workflow.orq
 ```
 
 Runs the local layout modeler on `:17402` by default. Omit the path only when the current git repository has exactly one tracked `.orq` file. Use `--addr` to change the listen address and `--no-open` to avoid launching a browser. The legacy `--workflow examples/orders-mini/workflow.orq` form still works.
 
 ```bash
-./bin/orqflow validate examples/orders-mini/workflow.orq
-./bin/orqflow validate examples/orders-mini/workflow.orq --payload-json '{"customer_id":"..."}'
-./bin/orqflow validate examples/orders-mini/workflow.orq --runtime-env
+orqflow validate examples/orders-mini/workflow.orq
+orqflow validate examples/orders-mini/workflow.orq --payload-json '{"customer_id":"..."}'
+orqflow validate examples/orders-mini/workflow.orq --runtime-env
 ```
 
 Validates a workflow file and optionally validates a JSON payload against the entry schema. `--runtime-env` also checks that runtime environment variables provide URLs for declared logical backends. The legacy `--workflow examples/orders-mini/workflow.orq` form still works.

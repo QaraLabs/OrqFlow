@@ -38,6 +38,7 @@ const (
 	initialRequestRevision   = 1
 	requestEventHistoryLimit = 100
 	runtimeRecentEventLimit  = 50
+	runtimeDeploymentLimit   = 50
 	defaultWorkerBatchSize   = 32
 	defaultWorkerConcurrency = 4
 	defaultWorkerLeaseTTL    = 30 * time.Second
@@ -169,6 +170,7 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 		return RuntimeSummary{}, err
 	}
 	status, _ := s.repo.RuntimeStatus(ctx)
+	deployments, _ := s.repo.ListDeployments(ctx, runtimeDeploymentLimit)
 	recentEvents, _ := s.repo.ListRecentEvents(ctx, runtimeRecentEventLimit)
 	activeCount := 0
 	completedCount := 0
@@ -197,6 +199,7 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 	return RuntimeSummary{
 		System:             RuntimeSystem{Now: time.Now().UTC()},
 		WorkflowStatus:     status,
+		Deployments:        deployments,
 		ActiveRequests:     activeCount,
 		CompletedRequests:  completedCount,
 		IncidentRequests:   incidentCount,

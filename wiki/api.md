@@ -202,7 +202,7 @@ Known codes:
 }
 ```
 
-Runtime-implemented block kinds are `start`, `service`, `receive`, `task`, `exclusive_gateway`, `loop_gateway`, `timer`, `kill`, and `finish`. `parallel_gateway`, `inclusive_gateway`, `subprocess`, and `default` are renderable metadata but create restartable incidents if reached.
+Runtime-implemented block kinds are `start`, `service`, `receive`, `task`, `exclusive_gateway`, `loop_gateway`, `parallel_gateway`, `inclusive_gateway`, `timer`, `kill`, and `finish`. `subprocess` and `default` are renderable metadata but create restartable incidents if reached.
 
 ## Service Task Dispatch
 

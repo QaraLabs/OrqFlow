@@ -36,6 +36,8 @@
   "finish"
   "exclusive"
   "loop"
+  "parallel"
+  "inclusive"
   "if"
   "repeat"
   "exit"
@@ -108,5 +110,7 @@
 (exclusive_gateway name: (identifier) @function)
 (if_gateway name: (identifier) @function)
 (loop_gateway name: (identifier) @function)
+(parallel_gateway name: (identifier) @function)
+(inclusive_gateway name: (identifier) @function)
 (route (edge target: (identifier) @function))
 (layout_block name: (identifier) @function)

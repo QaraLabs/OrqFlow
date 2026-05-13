@@ -43,5 +43,5 @@
 - Default runtime uses the local Compose Postgres volume, API on `:17400`, and backend service handlers from `ORQFLOW_BACKEND_URL`. It starts without an active workflow until `orqflow deploy` or `POST /api/v1/deployments` publishes the first `.orq` workflow.
 - Workflow changes are activated only by deployment events. There is no runtime file watcher and no `ORQFLOW_WORKFLOW_FILE`; existing requests stay pinned to their original workflow commit hash.
 - `task dev` starts the OrqFlow runtime and Vite web dev server. Vite runs on port `5173` and proxies `/api`, `/healthz`, `/readyz`, and `/metrics` to `http://127.0.0.1:17400`.
-- `task modeler` is separate from `task dev`: it edits `.orq` layout blocks through local-only `/api/v1/modeler/*` endpoints and serves on `:17402` by default.
+- `orqflow modeler` is separate from `task dev`: it edits `.orq` layout blocks through local-only `/api/v1/modeler/*` endpoints and serves on `:17402` by default.
 - Backend migrations live under `apps/backend/db/migrations`, sqlc query sources live under `apps/backend/db/queries`, and migrations are applied automatically when the store opens.

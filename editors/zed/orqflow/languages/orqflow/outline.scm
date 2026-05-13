@@ -27,3 +27,9 @@
 
 (loop_gateway
   name: (identifier) @name) @item
+
+(parallel_gateway
+  name: (identifier) @name) @item
+
+(inclusive_gateway
+  name: (identifier) @name) @item

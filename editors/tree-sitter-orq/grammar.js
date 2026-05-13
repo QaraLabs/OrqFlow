@@ -37,6 +37,8 @@ module.exports = grammar({
         $.exclusive_gateway,
         $.if_gateway,
         $.loop_gateway,
+        $.parallel_gateway,
+        $.inclusive_gateway,
         $.route,
         $.layout_block,
         $.returns_statement,
@@ -183,6 +185,12 @@ module.exports = grammar({
 
     loop_gateway: ($) =>
       seq("loop", field("name", $.identifier), repeat($._flow_modifier), $.block),
+
+    parallel_gateway: ($) =>
+      seq("parallel", field("name", $.identifier), repeat($._flow_modifier), $.block),
+
+    inclusive_gateway: ($) =>
+      seq("inclusive", field("name", $.identifier), repeat($._flow_modifier), $.block),
 
     route: ($) =>
       choice(

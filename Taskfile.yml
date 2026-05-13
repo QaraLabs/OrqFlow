@@ -89,7 +89,6 @@ tasks:
       - '{{.BIN}}/orqflow init'
 
   modeler:
-    desc: Run the local workflow layout modeler
     cmds:
       - task: generate
       - task: _build-orqflow
@@ -97,7 +96,6 @@ tasks:
       - '{{.BIN}}/orqflow modeler {{.CLI_ARGS}}'
 
   validate:
-    desc: Validate a workflow file
     vars:
       WORKFLOW: '{{.WORKFLOW | default "./examples/orders-mini/workflow.orq"}}'
     cmds:
@@ -106,7 +104,6 @@ tasks:
       - '{{.BIN}}/orqflow validate --workflow {{.WORKFLOW}}'
 
   deploy:
-    desc: Deploy a committed .orq workflow to the running OrqFlow API
     vars:
       WORKFLOW: '{{.WORKFLOW | default "./examples/orders-mini/workflow.orq"}}'
     cmds:

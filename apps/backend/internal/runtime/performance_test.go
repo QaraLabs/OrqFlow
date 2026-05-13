@@ -178,6 +178,7 @@ type benchmarkRepo struct {
 	executions       map[string]WorkflowExecution
 	serviceCalls     map[string]ServiceCallResult
 	events           []RequestEvent
+	deployments      []WorkflowDeploymentSummary
 }
 
 func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRepo {
@@ -209,6 +210,17 @@ func (r *benchmarkRepo) ListRequests(_ context.Context, includeCompleted bool) (
 		}
 	}
 	return requests, nil
+}
+
+func (r *benchmarkRepo) ListDeployments(_ context.Context, limit int) ([]WorkflowDeploymentSummary, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if limit <= 0 || limit > len(r.deployments) {
+		limit = len(r.deployments)
+	}
+	items := make([]WorkflowDeploymentSummary, limit)
+	copy(items, r.deployments[:limit])
+	return items, nil
 }
 
 func (r *benchmarkRepo) GetRequest(_ context.Context, requestID string) (Request, error) {
@@ -432,12 +444,23 @@ func (r *benchmarkRepo) PublishSnapshot(_ context.Context, snapshot WorkflowSnap
 	return nil
 }
 
-func (r *benchmarkRepo) PublishDeployment(_ context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, _ WorkflowDeployment) error {
+func (r *benchmarkRepo) PublishDeployment(_ context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, deployment WorkflowDeployment) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.snapshots[snapshot.SnapshotID] = snapshot
 	r.activeSnapshotID = snapshot.SnapshotID
 	r.status = status
+	r.deployments = append([]WorkflowDeploymentSummary{{
+		DeploymentID:       deployment.DeploymentID,
+		Status:             deployment.Status,
+		SnapshotID:         snapshot.SnapshotID,
+		CommitHash:         snapshot.CommitHash,
+		ShortCommitHash:    snapshot.ShortCommitHash,
+		SourceRef:          snapshot.SourceRef,
+		WorkflowPath:       deployment.Source.Path,
+		SnapshotCommitHash: snapshot.CommitHash,
+		CreatedAt:          deployment.CreatedAt,
+	}}, r.deployments...)
 	return nil
 }
 

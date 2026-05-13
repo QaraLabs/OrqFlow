@@ -51,12 +51,14 @@ See [Getting Started](./getting-started.md) and [Commands](./commands.md).
 - explicit graph edges with `->`;
 - loop gateway routes with `repeat` and `exit`;
 - exclusive gateways and `if` shorthand with defaults;
+- parallel gateway fan-out into separate execution tokens;
+- inclusive gateway conditional fan-out with a default fallback;
 - timer waits and receive waits;
 - design-only task nodes;
 - `kill` token terminals and `finish` request terminals;
 - block colors, edge notes, and persisted modeler layout.
 
-The active flow receives `CreateOrderReceiver`, validates the order with `steps.ValidateOrderV2`, prices it with `steps.PriceOrder`, passes through a loop gateway, routes known customers to a timer plus `ApproveOrderReceiverV2`, routes other usable orders through an automatic task, and finishes through `done`. Invalid/no-data paths can kill a token through `skip_notify`.
+The active flow receives `CreateOrderReceiver`, validates the order with `steps.ValidateOrderV2`, prices it with `steps.PriceOrder`, passes through a loop gateway, routes known customers to a timer plus `ApproveOrderReceiverV2`, routes other usable orders through an automatic task, fans reviewed orders into audit and optional-notification tokens, and finishes through `done`. Invalid/no-data paths can kill a token through `skip_notify`; optional fan-out branches use `kill` as local branch terminals.
 
 ## Service Input And Context
 

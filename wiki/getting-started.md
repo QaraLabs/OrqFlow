@@ -71,21 +71,21 @@ task clean APPROVE=y
 ```bash
 task init
 task dev
-task deploy -- examples/orders-mini/workflow.orq
+orqflow deploy examples/orders-mini/workflow.orq
 ```
 
-`task init` creates or merges `.env`. `task dev` starts the runtime and web dev server. `task deploy` builds `orqflow` and deploys a committed `.orq` file to the running API.
+`task init` creates or merges `.env`. `task dev` starts the runtime and web dev server. Inside the direnv-enabled project shell, `orqflow` resolves to the repo-local `./bin/orqflow` wrapper and runs `task build` first when that binary is missing.
 
 For local unpublished workflow content:
 
 ```bash
-./bin/orqflow deploy --local examples/orders-mini/workflow.orq
+orqflow deploy --local examples/orders-mini/workflow.orq
 ```
 
 ## Local Modeler
 
 ```bash
-task modeler -- --workflow examples/orders-mini/workflow.orq
+orqflow modeler examples/orders-mini/workflow.orq
 ```
 
 The modeler is separate from `task dev`. It edits only `.orq` layout coordinates through local `/api/v1/modeler/*` endpoints. See [Modeler](./modeler.md).

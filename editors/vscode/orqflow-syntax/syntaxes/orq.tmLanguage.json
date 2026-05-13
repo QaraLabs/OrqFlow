@@ -69,7 +69,7 @@
         },
         {
           "name": "keyword.other.declaration.orq",
-          "match": "\\b(?:syntax|package|option|import|type|entity|event|command|enum|backends|receiver|cube|flow|layout|relation|accepts|returns|emits|backend|idempotency_key|timeout|input|output|error|on_error|on_fail|retry|max_attempts|backoff|receive|step|task|timer|kill|finish|exclusive|loop|block|at|by|color|note)\\b"
+          "match": "\\b(?:syntax|package|option|import|type|entity|event|command|enum|backends|receiver|cube|flow|layout|relation|accepts|returns|emits|backend|idempotency_key|timeout|input|output|error|on_error|on_fail|retry|max_attempts|backoff|receive|step|task|timer|kill|finish|exclusive|loop|parallel|inclusive|block|at|by|color|note)\\b"
         }
       ]
     },

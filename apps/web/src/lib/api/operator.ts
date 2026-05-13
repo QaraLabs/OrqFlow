@@ -129,6 +129,17 @@ type RuntimeSummaryResponse = {
   system: {
     now: string;
   };
+  deployments?: Array<{
+    deploymentId: string;
+    status: string;
+    snapshotId?: string;
+    commitHash: string;
+    shortCommitHash?: string;
+    sourceRef?: string;
+    workflowPath?: string;
+    snapshotCommitHash: string;
+    createdAt: string;
+  }>;
   activeRequests: number;
   completedRequests: number;
   incidentRequests: number;

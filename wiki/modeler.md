@@ -5,13 +5,13 @@ The modeler is a local workflow layout editor. It is separate from `orqflow serv
 ## Start
 
 ```bash
-task modeler -- --workflow examples/orders-mini/workflow.orq
+orqflow modeler examples/orders-mini/workflow.orq
 ```
 
-The command builds generation outputs, `bin/orqflow`, and the web app, then runs:
+Inside the direnv-enabled project shell, `orqflow` resolves to the repo-local wrapper and runs `task build` first when `bin/orqflow` is missing. The command then runs:
 
 ```bash
-./bin/orqflow modeler --workflow examples/orders-mini/workflow.orq
+orqflow modeler --workflow examples/orders-mini/workflow.orq
 ```
 
 Flags:

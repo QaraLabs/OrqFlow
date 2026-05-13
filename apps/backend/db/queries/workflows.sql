@@ -84,6 +84,21 @@ INSERT INTO workflow_deployments (
   sqlc.arg(created_at)
 );
 
+-- name: ListWorkflowDeployments :many
+SELECT deployment_id,
+       status,
+       snapshot_id,
+       source,
+       ci,
+       actor,
+       commit_hash,
+       workflow_path,
+       snapshot_commit_hash,
+       created_at
+FROM workflow_deployments
+ORDER BY created_at DESC
+LIMIT sqlc.arg(limit_count);
+
 -- name: GetWorkflowSnapshot :one
 SELECT snapshot_id,
        commit_hash,

@@ -32,6 +32,7 @@ type (
 	ValidationErrors          = workflow.ValidationErrors
 	ValidationIssue           = workflow.ValidationIssue
 	WorkflowDeployment        = workflow.WorkflowDeployment
+	WorkflowDeploymentSummary = workflow.WorkflowDeploymentSummary
 	WorkflowDeploymentStatus  = workflow.WorkflowDeploymentStatus
 	WorkflowDefinition        = workflow.WorkflowDefinition
 	WorkflowExecution         = workflow.WorkflowExecution
@@ -46,6 +47,8 @@ const (
 	BlockKindFinish                   = workflow.BlockKindFinish
 	BlockKindKill                     = workflow.BlockKindKill
 	BlockKindLoopGateway              = workflow.BlockKindLoopGateway
+	BlockKindParallelGateway          = workflow.BlockKindParallelGateway
+	BlockKindInclusiveGateway         = workflow.BlockKindInclusiveGateway
 	BlockKindReceive                  = workflow.BlockKindReceive
 	BlockKindService                  = workflow.BlockKindService
 	BlockKindStart                    = workflow.BlockKindStart

@@ -139,10 +139,10 @@ cube ValidateOrder {
 }
 
 // Showcase flow for every workflow feature currently implemented by OrqFlow:
-// service cubes, retry policies, loop gateways, timer waits, receive waits,
-// explicit graph edges, task no-op blocks, exclusive and if/default gateways,
-// edge annotations, block colors, kill, finish, deprecated declarations, and modeler
-// layout.
+// service cubes, retry policies, loop gateways, parallel fan-out, inclusive
+// conditional fan-out, timer waits, receive waits, explicit graph edges, task
+// no-op blocks, exclusive and if/default gateways, edge annotations, block colors,
+// kill, finish, deprecated declarations, and modeler layout.
 flow CreateOrderFlow {
   receive CreateOrderReceiver
 
@@ -165,7 +165,26 @@ flow CreateOrderFlow {
   task auto_approve color green -> review_note note "No-op design task for straight-through flow"
   kill skip_notify color black
 
-  task review_note color amber
+  task review_note color amber -> post_review_fanout note "Finished review enters parallel side work"
+
+  parallel post_review_fanout color purple {
+    -> audit_order note "Always audit reviewed orders"
+    -> optional_notify note "Evaluate optional notification branches"
+  }
+
+  task audit_order color amber -> finish_route note "Audit branch continues the main request"
+
+  inclusive optional_notify color purple {
+    when items != null -> send_notification note "Notify when order has line items"
+    when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> loyalty_note note "Known customer loyalty note"
+    default -> no_optional_notify note "No optional notification work"
+  }
+
+  task send_notification color amber -> notification_done note "Optional notification branch ends locally"
+  task loyalty_note color amber -> loyalty_done note "Optional loyalty branch ends locally"
+  kill no_optional_notify color black
+  kill notification_done color black
+  kill loyalty_done color black
 
   if finish_route when customer_id != "" color purple {
     -> done note "Valid customer reaches global finish"
@@ -190,7 +209,15 @@ layout CreateOrderFlow {
   block auto-approve at 2600,0
   block skip-notify at 2600,180
   block review-note at 3640,-90
-  block finish-route at 4160,-90
-  block impossible at 4680,80
-  block done at 4680,-180
+  block post-review-fanout at 4160,-90
+  block audit-order at 4680,-180
+  block optional-notify at 4680,80
+  block send-notification at 5200,-20
+  block loyalty-note at 5200,160
+  block no-optional-notify at 5200,320
+  block notification-done at 5720,-20
+  block loyalty-done at 5720,160
+  block finish-route at 5200,-260
+  block impossible at 5720,-80
+  block done at 5720,-380
 }

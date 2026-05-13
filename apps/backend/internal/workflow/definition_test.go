@@ -260,6 +260,57 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestLoadDefinitionFromContractBuildsParallelAndInclusiveGateways(t *testing.T) {
+	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1"
+package demo.orders.v1
+
+command CreateOrder {
+  customer_id: string = 1
+  items: []string = 2
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver
+  parallel notify_all color purple {
+    -> audit_order note "Audit trail"
+    -> send_email note "Customer notification"
+  }
+  task audit_order -> optional_work
+  task send_email -> optional_work
+  inclusive optional_work color amber {
+    when customer_id != "" -> done note "Known customer"
+    when items != null -> skip_optional note "Has items"
+    default -> impossible note "No optional path"
+  }
+  kill skip_optional
+  kill impossible
+  finish done
+}
+`), "workflow.orq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := definition.BlockMap()
+	parallel := blocks["notify-all"]
+	if parallel.Kind != BlockKindParallelGateway || parallel.Gateway == nil || parallel.Gateway.Mode != GatewayModeParallel || parallel.Color != BlockColorPurple {
+		t.Fatalf("unexpected parallel gateway %+v", parallel)
+	}
+	if len(parallel.Outgoing) != 2 || parallel.Outgoing[0].To != "audit-order" || parallel.Outgoing[0].Annotation != "Audit trail" || parallel.Outgoing[0].Condition != "" || parallel.Outgoing[0].IsDefault {
+		t.Fatalf("unexpected parallel outgoing %+v", parallel.Outgoing)
+	}
+	inclusive := blocks["optional-work"]
+	if inclusive.Kind != BlockKindInclusiveGateway || inclusive.Gateway == nil || inclusive.Gateway.Mode != GatewayModeInclusive || inclusive.Color != BlockColorAmber {
+		t.Fatalf("unexpected inclusive gateway %+v", inclusive)
+	}
+	if len(inclusive.Outgoing) != 3 || inclusive.Outgoing[0].Condition != `customer_id != ""` || inclusive.Outgoing[0].To != "done" || !inclusive.Outgoing[2].IsDefault || inclusive.Outgoing[2].To != "impossible" {
+		t.Fatalf("unexpected inclusive outgoing %+v", inclusive.Outgoing)
+	}
+}
+
 func TestLoadDefinitionFromContractRejectsIfWithoutDefault(t *testing.T) {
 	_, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1"
 package demo.orders.v1
