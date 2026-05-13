@@ -59,8 +59,10 @@ const INACTIVE_DEFAULT_MARKER_OPACITY = 0.62;
 const DEFAULT_MARKER_WIDTH = 2.5;
 const CONDITION_POPOVER_X_OFFSET = 96;
 const CONDITION_POPOVER_Y_OFFSET = 52;
+const CONDITION_POPOVER_WITH_ANNOTATION_Y_OFFSET = 76;
 const FIT_VIEW_PADDING = 0.2;
 const FIT_VIEW_DURATION_MS = 220;
+const FLOW_TYPES_REGISTRY = "__orqflowWorkflowFlowTypes";
 
 export type FlowToken = {
   requestId: string;
@@ -100,7 +102,9 @@ type WorkflowEdgeData = {
     x2: number;
     y2: number;
   };
+  hovered: boolean;
   editable: boolean;
+  onHoverChange?: (hovered: boolean) => void;
   onSelect?: () => void;
 };
 
@@ -112,6 +116,14 @@ type EdgeSelection = {
   to: string;
   annotation: string;
 };
+type FlowTypesRegistry = {
+  nodeTypes: NodeTypes;
+  edgeTypes: EdgeTypes;
+};
+
+declare global {
+  var __orqflowWorkflowFlowTypes: FlowTypesRegistry | undefined;
+}
 
 export function FlowCanvas(props: {
   blocks: WorkflowBlock[];
@@ -130,9 +142,11 @@ export function FlowCanvas(props: {
     WorkflowNode,
     WorkflowEdge
   > | null>(null);
+  const flowTypes = stableFlowTypes();
   const [dragPositions, setDragPositions] = useState<
     Record<string, DragPosition | undefined>
   >({});
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const tokensByBlock = useMemo(
     () => groupTokensByBlock(props.tokens ?? []),
     [props.tokens],
@@ -218,7 +232,12 @@ export function FlowCanvas(props: {
             annotationX: edge.annotationX,
             annotationY: edge.annotationY,
             defaultMarker: edge.defaultMarker,
+            hovered: hoveredEdgeId === edge.id,
             editable,
+            onHoverChange: (hovered) =>
+              setHoveredEdgeId((current) =>
+                hovered ? edge.id : current === edge.id ? null : current,
+              ),
             onSelect:
               editable && props.onSelectEdge
                 ? () =>
@@ -238,18 +257,24 @@ export function FlowCanvas(props: {
           },
         };
       }),
-    [mode, props.onSelectEdge, routedEdges],
+    [hoveredEdgeId, mode, props.onSelectEdge, routedEdges],
   );
 
-  function centerFlow() {
-    if (nodes.length === 0) {
+  function focusFlowStart() {
+    if (canvasNodes.length === 0) {
       return;
     }
-    void instance?.fitView({
-      padding: FIT_VIEW_PADDING,
-      duration: FIT_VIEW_DURATION_MS,
-      minZoom: FIT_VIEW_MIN_ZOOM,
-    });
+    const firstNode =
+      canvasNodes.find((node) => node.block.id === "start") ??
+      [...canvasNodes].sort((a, b) => a.x - b.x || a.y - b.y)[0];
+    void instance?.setCenter(
+      firstNode.x + firstNode.width / 2,
+      firstNode.y + firstNode.height / 2,
+      {
+        zoom: FIT_VIEW_MIN_ZOOM,
+        duration: FIT_VIEW_DURATION_MS,
+      },
+    );
   }
 
   function updateZoom(viewport: Viewport) {
@@ -325,8 +350,8 @@ export function FlowCanvas(props: {
       <ReactFlow<WorkflowNode, WorkflowEdge>
         nodes={nodes}
         edges={edges}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
+        nodeTypes={flowTypes.nodeTypes}
+        edgeTypes={flowTypes.edgeTypes}
         minZoom={MIN_ZOOM}
         maxZoom={MAX_ZOOM}
         fitView
@@ -391,9 +416,9 @@ export function FlowCanvas(props: {
             size="sm"
             variant="secondary"
             className="h-7 px-2 text-xs"
-            onClick={centerFlow}
+            onClick={focusFlowStart}
           >
-            Center Flow
+            Flow Start
           </Button>
         </Panel>
       </ReactFlow>
@@ -423,11 +448,21 @@ const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
       )}
     >
       {data.targetHandles.map((handle) => (
-        <WorkflowHandle key={handle.id} type="target" handle={handle} />
+        <WorkflowHandle
+          key={handle.id}
+          type="target"
+          handle={handle}
+          corner={isGatewayBlockKind(data.block.kind)}
+        />
       ))}
       <BlockContent block={data.block} tokens={data.tokens} now={data.now} />
       {data.sourceHandles.map((handle) => (
-        <WorkflowHandle key={handle.id} type="source" handle={handle} />
+        <WorkflowHandle
+          key={handle.id}
+          type="source"
+          handle={handle}
+          corner={isGatewayBlockKind(data.block.kind)}
+        />
       ))}
     </BaseNode>
   );
@@ -436,15 +471,22 @@ const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
 function WorkflowHandle(props: {
   type: "source" | "target";
   handle: RoutedHandle;
+  corner: boolean;
 }) {
+  const isSource = props.type === "source";
   return (
     <Handle
       id={props.handle.id}
       type={props.type}
       position={handlePosition(props.handle.side)}
       isConnectable={false}
-      style={handleStyle(props.handle)}
-      className="size-3 rounded-full border-2 border-background bg-foreground opacity-75 shadow-sm transition-[opacity,transform] group-hover:scale-125 group-hover:opacity-100"
+      style={handleStyle(props.handle, props.corner)}
+      className={cn(
+        "size-3 rounded-full border-2 opacity-85 shadow-sm transition-[opacity,transform] group-hover:scale-125 group-hover:opacity-100",
+        isSource
+          ? "border-background bg-foreground"
+          : "border-foreground bg-background ring-2 ring-background",
+      )}
     />
   );
 }
@@ -462,7 +504,19 @@ function handlePosition(side: RoutedHandle["side"]) {
   }
 }
 
-function handleStyle(handle: RoutedHandle): CSSProperties {
+function handleStyle(handle: RoutedHandle, corner: boolean): CSSProperties {
+  if (corner) {
+    switch (handle.side) {
+      case "top":
+        return { left: 0 };
+      case "right":
+        return { top: 0 };
+      case "bottom":
+        return { left: "100%" };
+      case "left":
+        return { top: "100%" };
+    }
+  }
   const offset = `calc(50% + ${handle.offset}px)`;
   if (handle.side === "left" || handle.side === "right") {
     return { top: offset };
@@ -482,7 +536,7 @@ function WorkflowEdgeComponent({
   if (!data) {
     return null;
   }
-  const active = Boolean(selected);
+  const active = Boolean(selected || data.hovered);
   return (
     <>
       <BaseEdge
@@ -490,10 +544,20 @@ function WorkflowEdgeComponent({
         markerEnd={markerEnd}
         interactionWidth={24}
         style={{
-          stroke: "hsl(var(--foreground))",
+          stroke: active ? "hsl(var(--primary))" : "hsl(var(--foreground))",
           strokeOpacity: active ? ACTIVE_EDGE_OPACITY : INACTIVE_EDGE_OPACITY,
           strokeWidth: active ? ACTIVE_EDGE_WIDTH : INACTIVE_EDGE_WIDTH,
         }}
+      />
+      <path
+        d={data.path}
+        fill="none"
+        stroke="transparent"
+        strokeLinecap="round"
+        strokeWidth={24}
+        className="react-flow__edge-interaction"
+        onMouseEnter={() => data.onHoverChange?.(true)}
+        onMouseLeave={() => data.onHoverChange?.(false)}
       />
       {data.default ? (
         <path
@@ -503,7 +567,7 @@ function WorkflowEdgeComponent({
               : defaultMarkerPath(sourceX, sourceY, targetX, targetY)
           }
           fill="none"
-          stroke="hsl(var(--foreground))"
+          stroke={active ? "hsl(var(--primary))" : "hsl(var(--foreground))"}
           strokeLinecap="round"
           strokeOpacity={
             active
@@ -538,7 +602,9 @@ function EdgeLabels(props: {
     <EdgeLabelRenderer>
       {props.data.label ? (
         <div
-          className="nodrag nopan pointer-events-none absolute rounded-md bg-background/90 px-1.5 py-0.5 text-[11px] font-medium text-foreground shadow-sm"
+          className="nodrag nopan pointer-events-auto absolute rounded-md bg-background/90 px-1.5 py-0.5 text-[11px] font-medium text-foreground shadow-sm"
+          onMouseEnter={() => props.data.onHoverChange?.(true)}
+          onMouseLeave={() => props.data.onHoverChange?.(false)}
           style={{
             transform: `translate(-50%, -50%) translate(${props.labelX}px, ${props.labelY}px)`,
           }}
@@ -549,9 +615,16 @@ function EdgeLabels(props: {
       {props.selected &&
       (props.data.condition || props.data.default || props.data.loopRole) ? (
         <div
-          className="nodrag nopan pointer-events-none absolute max-w-72 rounded-md border border-primary/30 bg-card/95 px-3 py-2 text-xs leading-5 font-medium text-card-foreground shadow-lg ring-4 ring-primary/10"
+          className="nodrag nopan pointer-events-none absolute z-50 max-w-72 rounded-md border border-primary/30 bg-card/95 px-3 py-2 text-xs leading-5 font-medium text-card-foreground shadow-lg ring-4 ring-primary/10"
           style={{
-            transform: `translate(${props.labelX - CONDITION_POPOVER_X_OFFSET}px, ${props.labelY - CONDITION_POPOVER_Y_OFFSET}px)`,
+            transform: props.data.annotation
+              ? `translate(${props.data.annotationX}px, ${
+                  props.data.annotationY -
+                  CONDITION_POPOVER_WITH_ANNOTATION_Y_OFFSET
+                }px)`
+              : `translate(${props.labelX - CONDITION_POPOVER_X_OFFSET}px, ${
+                  props.labelY - CONDITION_POPOVER_Y_OFFSET
+                }px)`,
           }}
         >
           <span className="text-muted-foreground">{routeLabel}</span>
@@ -581,11 +654,13 @@ function EdgeLabels(props: {
               props.data.onSelect?.();
             }
           }}
+          onMouseEnter={() => props.data.onHoverChange?.(true)}
+          onMouseLeave={() => props.data.onHoverChange?.(false)}
           className={cn(
-            "nodrag nopan absolute max-w-48 rounded-r-md border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
+            "nodrag nopan absolute z-40 max-w-48 rounded-r-md border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
             props.data.editable
               ? "pointer-events-auto cursor-text focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              : "pointer-events-none",
+              : "pointer-events-auto",
             props.selected
               ? "border-primary text-card-foreground shadow-lg ring-4 ring-primary/10"
               : "border-muted-foreground/40",
@@ -601,13 +676,18 @@ function EdgeLabels(props: {
   );
 }
 
-const nodeTypes = {
-  workflow: WorkflowNodeComponent,
-} satisfies NodeTypes;
-
-const edgeTypes = {
-  workflow: WorkflowEdgeComponent,
-} satisfies EdgeTypes;
+function stableFlowTypes(): FlowTypesRegistry {
+  const registry =
+    globalThis[FLOW_TYPES_REGISTRY] ??
+    ({
+      nodeTypes: {},
+      edgeTypes: {},
+    } satisfies FlowTypesRegistry);
+  registry.nodeTypes.workflow = WorkflowNodeComponent;
+  registry.edgeTypes.workflow = WorkflowEdgeComponent;
+  globalThis[FLOW_TYPES_REGISTRY] = registry;
+  return registry;
+}
 
 function defaultMarkerPath(
   sourceX: number,

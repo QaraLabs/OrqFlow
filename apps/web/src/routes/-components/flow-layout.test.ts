@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkflowBlock } from "./types";
 
-import { autoLayout, layoutBlocks, routeEdges } from "./flow-layout";
+import { autoLayout, layoutBlocks, nodeSize, routeEdges } from "./flow-layout";
 
 describe("flow layout", () => {
   it("terminates when workflow edges contain a cycle", () => {
@@ -144,7 +144,55 @@ describe("flow layout", () => {
       (item) => item.id === "validate-v2-to-price",
     );
 
-    expect(edge?.path).toBe("M 776 91 L 1040 91");
+    expect(edge?.path).toBe("M 776 105 L 1040 105");
+  });
+
+  it("expands detail cards so retry metadata stays inside the node", () => {
+    expect(
+      nodeSize({
+        id: "price",
+        title: "PriceOrder",
+        kind: "service",
+        description: "Cube steps.PriceOrder",
+        topic: "steps-price-order",
+        backend: "pricing",
+        retry: { maxAttempts: 3, backoff: "1s" },
+      }).height,
+    ).toBeGreaterThan(nodeSize("service").height);
+  });
+
+  it("keeps gateway handles on diamond corners", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "loop",
+        title: "Loop",
+        kind: "loop_gateway",
+        layout: { x: 520, y: 100 },
+        outgoing: [
+          {
+            id: "loop-repeat",
+            from: "loop",
+            to: "price",
+            loopRole: "repeat",
+          },
+        ],
+      },
+      {
+        id: "price",
+        title: "Price",
+        kind: "service",
+        layout: { x: 0, y: 100 },
+      },
+    ];
+
+    const repeat = routeEdges(layoutBlocks(blocks)).find(
+      (edge) => edge.id === "loop-repeat",
+    );
+
+    expect(repeat?.sourceHandle).toEqual(
+      expect.objectContaining({ side: "top", offset: 0 }),
+    );
+    expect(repeat?.path).toMatch(/^M 564 82 L 564 28 L 128 28 L 128 100$/);
   });
 
   it("fans outgoing branch handles across different node sides", () => {
@@ -204,6 +252,8 @@ describe("flow layout", () => {
       ["route-to-auto", "left"],
       ["route-to-skip", "left"],
     ]);
+    expect(edges.map((edge) => edge.sourceHandle.offset)).toEqual([0, 0, 0]);
+    expect(edges.map((edge) => edge.annotationY)).toEqual([58, 156, 254]);
   });
 
   it("keeps final branch annotations out of compact source and target nodes", () => {

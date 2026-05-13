@@ -41,7 +41,9 @@ export type RoutedHandle = {
 };
 
 const CARD_WIDTH = 256;
-const CARD_HEIGHT = 182;
+const CARD_HEIGHT = 210;
+const CARD_EXTRA_DETAIL_ROW_HEIGHT = 38;
+const CARD_BASE_DETAIL_ROWS = 3;
 const EVENT_SIZE = 78;
 const GATEWAY_SIZE = 88;
 const X_GAP = 520;
@@ -63,6 +65,7 @@ const LOOP_BACK_LABEL_OFFSET = 10;
 const LOOP_BACK_ANNOTATION_WIDTH = 192;
 const LOOP_BACK_ANNOTATION_X_PADDING = 24;
 const LOOP_BACK_ANNOTATION_Y_OFFSET = 12;
+const GATEWAY_ANNOTATION_LANE_OFFSET = 12;
 const ANNOTATION_Y_OFFSET = 24;
 const ANNOTATION_STACK_GAP = 8;
 const OUTGOING_PORT_GAP = 20;
@@ -72,6 +75,9 @@ const DEFAULT_MARKER_SLASH_X = 10;
 const DEFAULT_MARKER_SLASH_Y = 13;
 const SNAP_GRID_SIZE = 22;
 const STRAIGHT_EDGE_TOLERANCE = 3;
+const ROTATED_CORNER_OFFSET = Math.round(
+  (GATEWAY_SIZE * (Math.SQRT2 - 1)) / HALF,
+);
 
 export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
   const auto = autoLayout(blocks);
@@ -81,7 +87,7 @@ export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
       block,
       x: block.layout?.x ?? fallback.x,
       y: block.layout?.y ?? fallback.y,
-      ...nodeSize(block.kind),
+      ...nodeSize(block),
     };
   });
   applyHorizontalTextSpacing(nodes);
@@ -89,14 +95,21 @@ export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
   return nodes;
 }
 
-export function nodeSize(kind: string) {
+export function nodeSize(blockOrKind: WorkflowBlock | string) {
+  const kind = typeof blockOrKind === "string" ? blockOrKind : blockOrKind.kind;
   if (isGateway(kind)) {
     return { width: GATEWAY_SIZE, height: GATEWAY_SIZE };
   }
   if (isEvent(kind)) {
     return { width: EVENT_SIZE, height: EVENT_SIZE };
   }
-  return { width: CARD_WIDTH, height: CARD_HEIGHT };
+  return {
+    width: CARD_WIDTH,
+    height:
+      CARD_HEIGHT +
+      Math.max(0, detailRowCount(blockOrKind) - CARD_BASE_DETAIL_ROWS) *
+        CARD_EXTRA_DETAIL_ROW_HEIGHT,
+  };
 }
 
 export function autoLayout(blocks: WorkflowBlock[]) {
@@ -205,6 +218,10 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
       const midX = Math.round((sourcePoint.x + targetPoint.x) / HALF);
       const labelY =
         Math.round((sourcePoint.y + targetPoint.y) / HALF) - LABEL_Y_OFFSET;
+      const gatewayRoute =
+        !loopBackRoute && isGateway(source.block.kind)
+          ? gatewayForwardEdgeRoute(sourcePoint, targetPoint, sourceHandle.side)
+          : null;
       const annotationX =
         outgoing.layout?.annotationX ??
         loopBackRoute?.annotationX ??
@@ -221,17 +238,21 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
           default: outgoing.default,
           annotation: outgoing.annotation,
           loopRole: outgoing.loopRole,
-          labelX: loopBackRoute?.labelX ?? midX,
-          labelY: loopBackRoute?.labelY ?? labelY,
+          labelX: loopBackRoute?.labelX ?? gatewayRoute?.labelX ?? midX,
+          labelY: loopBackRoute?.labelY ?? gatewayRoute?.labelY ?? labelY,
           annotationX,
           annotationY:
             outgoing.layout?.annotationY ??
             loopBackRoute?.annotationY ??
+            gatewayRoute?.annotationY ??
             labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP,
           defaultMarker: outgoing.default
             ? defaultMarker(sourcePoint)
             : undefined,
-          path: loopBackRoute?.path ?? orthogonalPath(sourcePoint, targetPoint),
+          path:
+            loopBackRoute?.path ??
+            gatewayRoute?.path ??
+            orthogonalPath(sourcePoint, targetPoint),
         },
       ];
     });
@@ -287,6 +308,47 @@ function loopBackEdgeRoute(
     annotationX: Math.round(annotationX),
     annotationY: laneY + LOOP_BACK_ANNOTATION_Y_OFFSET,
     path: `M ${sourcePoint.x} ${sourcePoint.y} L ${sourcePoint.x} ${laneY} L ${targetPoint.x} ${laneY} L ${targetPoint.x} ${targetPoint.y}`,
+  };
+}
+
+function gatewayForwardEdgeRoute(
+  source: Port,
+  target: Port,
+  sourceSide: PortSide,
+) {
+  const targetStub = {
+    x: target.x + target.dx * PORT_STUB,
+    y: target.y + target.dy * PORT_STUB,
+  };
+  const laneY =
+    sourceSide === "top"
+      ? source.y - PORT_STUB
+      : sourceSide === "bottom"
+        ? source.y + PORT_STUB
+        : source.y;
+  const laneX =
+    sourceSide === "left"
+      ? source.x - PORT_STUB
+      : sourceSide === "right"
+        ? source.x + PORT_STUB
+        : source.x;
+
+  if (sourceSide === "top" || sourceSide === "bottom") {
+    const path = `M ${source.x} ${source.y} L ${source.x} ${laneY} L ${targetStub.x} ${laneY} L ${targetStub.x} ${targetStub.y} L ${target.x} ${target.y}`;
+    return {
+      path,
+      labelX: Math.round((source.x + target.x) / HALF),
+      labelY: laneY - LABEL_Y_OFFSET,
+      annotationY: laneY + GATEWAY_ANNOTATION_LANE_OFFSET,
+    };
+  }
+
+  const path = `M ${source.x} ${source.y} L ${laneX} ${source.y} L ${laneX} ${targetStub.y} L ${target.x} ${targetStub.y} L ${target.x} ${target.y}`;
+  return {
+    path,
+    labelX: laneX,
+    labelY: Math.round((source.y + target.y) / HALF) - LABEL_Y_OFFSET,
+    annotationY: source.y + GATEWAY_ANNOTATION_LANE_OFFSET,
   };
 }
 
@@ -417,6 +479,13 @@ function sourceHandleFor(
   if (edge.loopRole === "repeat" && centerOf(target).x <= centerOf(source).x) {
     return { id: `source-${edgeId}`, side: "top", offset: 0 };
   }
+  if (isGateway(source.block.kind)) {
+    return {
+      id: `source-${edgeId}`,
+      side: gatewaySideToward(source, target, index, total),
+      offset: 0,
+    };
+  }
   if (total > COUNT_INCREMENT) {
     const sourceCenter = centerOf(source);
     const targetCenter = centerOf(target);
@@ -443,8 +512,41 @@ function targetHandleFor(
   if (edge.loopRole === "repeat" && centerOf(target).x <= centerOf(source).x) {
     return { id: `target-${edgeId}`, side: "top", offset: 0 };
   }
+  if (isGateway(target.block.kind)) {
+    return {
+      id: `target-${edgeId}`,
+      side: sideToward(target, source),
+      offset: 0,
+    };
+  }
   const side = sideToward(target, source);
   return { id: `target-${edgeId}`, side, offset: incomingOffset(index, total) };
+}
+
+function gatewaySideToward(
+  source: CanvasNode,
+  target: CanvasNode,
+  index: number,
+  total: number,
+): PortSide {
+  if (total > COUNT_INCREMENT) {
+    const sourceCenter = centerOf(source);
+    const targetCenter = centerOf(target);
+    const verticalTolerance = Math.max(source.height, target.height) / 3;
+    if (targetCenter.y < sourceCenter.y - verticalTolerance) {
+      return "top";
+    }
+    if (targetCenter.y > sourceCenter.y + verticalTolerance) {
+      return "bottom";
+    }
+    if (index === 0) {
+      return "top";
+    }
+    if (index === total - COUNT_INCREMENT) {
+      return "bottom";
+    }
+  }
+  return sideToward(source, target);
 }
 
 function sideToward(from: CanvasNode, to: CanvasNode): PortSide {
@@ -459,6 +561,9 @@ function sideToward(from: CanvasNode, to: CanvasNode): PortSide {
 }
 
 function portOnSide(node: CanvasNode, side: string, offset: number): Port {
+  if (isGateway(node.block.kind)) {
+    return gatewayCornerPort(node, side);
+  }
   switch (side) {
     case "left":
       return {
@@ -491,8 +596,55 @@ function portOnSide(node: CanvasNode, side: string, offset: number): Port {
   }
 }
 
+function gatewayCornerPort(node: CanvasNode, side: string): Port {
+  const center = centerOf(node);
+  switch (side) {
+    case "left":
+      return {
+        x: node.x - ROTATED_CORNER_OFFSET,
+        y: center.y,
+        dx: -1,
+        dy: 0,
+      };
+    case "top":
+      return {
+        x: center.x,
+        y: node.y - ROTATED_CORNER_OFFSET,
+        dx: 0,
+        dy: -1,
+      };
+    case "bottom":
+      return {
+        x: center.x,
+        y: node.y + node.height + ROTATED_CORNER_OFFSET,
+        dx: 0,
+        dy: 1,
+      };
+    default:
+      return {
+        x: node.x + node.width + ROTATED_CORNER_OFFSET,
+        y: center.y,
+        dx: 1,
+        dy: 0,
+      };
+  }
+}
+
 function centerOf(node: CanvasNode) {
   return { x: node.x + node.width / HALF, y: node.y + node.height / HALF };
+}
+
+function detailRowCount(blockOrKind: WorkflowBlock | string) {
+  if (typeof blockOrKind === "string") {
+    return 0;
+  }
+  return [
+    blockOrKind.description,
+    blockOrKind.topic,
+    blockOrKind.backend,
+    blockOrKind.duration,
+    blockOrKind.retry,
+  ].filter(Boolean).length;
 }
 
 function orthogonalPath(source: Port, target: Port) {

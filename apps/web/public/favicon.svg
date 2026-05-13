@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="OrqFlow stacked blocks logo concept">
+  <defs>
+    <linearGradient id="bg" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0f172a" />
+      <stop offset="1" stop-color="#111827" />
+    </linearGradient>
+    <linearGradient id="connector" x1="22" y1="18" x2="42" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#38bdf8" />
+      <stop offset="1" stop-color="#2563eb" />
+    </linearGradient>
+  </defs>
+
+  <rect width="64" height="64" rx="14" fill="url(#bg)" />
+  <path
+    d="M34 16.5h8v9.5M42 39v9.5h-8"
+    fill="none"
+    stroke="url(#connector)"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    stroke-width="4"
+  />
+  <rect x="12" y="10" width="22" height="13" rx="4" fill="#e0f2fe" />
+  <rect x="30" y="26" width="22" height="13" rx="4" fill="#38bdf8" />
+  <rect x="12" y="42" width="22" height="13" rx="4" fill="#e0f2fe" />
+  <path d="M18 16.5h10M36 32.5h10M18 48.5h10" stroke="#0f172a" stroke-linecap="round" stroke-width="3" />
+</svg>
