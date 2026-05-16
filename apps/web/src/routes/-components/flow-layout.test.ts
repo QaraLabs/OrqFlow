@@ -256,6 +256,60 @@ describe("flow layout", () => {
     expect(edges.map((edge) => edge.annotationY)).toEqual([58, 156, 254]);
   });
 
+  it("routes middle gateway branches from the horizontal side to avoid overlap", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "optional-notify",
+        title: "Optional Notify",
+        kind: "inclusive_gateway",
+        layout: { x: 0, y: 100 },
+        outgoing: [
+          {
+            id: "optional-notify-to-send-notification",
+            from: "optional-notify",
+            to: "send-notification",
+          },
+          {
+            id: "optional-notify-to-loyalty-note",
+            from: "optional-notify",
+            to: "loyalty-note",
+          },
+          {
+            id: "optional-notify-to-no-optional-notify",
+            from: "optional-notify",
+            to: "no-optional-notify",
+          },
+        ],
+      },
+      {
+        id: "send-notification",
+        title: "Send Notification",
+        kind: "task",
+        layout: { x: 520, y: -20 },
+      },
+      {
+        id: "loyalty-note",
+        title: "Loyalty Note",
+        kind: "task",
+        layout: { x: 520, y: 160 },
+      },
+      {
+        id: "no-optional-notify",
+        title: "No Optional Notify",
+        kind: "kill",
+        layout: { x: 520, y: 320 },
+      },
+    ];
+
+    const edges = routeEdges(layoutBlocks(blocks));
+
+    expect(edges.map((edge) => [edge.id, edge.sourceHandle.side])).toEqual([
+      ["optional-notify-to-send-notification", "top"],
+      ["optional-notify-to-loyalty-note", "right"],
+      ["optional-notify-to-no-optional-notify", "bottom"],
+    ]);
+  });
+
   it("keeps final branch annotations out of compact source and target nodes", () => {
     const blocks: WorkflowBlock[] = [
       {
@@ -423,6 +477,109 @@ describe("flow layout", () => {
         ).toBe(false);
       }
     }
+  });
+
+  it("auto layout keeps nested fan-out branches grouped by parent branch", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "start",
+        title: "Start",
+        kind: "start",
+        outgoing: [
+          {
+            id: "start-to-post-review-fanout",
+            from: "start",
+            to: "post-review-fanout",
+          },
+        ],
+      },
+      {
+        id: "post-review-fanout",
+        title: "Post Review Fanout",
+        kind: "parallel_gateway",
+        outgoing: [
+          {
+            id: "post-review-fanout-to-audit-order",
+            from: "post-review-fanout",
+            to: "audit-order",
+          },
+          {
+            id: "post-review-fanout-to-optional-notify",
+            from: "post-review-fanout",
+            to: "optional-notify",
+          },
+        ],
+      },
+      {
+        id: "audit-order",
+        title: "Audit Order",
+        kind: "task",
+        outgoing: [
+          {
+            id: "audit-order-to-finish-route",
+            from: "audit-order",
+            to: "finish-route",
+          },
+        ],
+      },
+      {
+        id: "optional-notify",
+        title: "Optional Notify",
+        kind: "inclusive_gateway",
+        outgoing: [
+          {
+            id: "optional-notify-to-send-notification",
+            from: "optional-notify",
+            to: "send-notification",
+          },
+          {
+            id: "optional-notify-to-loyalty-note",
+            from: "optional-notify",
+            to: "loyalty-note",
+          },
+          {
+            id: "optional-notify-to-no-optional-notify",
+            from: "optional-notify",
+            to: "no-optional-notify",
+          },
+        ],
+      },
+      {
+        id: "finish-route",
+        title: "Finish Route",
+        kind: "exclusive_gateway",
+      },
+      {
+        id: "send-notification",
+        title: "Send Notification",
+        kind: "task",
+      },
+      {
+        id: "loyalty-note",
+        title: "Loyalty Note",
+        kind: "task",
+      },
+      {
+        id: "no-optional-notify",
+        title: "No Optional Notify",
+        kind: "kill",
+      },
+    ];
+
+    const positions = autoLayout(blocks);
+
+    expect(positions.get("audit-order")?.y).toBeLessThan(
+      positions.get("optional-notify")?.y ?? 0,
+    );
+    expect(positions.get("finish-route")?.y).toBeLessThan(
+      positions.get("send-notification")?.y ?? 0,
+    );
+    expect(positions.get("send-notification")?.y).toBeLessThan(
+      positions.get("loyalty-note")?.y ?? 0,
+    );
+    expect(positions.get("loyalty-note")?.y).toBeLessThan(
+      positions.get("no-optional-notify")?.y ?? 0,
+    );
   });
 });
 

@@ -36,8 +36,11 @@ import {
 import type { ModelerState } from "./modeler-state";
 
 import { FlowCanvas } from "./flow-canvas";
-import { layoutBlocks } from "./flow-layout";
-import { initialModelerDraftState, modelerDraftReducer } from "./modeler-state";
+import {
+  initialModelerDraftState,
+  modelerDraftReducer,
+  resolvedLayoutBlocks,
+} from "./modeler-state";
 
 type BrowserFileHandle = {
   getFile: () => Promise<File>;
@@ -112,11 +115,7 @@ export function ModelerPage() {
     save.mutate({
       flow: state.data?.definition.name,
       sourceHash: draft.baseHash,
-      blocks: layoutBlocks(draft.blocks).map((node) => ({
-        blockId: node.block.id,
-        x: node.x,
-        y: node.y,
-      })),
+      blocks: resolvedLayoutBlocks(draft.blocks),
       edges: draft.blocks.flatMap((block) =>
         (block.outgoing ?? []).map((edge) => ({
           edgeId: edge.id,
@@ -607,10 +606,11 @@ function formatRecentTime(value: string) {
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat("en-GB", {
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: false,
   }).format(date);
 }

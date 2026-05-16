@@ -21,6 +21,7 @@ import {
   businessKey,
   currentStep,
   describeRequestState,
+  displayWorkflowVersion,
   formatDateTime,
   isTerminalRequest,
   recentEvents,
@@ -180,9 +181,14 @@ export function RequestDetailsPanel(props: {
       <TechnicalDetails title="Technical Details">
         <div className="grid gap-3 md:grid-cols-2">
           <KV label="Request ID" value={request.requestId} />
-          <KV label="Workflow Commit" value={request.workflowCommitHash} />
+          <KV
+            label="Workflow Commit"
+            value={request.workflowCommitHash}
+            displayValue={request.workflowCommitHash}
+            shortValue={displayWorkflowVersion(request)}
+            expandable
+          />
           <KV label="Status" value={request.status} />
-          <KV label="Revision" value={String(request.revision)} />
         </div>
         {request.activeExecutions.length > 0 ? (
           <InfoCard title="Executions">

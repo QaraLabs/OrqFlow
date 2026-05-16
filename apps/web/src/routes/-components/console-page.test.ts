@@ -5,6 +5,8 @@ import type { Request, RuntimeSummary } from "./types";
 import {
   buildFlowTokens,
   buildWorkflowCommitOptions,
+  formatDateTime,
+  shortCommitHash,
   shouldLoadWorkflowCommit,
   workflowForSelectedCommit,
 } from "./operator-state";
@@ -199,5 +201,19 @@ describe("operator console helpers", () => {
         activeCommitHash: "new123456789",
       }),
     ).toBeUndefined();
+  });
+
+  it("shortens graph commit hashes with the graph prefix preserved", () => {
+    expect(
+      shortCommitHash(
+        "graph:21d8fa882e518ac8148fdacaaac6027b6dc6a6259b37e0604f4d9266526ba29a",
+      ),
+    ).toBe("graph:21d8fa88");
+  });
+
+  it("formats timestamps in en-GB 24-hour format", () => {
+    expect(formatDateTime("2026-05-08T13:04:05Z")).toMatch(
+      /^08\/05\/2026, \d{2}:\d{2}:\d{2}$/,
+    );
   });
 });

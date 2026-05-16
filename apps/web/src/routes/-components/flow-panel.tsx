@@ -26,8 +26,18 @@ import type { RequestCounts, RequestTab } from "./operator-state";
 import type { Request, WorkflowDoc } from "./types";
 
 import { FlowCanvas } from "./flow-canvas";
-import { Empty, RequestStateBadge } from "./operator-components";
-import { businessKey, currentStep, formatDateTime } from "./operator-state";
+import {
+  CopyableText,
+  Empty,
+  RequestStateBadge,
+  useVerticalResize,
+} from "./operator-components";
+import {
+  businessKey,
+  currentStep,
+  displayWorkflowVersion,
+  formatDateTime,
+} from "./operator-state";
 
 export function FlowPanel(props: {
   workflow?: WorkflowDoc;
@@ -53,7 +63,7 @@ export function FlowPanel(props: {
       {props.isWorkbenchOpen ? (
         <RequestWorkbench
           embedded
-          className="m-0 h-[16rem] shrink-0 border-t"
+          className="m-0 shrink-0 border-t"
           {...props.requestSidebar}
         />
       ) : (
@@ -99,6 +109,11 @@ function RequestWorkbench(props: RequestWorkbenchProps) {
     { id: "incidents", label: "Incidents" },
     { id: "history", label: "History" },
   ];
+  const { height, startResize } = useVerticalResize({
+    defaultHeight: 256,
+    minHeight: 192,
+    maxHeight: 720,
+  });
 
   return (
     <Card
@@ -108,8 +123,17 @@ function RequestWorkbench(props: RequestWorkbenchProps) {
           "rounded-none border-x-0 border-b-0 bg-transparent shadow-none",
         props.className,
       )}
+      style={{ height: `${height}px` }}
     >
       <div className="flex h-full flex-col">
+        <button
+          type="button"
+          aria-label="Resize process instances"
+          className="group relative block h-3 w-full shrink-0 cursor-row-resize border-b border-border/70 bg-muted/20"
+          onPointerDown={startResize}
+        >
+          <span className="absolute inset-x-0 top-1/2 mx-auto h-1 w-16 -translate-y-1/2 rounded-full bg-border transition-colors group-hover:bg-muted-foreground" />
+        </button>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2">
           <div className="flex min-w-0 items-center">
             <div className="min-w-0">
@@ -246,7 +270,6 @@ function RequestTable(props: {
               <TableHead>Start Time</TableHead>
               <TableHead>Updated</TableHead>
               <TableHead>Business Key</TableHead>
-              <TableHead className="text-right">Rev</TableHead>
               <TableHead className="text-right">Action</TableHead>
             </TableRow>
           </TableHeader>
@@ -263,9 +286,11 @@ function RequestTable(props: {
                   className="min-w-0 pr-4 font-mono text-xs font-medium text-primary"
                   translate="no"
                 >
-                  <span className="block max-w-[18rem] truncate">
-                    {request.requestId}
-                  </span>
+                  <CopyableText
+                    value={request.requestId}
+                    className="max-w-[18rem]"
+                    buttonClassName="w-full font-mono text-xs font-medium text-primary"
+                  />
                 </TableCell>
                 <TableCell
                   className="pr-4 text-muted-foreground"
@@ -276,7 +301,14 @@ function RequestTable(props: {
                   </span>
                 </TableCell>
                 <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
-                  {request.workflowCommitHash}
+                  <CopyableText
+                    value={request.workflowCommitHash}
+                    displayValue={request.workflowCommitHash}
+                    shortValue={displayWorkflowVersion(request)}
+                    expandable
+                    className="max-w-[18rem]"
+                    buttonClassName="w-full font-mono text-xs text-muted-foreground tabular-nums"
+                  />
                 </TableCell>
                 <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
                   {formatDateTime(request.createdAt)}
@@ -288,12 +320,11 @@ function RequestTable(props: {
                   className="pr-4 text-muted-foreground"
                   translate="no"
                 >
-                  <span className="block max-w-[12rem] truncate">
-                    {businessKey(request)}
-                  </span>
-                </TableCell>
-                <TableCell className="text-right font-mono text-xs text-muted-foreground tabular-nums">
-                  {request.revision}
+                  <CopyableText
+                    value={businessKey(request)}
+                    className="max-w-[12rem]"
+                    buttonClassName="w-full"
+                  />
                 </TableCell>
                 <TableCell className="text-right">
                   <Button

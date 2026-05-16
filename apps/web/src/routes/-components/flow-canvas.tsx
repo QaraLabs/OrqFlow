@@ -147,6 +147,21 @@ export function FlowCanvas(props: {
     Record<string, DragPosition | undefined>
   >({});
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const blockStructureKey = useMemo(
+    () =>
+      props.blocks
+        .map((block) =>
+          [
+            block.id,
+            block.kind,
+            (block.outgoing ?? [])
+              .map((edge) => `${edge.id}:${edge.to}`)
+              .join(","),
+          ].join("|"),
+        )
+        .join("::"),
+    [props.blocks],
+  );
   const tokensByBlock = useMemo(
     () => groupTokensByBlock(props.tokens ?? []),
     [props.tokens],
@@ -305,11 +320,15 @@ export function FlowCanvas(props: {
   }, [baseCanvasNodes]);
 
   useEffect(() => {
-    if (mode !== "modeler") {
+    if (!instance || baseCanvasNodes.length === 0) {
       return;
     }
-    instance?.setNodes(nodes);
-  }, [instance, mode, nodes]);
+    void instance.fitView({
+      padding: FIT_VIEW_PADDING,
+      minZoom: FIT_VIEW_MIN_ZOOM,
+      duration: FIT_VIEW_DURATION_MS,
+    });
+  }, [baseCanvasNodes.length, blockStructureKey, instance]);
 
   return (
     <section
@@ -340,11 +359,6 @@ export function FlowCanvas(props: {
         edgeTypes={flowTypes.edgeTypes}
         minZoom={MIN_ZOOM}
         maxZoom={MAX_ZOOM}
-        fitView
-        fitViewOptions={{
-          padding: FIT_VIEW_PADDING,
-          minZoom: FIT_VIEW_MIN_ZOOM,
-        }}
         zoomOnPinch
         zoomOnScroll
         panOnScroll={false}
@@ -385,15 +399,7 @@ export function FlowCanvas(props: {
           position={mode === "modeler" ? "bottom-left" : "top-left"}
           className="flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur"
         >
-          <span className="size-2.5 rounded-full bg-primary shadow-[0_0_0_4px_hsl(var(--primary)/0.14)]" />
-          <span>
-            {mode === "modeler" ? "Layout Modeler" : "Live Token Map"}
-          </span>
-          {mode === "readonly" ? (
-            <span className="font-mono text-muted-foreground tabular-nums">
-              {(props.tokens ?? []).length} tokens
-            </span>
-          ) : null}
+          {mode === "modeler" ? <span>Layout Modeler</span> : null}
           <span className="text-muted-foreground">
             {Math.round(zoom * ZOOM_PERCENT)}%
           </span>

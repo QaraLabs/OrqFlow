@@ -123,10 +123,15 @@ export function autoLayout(blocks: WorkflowBlock[]) {
     return positions;
   }
   const byId = new Map(blocks.map((block) => [block.id, block]));
+  const originalIndex = new Map(
+    blocks.map((block, index) => [block.id, index] as const),
+  );
   const layerById = new Map<string, number>();
+  const orderById = new Map<string, number>();
   const start = blocks.find((block) => block.id === "start") ?? blocks[0];
   const queue: WorkflowBlock[] = [start];
   layerById.set(start.id, 0);
+  orderById.set(start.id, 0);
   for (const block of queue) {
     const layer = layerById.get(block.id) ?? 0;
     for (const outgoing of block.outgoing ?? []) {
@@ -143,14 +148,39 @@ export function autoLayout(blocks: WorkflowBlock[]) {
       layerById.set(block.id, layerById.size);
     }
   }
+  const incomingById = buildIncomingEdges(blocks, layerById, byId);
   const layers = new Map<number, WorkflowBlock[]>();
   for (const block of blocks) {
     const layer = layerById.get(block.id) ?? 0;
     layers.set(layer, [...(layers.get(layer) ?? []), block]);
   }
-  for (const [layer, items] of layers) {
+  const sortedLayers = [...layers.entries()].sort((a, b) => a[0] - b[0]);
+  for (const [layer, items] of sortedLayers) {
+    const orderedItems =
+      layer === 0
+        ? items
+        : [...items].sort((left, right) => {
+            const leftScore = autoLayoutOrderScore(
+              left,
+              incomingById,
+              orderById,
+              originalIndex,
+            );
+            const rightScore = autoLayoutOrderScore(
+              right,
+              incomingById,
+              orderById,
+              originalIndex,
+            );
+            return (
+              leftScore - rightScore ||
+              (originalIndex.get(left.id) ?? 0) -
+                (originalIndex.get(right.id) ?? 0)
+            );
+          });
     const offset = ((items.length - COUNT_INCREMENT) * Y_GAP) / HALF;
-    items.forEach((block, index) => {
+    orderedItems.forEach((block, index) => {
+      orderById.set(block.id, index);
       positions.set(block.id, {
         x: AUTO_LAYOUT_ORIGIN.x + layer * X_GAP,
         y: AUTO_LAYOUT_ORIGIN.y + index * Y_GAP - offset,
@@ -158,6 +188,62 @@ export function autoLayout(blocks: WorkflowBlock[]) {
     });
   }
   return positions;
+}
+
+function buildIncomingEdges(
+  blocks: WorkflowBlock[],
+  layerById: Map<string, number>,
+  byId: Map<string, WorkflowBlock>,
+) {
+  const incomingById = new Map<
+    string,
+    { from: string; fromLayer: number; outgoingIndex: number; total: number }[]
+  >();
+  for (const block of blocks) {
+    const fromLayer = layerById.get(block.id) ?? 0;
+    const outgoing = block.outgoing ?? [];
+    outgoing.forEach((edge, outgoingIndex) => {
+      const target = byId.get(edge.to);
+      if (!target) {
+        return;
+      }
+      const targetLayer = layerById.get(target.id) ?? 0;
+      if (targetLayer <= fromLayer) {
+        return;
+      }
+      incomingById.set(target.id, [
+        ...(incomingById.get(target.id) ?? []),
+        {
+          from: block.id,
+          fromLayer,
+          outgoingIndex,
+          total: outgoing.length,
+        },
+      ]);
+    });
+  }
+  return incomingById;
+}
+
+function autoLayoutOrderScore(
+  block: WorkflowBlock,
+  incomingById: Map<
+    string,
+    { from: string; fromLayer: number; outgoingIndex: number; total: number }[]
+  >,
+  orderById: Map<string, number>,
+  originalIndex: Map<string, number>,
+) {
+  const incoming = incomingById.get(block.id) ?? [];
+  if (incoming.length === 0) {
+    return originalIndex.get(block.id) ?? 0;
+  }
+  const totalScore = incoming.reduce((sum, edge) => {
+    const parentOrder = orderById.get(edge.from) ?? 0;
+    const branchOffset = (edge.outgoingIndex - (edge.total - 1) / HALF) * 0.5;
+    return sum + parentOrder + branchOffset;
+  }, 0);
+  return totalScore / incoming.length;
 }
 
 export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
@@ -678,10 +764,13 @@ function gatewaySideToward(
     const sourceCenter = centerOf(source);
     const targetCenter = centerOf(target);
     const verticalTolerance = Math.max(source.height, target.height) / 3;
-    if (targetCenter.y < sourceCenter.y - verticalTolerance) {
+    if (index === 0 && targetCenter.y < sourceCenter.y - verticalTolerance) {
       return "top";
     }
-    if (targetCenter.y > sourceCenter.y + verticalTolerance) {
+    if (
+      index === total - COUNT_INCREMENT &&
+      targetCenter.y > sourceCenter.y + verticalTolerance
+    ) {
       return "bottom";
     }
     if (index === 0) {
@@ -690,6 +779,7 @@ function gatewaySideToward(
     if (index === total - COUNT_INCREMENT) {
       return "bottom";
     }
+    return horizontalSideToward(source, target);
   }
   return sideToward(source, target);
 }
@@ -703,6 +793,10 @@ function sideToward(from: CanvasNode, to: CanvasNode): PortSide {
     return dx >= 0 ? "right" : "left";
   }
   return dy >= 0 ? "bottom" : "top";
+}
+
+function horizontalSideToward(from: CanvasNode, to: CanvasNode): PortSide {
+  return centerOf(to).x >= centerOf(from).x ? "right" : "left";
 }
 
 function portOnSide(node: CanvasNode, side: string, offset: number): Port {

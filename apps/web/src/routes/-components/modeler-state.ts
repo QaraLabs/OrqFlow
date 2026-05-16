@@ -1,6 +1,6 @@
 import type { ValidationIssue, WorkflowBlock, WorkflowDoc } from "./types";
 
-import { autoLayout, snap } from "./flow-layout";
+import { layoutBlocks, snap } from "./flow-layout";
 
 export type ModelerState = {
   workflowPath: string;
@@ -99,7 +99,7 @@ export function modelerDraftReducer(
     case "begin-local-edit":
       return { ...current, dirty: true };
     case "auto-layout": {
-      const positions = autoLayout(current.blocks);
+      const positions = canonicalLayoutPositions(current.blocks);
       return pushBlockEdit(current, {
         ...current,
         blocks: current.blocks.map((block) => {
@@ -218,5 +218,52 @@ function pushBlockEdit(
 }
 
 function blocksChanged(a: WorkflowBlock[], b: WorkflowBlock[]) {
-  return JSON.stringify(a) !== JSON.stringify(b);
+  return (
+    JSON.stringify(normalizeBlocks(a)) !== JSON.stringify(normalizeBlocks(b))
+  );
+}
+
+function normalizeBlocks(blocks: WorkflowBlock[]) {
+  const canonicalPositions = canonicalLayoutPositions(blocks);
+  return blocks.map((block) => {
+    const canonicalPosition = canonicalPositions.get(block.id);
+    const normalizedLayout =
+      block.layout &&
+      canonicalPosition &&
+      block.layout.x === canonicalPosition.x &&
+      block.layout.y === canonicalPosition.y
+        ? undefined
+        : block.layout;
+    const normalizedOutgoing = block.outgoing?.map((edge) => ({
+      ...edge,
+      annotation: edge.annotation?.trim() || undefined,
+    }));
+    return {
+      ...block,
+      layout: normalizedLayout,
+      outgoing: normalizedOutgoing,
+    };
+  });
+}
+
+export function canonicalLayoutPositions(blocks: WorkflowBlock[]) {
+  return new Map(
+    layoutBlocks(
+      blocks.map((block) => ({
+        ...block,
+        layout: undefined,
+      })),
+    ).map(
+      (node) => [node.block.id, { x: snap(node.x), y: snap(node.y) }] as const,
+    ),
+  );
+}
+
+export function resolvedLayoutBlocks(blocks: WorkflowBlock[]) {
+  const canonicalPositions = canonicalLayoutPositions(blocks);
+  return blocks.map((block) => ({
+    blockId: block.id,
+    x: block.layout?.x ?? canonicalPositions.get(block.id)?.x ?? 0,
+    y: block.layout?.y ?? canonicalPositions.get(block.id)?.y ?? 0,
+  }));
 }

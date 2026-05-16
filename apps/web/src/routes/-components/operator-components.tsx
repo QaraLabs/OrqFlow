@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 
+import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -156,13 +159,164 @@ export function TechnicalDetails(props: {
   );
 }
 
-export function KV(props: { label: string; value: string }) {
+export function CopyableText(props: {
+  value: string;
+  displayValue?: string;
+  shortValue?: string;
+  expandable?: boolean;
+  className?: string;
+  buttonClassName?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  const canExpand =
+    props.expandable &&
+    Boolean(props.shortValue) &&
+    props.shortValue !== props.displayValue &&
+    props.shortValue !== props.value;
+  const displayValue = props.displayValue ?? props.value;
+  const visibleValue = expanded || !canExpand ? displayValue : props.shortValue;
+
+  useEffect(() => {
+    if (!copied) {
+      return;
+    }
+    const timeoutId = window.setTimeout(() => setCopied(false), 1200);
+    return () => window.clearTimeout(timeoutId);
+  }, [copied]);
+
+  async function copyValue() {
+    if (!props.value) {
+      return;
+    }
+    await navigator.clipboard.writeText(props.value);
+    setCopied(true);
+  }
+
+  return (
+    <div className={cn("flex min-w-0 items-center gap-1.5", props.className)}>
+      <button
+        type="button"
+        className={cn(
+          "min-w-0 cursor-copy text-left transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
+          props.buttonClassName,
+        )}
+        title="Click to copy"
+        onClick={() => {
+          void copyValue();
+        }}
+      >
+        <span className="block truncate" translate="no">
+          {visibleValue}
+        </span>
+      </button>
+      {canExpand ? (
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="h-6 w-6 shrink-0"
+          aria-label={expanded ? "Collapse value" : "Expand value"}
+          title={expanded ? "Collapse value" : "Expand value"}
+          onClick={() => setExpanded((current) => !current)}
+        >
+          {expanded ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className="h-6 w-6 shrink-0"
+        aria-label="Copy value"
+        title={copied ? "Copied" : "Copy value"}
+        onClick={() => {
+          void copyValue();
+        }}
+      >
+        {copied ? (
+          <Check className="h-3.5 w-3.5" />
+        ) : (
+          <Copy className="h-3.5 w-3.5" />
+        )}
+      </Button>
+    </div>
+  );
+}
+
+export function useVerticalResize(input: {
+  defaultHeight: number;
+  minHeight: number;
+  maxHeight: number;
+}) {
+  const [height, setHeight] = useState(input.defaultHeight);
+  const resizeState = useRef<{ startY: number; startHeight: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    function handlePointerMove(event: PointerEvent) {
+      if (!resizeState.current) {
+        return;
+      }
+      const deltaY = resizeState.current.startY - event.clientY;
+      const nextHeight = resizeState.current.startHeight + deltaY;
+      setHeight(
+        Math.min(input.maxHeight, Math.max(input.minHeight, nextHeight)),
+      );
+    }
+
+    function handlePointerUp() {
+      resizeState.current = null;
+    }
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, [input.maxHeight, input.minHeight]);
+
+  function startResize(event: React.PointerEvent<HTMLElement>) {
+    resizeState.current = {
+      startY: event.clientY,
+      startHeight: height,
+    };
+  }
+
+  return {
+    height,
+    startResize,
+  };
+}
+
+export function KV(props: {
+  label: string;
+  value: string;
+  displayValue?: string;
+  shortValue?: string;
+  expandable?: boolean;
+  description?: string;
+}) {
   return (
     <div className="min-w-0 rounded-md bg-muted/25 p-3 text-xs">
-      <div className="text-muted-foreground">{props.label}</div>
-      <div className="mt-1 text-sm break-all text-foreground" translate="no">
-        {props.value}
+      <div className="text-muted-foreground" title={props.description}>
+        {props.label}
       </div>
+      <CopyableText
+        value={props.value}
+        displayValue={props.displayValue}
+        shortValue={props.shortValue}
+        expandable={props.expandable}
+        className="mt-1"
+        buttonClassName="text-sm break-all text-foreground"
+      />
     </div>
   );
 }

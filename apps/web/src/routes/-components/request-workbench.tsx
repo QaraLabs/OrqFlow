@@ -6,7 +6,12 @@ import { cn } from "@/lib/utils";
 import type { RequestCounts, RequestTab } from "./operator-state";
 import type { Request } from "./types";
 
-import { Empty, RequestStateBadge } from "./operator-components";
+import {
+  CopyableText,
+  Empty,
+  RequestStateBadge,
+  useVerticalResize,
+} from "./operator-components";
 import {
   businessKey,
   currentStep,
@@ -107,10 +112,26 @@ export function RequestWorkbench(props: {
     { id: "incidents", label: "Incidents" },
     { id: "history", label: "History" },
   ];
+  const { height, startResize } = useVerticalResize({
+    defaultHeight: 420,
+    minHeight: 280,
+    maxHeight: 820,
+  });
 
   return (
-    <Card className="mx-3 mb-3 h-[43vh] min-h-[22rem] overflow-hidden rounded-lg border-border bg-card/95 text-card-foreground shadow-lg shadow-background/10 backdrop-blur">
+    <Card
+      className="mx-3 mb-3 overflow-hidden rounded-lg border-border bg-card/95 text-card-foreground shadow-lg shadow-background/10 backdrop-blur"
+      style={{ height: `${height}px` }}
+    >
       <div className="flex h-full flex-col">
+        <button
+          type="button"
+          aria-label="Resize process instances"
+          className="group relative block h-3 w-full shrink-0 cursor-row-resize border-b border-border/70 bg-muted/20"
+          onPointerDown={startResize}
+        >
+          <span className="absolute inset-x-0 top-1/2 mx-auto h-1 w-16 -translate-y-1/2 rounded-full bg-border transition-colors group-hover:bg-muted-foreground" />
+        </button>
         <div className="border-b border-border px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
@@ -245,9 +266,6 @@ function RequestTable(props: {
               Business Key
             </th>
             <th className="border-b border-border py-3 text-right font-semibold">
-              Rev
-            </th>
-            <th className="border-b border-border py-3 text-right font-semibold">
               Action
             </th>
           </tr>
@@ -265,9 +283,11 @@ function RequestTable(props: {
                 className="min-w-0 border-b border-border py-3 pr-4 font-mono text-xs font-medium text-primary"
                 translate="no"
               >
-                <span className="block max-w-[18rem] truncate">
-                  {request.requestId}
-                </span>
+                <CopyableText
+                  value={request.requestId}
+                  className="max-w-[18rem]"
+                  buttonClassName="w-full font-mono text-xs font-medium text-primary"
+                />
               </td>
               <td
                 className="border-b border-border py-3 pr-4 text-muted-foreground"
@@ -278,7 +298,14 @@ function RequestTable(props: {
                 </span>
               </td>
               <td className="border-b border-border py-3 pr-4 font-mono text-xs text-muted-foreground tabular-nums">
-                {displayWorkflowVersion(request)}
+                <CopyableText
+                  value={request.workflowCommitHash}
+                  displayValue={request.workflowCommitHash}
+                  shortValue={displayWorkflowVersion(request)}
+                  expandable
+                  className="max-w-[18rem]"
+                  buttonClassName="w-full font-mono text-xs text-muted-foreground tabular-nums"
+                />
               </td>
               <td className="border-b border-border py-3 pr-4 font-mono text-xs text-muted-foreground tabular-nums">
                 {formatDateTime(request.createdAt)}
@@ -290,12 +317,11 @@ function RequestTable(props: {
                 className="border-b border-border py-3 pr-4 text-muted-foreground"
                 translate="no"
               >
-                <span className="block max-w-[12rem] truncate">
-                  {businessKey(request)}
-                </span>
-              </td>
-              <td className="border-b border-border py-3 text-right font-mono text-xs text-muted-foreground tabular-nums">
-                {request.revision}
+                <CopyableText
+                  value={businessKey(request)}
+                  className="max-w-[12rem]"
+                  buttonClassName="w-full"
+                />
               </td>
               <td className="border-b border-border py-3 text-right">
                 <Button

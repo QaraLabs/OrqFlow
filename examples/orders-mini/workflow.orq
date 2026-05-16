@@ -201,23 +201,23 @@ flow CreateOrderFlow {
 layout CreateOrderFlow {
   block start at 132,132
   block validate-v2 at 660,132
-  block price at 1202,132
-  block reprice-loop at 1744,132
-  block route-order at 2250,132
-  block approval-timer at 2778,-132
-  block approval-v2 at 3306,0
-  block auto-approve at 2778,132
-  block skip-notify at 2778,380
-  block review-note at 3848,264
-  block post-review-fanout at 4390,132
-  block audit-order at 4918,0
-  block optional-notify at 4918,248
-  block send-notification at 5446,-264
-  block loyalty-note at 5446,-16
-  block no-optional-notify at 5446,232
-  block notification-done at 6010,-264
-  block loyalty-done at 5988,0
-  block finish-route at 5460,528
-  block impossible at 5966,264
-  block done at 5966,528
+  block price at 1188,132
+  block reprice-loop at 1738,132
+  block route-order at 2244,132
+  block approval-timer at 2772,-132
+  block approval-v2 at 3300,0
+  block auto-approve at 2772,242
+  block skip-notify at 2772,506
+  block review-note at 3828,264
+  block post-review-fanout at 4378,132
+  block audit-order at 4906,0
+  block optional-notify at 4906,506
+  block send-notification at 5412,242
+  block loyalty-note at 5412,616
+  block no-optional-notify at 5412,1012
+  block notification-done at 5962,506
+  block loyalty-done at 5962,902
+  block finish-route at 5434,-264
+  block impossible at 5962,0
+  block done at 5962,-264
 }
