@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
 
@@ -23,7 +24,7 @@ func TestDeploymentRequestFromLocal(t *testing.T) {
 	}
 	t.Setenv("USER", "deploy-user")
 
-	request, err := deploymentRequestFromLocal(context.Background(), []string{workflowPath})
+	request, err := deploymentRequestFromLocal(context.Background(), []string{workflowPath}, "deploy-user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestDeploymentRequestFromLocal(t *testing.T) {
 		t.Fatalf("unexpected local label %q", got)
 	}
 
-	if _, err := deploymentRequestFromLocal(context.Background(), []string{filepath.Join(dir, "workflow.txt")}); err == nil {
+	if _, err := deploymentRequestFromLocal(context.Background(), []string{filepath.Join(dir, "workflow.txt")}, "deploy-user"); err == nil {
 		t.Fatal("expected non-.orq local deployment to fail")
 	}
 }
@@ -56,7 +57,7 @@ func TestDeploymentRequestFromLocalDiscoversWorkflowFromSubdirectory(t *testing.
 	runGit(t, dir, "commit", "-m", "add workflow")
 	chdir(t, filepath.Join(dir, "examples"))
 
-	request, err := deploymentRequestFromLocal(context.Background(), nil)
+	request, err := deploymentRequestFromLocal(context.Background(), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,12 @@ func TestDeploymentRequestFromGitUsesCommittedWorkflow(t *testing.T) {
 	t.Setenv("GITHUB_RUN_ID", "run-1")
 	t.Setenv("GITHUB_JOB", "deploy")
 
-	request, err := deploymentRequestFromGit(context.Background(), []string{"workflow.orq"}, "origin", "https://github.com/QaraLabs/OrqFlow.git")
+	request, err := deploymentRequestFromGit(context.Background(), []string{"workflow.orq"}, deployContext{
+		RemoteName:   "origin",
+		SourceRemote: "https://github.com/QaraLabs/OrqFlow.git",
+		Branch:       "feature/deploy",
+		CI:           workflow.DeploymentCI{Provider: "github-actions", RunID: "run-1", Job: "deploy"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +171,7 @@ func TestDeployCommandPostsLocalWorkflow(t *testing.T) {
 	}
 }
 
-func TestDeploymentCIAndActorHelpers(t *testing.T) {
+func TestLoadDeployConfigUsesCIAndActorEnvironment(t *testing.T) {
 	t.Setenv("GITHUB_ACTIONS", "true")
 	t.Setenv("GITHUB_RUN_ID", "123")
 	t.Setenv("GITHUB_JOB", "test")
@@ -174,20 +180,21 @@ func TestDeploymentCIAndActorHelpers(t *testing.T) {
 	t.Setenv("GITHUB_HEAD_REF", "feature/test")
 	t.Setenv("GITHUB_ACTOR", "romanv")
 
-	if got := ciBranch(); got != "feature/test" {
-		t.Fatalf("unexpected ci branch %q", got)
+	cfg, err := config.LoadDeploy()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := ciMetadata(); got.Provider != "github-actions" || got.RunID != "123" || got.Job != "test" || !strings.Contains(got.RunURL, "/actions/runs/123") {
-		t.Fatalf("unexpected github ci metadata: %+v", got)
+	if cfg.Branch != "feature/test" {
+		t.Fatalf("unexpected ci branch %q", cfg.Branch)
 	}
-	if got := deployActor(); got != "romanv" {
-		t.Fatalf("unexpected deploy actor %q", got)
+	if cfg.CIProvider != "github-actions" || cfg.CIRunID != "123" || cfg.CIJob != "test" || !strings.Contains(cfg.CIRunURL, "/actions/runs/123") {
+		t.Fatalf("unexpected github ci metadata: %+v", cfg)
+	}
+	if cfg.Actor != "romanv" {
+		t.Fatalf("unexpected deploy actor %q", cfg.Actor)
 	}
 	if got := workflow.ShortCommit(workflow.SourcePrefixGraph + "1234567890abcdef"); got != workflow.SourcePrefixGraph+"12345678" {
 		t.Fatalf("unexpected graph short commit %q", got)
-	}
-	if got := firstNonEmpty("", "fallback", "later"); got != "fallback" {
-		t.Fatalf("unexpected first non-empty %q", got)
 	}
 }
 

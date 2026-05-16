@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/app"
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/spf13/cobra"
 )
 
@@ -392,14 +393,14 @@ func TestCommandErrorPaths(t *testing.T) {
 	serveCmd := newServeCommand()
 	serveCmd.SilenceUsage = true
 	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "bad")
-	if err := serveCmd.Execute(); err == nil || !strings.Contains(err.Error(), "ORQFLOW_RUNTIME_INTERVAL") {
+	if err := serveCmd.Execute(); err == nil || !strings.Contains(err.Error(), "RuntimeInterval") {
 		t.Fatalf("expected serve config error, got %v", err)
 	}
 }
 
 func TestWaitForRuntimeRetriesUntilBuildSucceeds(t *testing.T) {
 	attempts := 0
-	runtime, err := waitForRuntime(context.Background(), func(context.Context) (*app.Runtime, error) {
+	runtime, err := waitForRuntime(context.Background(), config.RuntimeConfig{}, func(context.Context, config.RuntimeConfig) (*app.Runtime, error) {
 		attempts++
 		if attempts < 3 {
 			return nil, errors.New("database is not ready")

@@ -19,7 +19,7 @@ import (
 )
 
 type Runtime struct {
-	Config     config.Config
+	Config     config.RuntimeConfig
 	Logger     *slog.Logger
 	LogBuffer  *system.LogBuffer
 	Store      *database.Store
@@ -32,11 +32,7 @@ const (
 	shutdownTimeout   = 5 * time.Second
 )
 
-func Build(ctx context.Context) (*Runtime, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, err
-	}
+func Build(ctx context.Context, cfg config.RuntimeConfig) (*Runtime, error) {
 	logBuffer := system.NewLogBuffer(logBufferCapacity)
 	logger := slog.New(system.NewBufferHandler(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: parseLogLevel(cfg.LogLevel)}), logBuffer))
 	store, err := database.Open(ctx, cfg)

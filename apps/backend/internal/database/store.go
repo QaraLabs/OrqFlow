@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/samber/lo"
 )
 
 type Store struct {
@@ -27,7 +28,7 @@ type Store struct {
 	queries *dbgen.Queries
 }
 
-func Open(ctx context.Context, cfg config.Config) (*Store, error) {
+func Open(ctx context.Context, cfg config.RuntimeConfig) (*Store, error) {
 	poolCfg, err := pgxpool.ParseConfig(cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
@@ -153,15 +154,9 @@ func (s *Store) ListRequests(ctx context.Context, includeCompleted bool) ([]work
 	if err != nil {
 		return nil, err
 	}
-	requests := make([]workflow.Request, 0, len(rows))
-	for _, row := range rows {
-		request, err := decodeRequest(row)
-		if err != nil {
-			return nil, err
-		}
-		requests = append(requests, request)
-	}
-	return requests, nil
+	return lo.MapErr(rows, func(row dbgen.Request, _ int) (workflow.Request, error) {
+		return decodeRequest(row)
+	})
 }
 
 func (s *Store) ListDeployments(ctx context.Context, limit int) ([]workflow.WorkflowDeploymentSummary, error) {
@@ -172,15 +167,9 @@ func (s *Store) ListDeployments(ctx context.Context, limit int) ([]workflow.Work
 	if err != nil {
 		return nil, err
 	}
-	items := make([]workflow.WorkflowDeploymentSummary, 0, len(rows))
-	for _, row := range rows {
-		item, err := decodeDeploymentSummary(row)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, nil
+	return lo.MapErr(rows, func(row dbgen.WorkflowDeployment, _ int) (workflow.WorkflowDeploymentSummary, error) {
+		return decodeDeploymentSummary(row)
+	})
 }
 
 func (s *Store) GetRequest(ctx context.Context, requestID string) (workflow.Request, error) {
@@ -716,8 +705,8 @@ func decodeDeploymentSummary(row dbgen.WorkflowDeployment) (workflow.WorkflowDep
 			return workflow.WorkflowDeploymentSummary{}, fmt.Errorf("decode workflow deployment source: %w", err)
 		}
 	}
-	commitHash := firstNonEmpty(row.SnapshotCommitHash, row.CommitHash, source.CommitHash)
-	shortCommitHash := firstNonEmpty(source.ShortCommitHash, workflow.ShortCommit(commitHash))
+	commitHash := lo.CoalesceOrEmpty(row.SnapshotCommitHash, row.CommitHash, source.CommitHash)
+	shortCommitHash := lo.CoalesceOrEmpty(source.ShortCommitHash, workflow.ShortCommit(commitHash))
 	return workflow.WorkflowDeploymentSummary{
 		DeploymentID:       row.DeploymentID,
 		Status:             workflow.WorkflowDeploymentStatus(row.Status),
@@ -732,7 +721,7 @@ func decodeDeploymentSummary(row dbgen.WorkflowDeployment) (workflow.WorkflowDep
 }
 
 func deploymentSourceRef(source workflow.DeploymentSource, workflowPath string) string {
-	path := firstNonEmpty(source.Path, workflowPath)
+	path := lo.CoalesceOrEmpty(source.Path, workflowPath)
 	switch source.Type {
 	case "local":
 		return workflow.SourcePrefixLocal + path
@@ -742,15 +731,6 @@ func deploymentSourceRef(source workflow.DeploymentSource, workflowPath string) 
 		}
 	}
 	return path
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func decodeWorkflowExecution(row dbgen.WorkflowExecution) workflow.WorkflowExecution {

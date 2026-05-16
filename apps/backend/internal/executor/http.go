@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/samber/lo"
 )
 
 type HTTPServiceExecutor struct {
@@ -24,12 +25,10 @@ func NewHTTPServiceExecutor(baseURL string) HTTPServiceExecutor {
 }
 
 func NewHTTPServiceExecutorWithBackends(backends map[string]string) HTTPServiceExecutor {
-	normalized := make(map[string]string, len(backends))
-	for name, url := range backends {
-		normalized[name] = strings.TrimRight(url, "/")
-	}
 	return HTTPServiceExecutor{
-		backends: normalized,
+		backends: lo.MapEntries(backends, func(name, url string) (string, string) {
+			return name, strings.TrimRight(url, "/")
+		}),
 		httpClient: &http.Client{
 			Timeout: 15 * time.Second,
 		},
@@ -94,11 +93,7 @@ func (e HTTPServiceExecutor) Execute(ctx context.Context, _ workflow.WorkflowSna
 }
 
 func (e HTTPServiceExecutor) Topics(definition workflow.WorkflowDefinition) []string {
-	topics := make([]string, 0)
-	for _, block := range definition.Blocks {
-		if block.Kind == workflow.BlockKindService {
-			topics = append(topics, block.Topic)
-		}
-	}
-	return topics
+	return lo.FilterMap(definition.Blocks, func(block workflow.BlockSpec, _ int) (string, bool) {
+		return block.Topic, block.Kind == workflow.BlockKindService
+	})
 }

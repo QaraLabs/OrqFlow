@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,9 +32,7 @@ func (b *LogBuffer) Append(level, message string) {
 func (b *LogBuffer) Entries() []workflow.LogEntry {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	items := make([]workflow.LogEntry, len(b.entries))
-	copy(items, b.entries)
-	return items
+	return slices.Clone(b.entries)
 }
 
 type BufferHandler struct {

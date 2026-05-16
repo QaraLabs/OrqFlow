@@ -60,7 +60,11 @@ func newValidateCommand() *cobra.Command {
 				fmt.Println("payload is valid")
 			}
 			if runtimeEnv {
-				if err := validateRuntimeEnvironment(resolvedWorkflowPath); err != nil {
+				cfg, err := config.LoadRuntime()
+				if err != nil {
+					return err
+				}
+				if err := validateRuntimeEnvironment(cfg, resolvedWorkflowPath); err != nil {
 					return err
 				}
 				fmt.Println("runtime environment is valid")
@@ -89,11 +93,7 @@ func resolveWorkflowPathArg(cmd *cobra.Command, args []string, flagValue string,
 	return defaultValue, nil
 }
 
-func validateRuntimeEnvironment(workflowPath string) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
+func validateRuntimeEnvironment(cfg config.RuntimeConfig, workflowPath string) error {
 	doc, _, err := orqcontract.ResolveFile(workflowPath)
 	if err != nil {
 		return err

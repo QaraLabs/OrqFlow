@@ -1,18 +1,18 @@
-// Package config loads backend runtime configuration.
+// Package config loads backend and CLI configuration.
 package config
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
 )
 
-type Config struct {
+type RuntimeConfig struct {
 	HTTPAddr                      string
 	BackendURL                    string
 	Backends                      map[string]string
@@ -32,88 +32,72 @@ type Config struct {
 	OperatorCreateRequestsEnabled bool
 }
 
-func Load() (Config, error) {
+type runtimeEnvConfig struct {
+	HTTPAddr                      string        `env:"ORQFLOW_HTTP_ADDR,notEmpty" envDefault:":17400"`
+	BackendURL                    string        `env:"ORQFLOW_BACKEND_URL,notEmpty" envDefault:"http://127.0.0.1:18080"`
+	BackendsRaw                   string        `env:"ORQFLOW_BACKENDS"`
+	DatabaseURL                   string        `env:"ORQFLOW_DATABASE_URL,notEmpty" envDefault:"postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"`
+	DeployToken                   string        `env:"ORQFLOW_DEPLOY_TOKEN"`
+	LogLevel                      string        `env:"ORQFLOW_LOG_LEVEL" envDefault:"info"`
+	Role                          string        `env:"ORQFLOW_ROLE,notEmpty" envDefault:"all"`
+	RuntimeInterval               time.Duration `env:"ORQFLOW_RUNTIME_INTERVAL" envDefault:"100ms"`
+	WorkerID                      string        `env:"ORQFLOW_WORKER_ID"`
+	WorkerBatchSize               int           `env:"ORQFLOW_WORKER_BATCH_SIZE" envDefault:"32"`
+	WorkerConcurrency             int           `env:"ORQFLOW_WORKER_CONCURRENCY" envDefault:"4"`
+	WorkerLeaseTTL                time.Duration `env:"ORQFLOW_WORKER_LEASE_TTL" envDefault:"30s"`
+	WorkerIdlePollInterval        time.Duration `env:"ORQFLOW_WORKER_IDLE_POLL_INTERVAL" envDefault:"500ms"`
+	WorkerBusyPollInterval        time.Duration `env:"ORQFLOW_WORKER_BUSY_POLL_INTERVAL" envDefault:"100ms"`
+	DBMaxConns                    int32         `env:"ORQFLOW_DB_MAX_CONNS" envDefault:"0"`
+	OperatorCreateRequestsEnabled bool          `env:"ORQFLOW_OPERATOR_CREATE_REQUESTS" envDefault:"false"`
+}
+
+func LoadRuntime() (RuntimeConfig, error) {
 	_ = godotenv.Load()
 
 	root, err := os.Getwd()
 	if err != nil {
-		return Config{}, fmt.Errorf("get working directory: %w", err)
+		return RuntimeConfig{}, fmt.Errorf("get working directory: %w", err)
 	}
 
-	runtimeInterval, err := time.ParseDuration(getenv("ORQFLOW_RUNTIME_INTERVAL", "100ms"))
+	raw, err := env.ParseAs[runtimeEnvConfig]()
 	if err != nil {
-		return Config{}, fmt.Errorf("parse ORQFLOW_RUNTIME_INTERVAL: %w", err)
+		return RuntimeConfig{}, err
 	}
-	workerLeaseTTL, err := time.ParseDuration(getenv("ORQFLOW_WORKER_LEASE_TTL", "30s"))
+	backends, err := parseBackends(raw.BackendURL, raw.BackendsRaw)
 	if err != nil {
-		return Config{}, fmt.Errorf("parse ORQFLOW_WORKER_LEASE_TTL: %w", err)
-	}
-	workerIdlePollInterval, err := time.ParseDuration(getenv("ORQFLOW_WORKER_IDLE_POLL_INTERVAL", "500ms"))
-	if err != nil {
-		return Config{}, fmt.Errorf("parse ORQFLOW_WORKER_IDLE_POLL_INTERVAL: %w", err)
-	}
-	workerBusyPollInterval, err := time.ParseDuration(getenv("ORQFLOW_WORKER_BUSY_POLL_INTERVAL", runtimeInterval.String()))
-	if err != nil {
-		return Config{}, fmt.Errorf("parse ORQFLOW_WORKER_BUSY_POLL_INTERVAL: %w", err)
-	}
-	workerBatchSize, err := getenvInt("ORQFLOW_WORKER_BATCH_SIZE", 32)
-	if err != nil {
-		return Config{}, err
-	}
-	workerConcurrency, err := getenvInt("ORQFLOW_WORKER_CONCURRENCY", 4)
-	if err != nil {
-		return Config{}, err
-	}
-	dbMaxConns, err := getenvInt("ORQFLOW_DB_MAX_CONNS", 0)
-	if err != nil {
-		return Config{}, err
+		return RuntimeConfig{}, err
 	}
 
-	backendURL := getenv("ORQFLOW_BACKEND_URL", "http://127.0.0.1:18080")
-	backends, err := parseBackends(backendURL, os.Getenv("ORQFLOW_BACKENDS"))
-	if err != nil {
-		return Config{}, err
-	}
-
-	cfg := Config{
-		HTTPAddr:                      getenv("ORQFLOW_HTTP_ADDR", ":17400"),
-		BackendURL:                    backendURL,
+	cfg := RuntimeConfig{
+		HTTPAddr:                      raw.HTTPAddr,
+		BackendURL:                    raw.BackendURL,
 		Backends:                      backends,
-		DatabaseURL:                   getenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"),
-		DeployToken:                   getenv("ORQFLOW_DEPLOY_TOKEN", ""),
-		LogLevel:                      getenv("ORQFLOW_LOG_LEVEL", "info"),
-		Role:                          getenv("ORQFLOW_ROLE", "all"),
-		RuntimeInterval:               runtimeInterval,
-		WorkerID:                      getenv("ORQFLOW_WORKER_ID", ""),
-		WorkerBatchSize:               workerBatchSize,
-		WorkerConcurrency:             workerConcurrency,
-		WorkerLeaseTTL:                workerLeaseTTL,
-		WorkerIdlePollInterval:        workerIdlePollInterval,
-		WorkerBusyPollInterval:        workerBusyPollInterval,
-		DBMaxConns:                    int32(dbMaxConns),
+		DatabaseURL:                   raw.DatabaseURL,
+		DeployToken:                   raw.DeployToken,
+		LogLevel:                      raw.LogLevel,
+		Role:                          raw.Role,
+		RuntimeInterval:               raw.RuntimeInterval,
+		WorkerID:                      raw.WorkerID,
+		WorkerBatchSize:               raw.WorkerBatchSize,
+		WorkerConcurrency:             raw.WorkerConcurrency,
+		WorkerLeaseTTL:                raw.WorkerLeaseTTL,
+		WorkerIdlePollInterval:        raw.WorkerIdlePollInterval,
+		WorkerBusyPollInterval:        raw.WorkerBusyPollInterval,
+		DBMaxConns:                    raw.DBMaxConns,
 		ProjectRoot:                   root,
-		OperatorCreateRequestsEnabled: getenv("ORQFLOW_OPERATOR_CREATE_REQUESTS", "false") == "true",
+		OperatorCreateRequestsEnabled: raw.OperatorCreateRequestsEnabled,
 	}
 
-	if err := cfg.Validate(); err != nil {
-		return Config{}, err
+	if err := validateRuntimeConfig(cfg); err != nil {
+		return RuntimeConfig{}, err
 	}
 
 	return cfg, nil
 }
 
-func (c Config) Validate() error {
-	if c.DatabaseURL == "" {
-		return fmt.Errorf("ORQFLOW_DATABASE_URL is required")
-	}
-	if c.HTTPAddr == "" {
-		return fmt.Errorf("ORQFLOW_HTTP_ADDR is required")
-	}
-	if c.BackendURL == "" {
-		return fmt.Errorf("ORQFLOW_BACKEND_URL is required")
-	}
-	if c.Backends != nil {
-		for name, url := range c.Backends {
+func validateRuntimeConfig(cfg RuntimeConfig) error {
+	if cfg.Backends != nil {
+		for name, url := range cfg.Backends {
 			if strings.TrimSpace(name) == "" {
 				return fmt.Errorf("ORQFLOW_BACKENDS contains an empty backend name")
 			}
@@ -121,19 +105,19 @@ func (c Config) Validate() error {
 				return fmt.Errorf("ORQFLOW_BACKENDS backend %s has an empty URL", name)
 			}
 		}
-		if _, ok := c.Backends["default"]; !ok {
+		if _, ok := cfg.Backends["default"]; !ok {
 			return fmt.Errorf("ORQFLOW_BACKENDS must include default backend")
 		}
 	}
-	switch c.Role {
+	switch cfg.Role {
 	case "all", "api", "worker":
 	default:
 		return fmt.Errorf("ORQFLOW_ROLE must be all, api, or worker")
 	}
-	if c.WorkerBatchSize < 1 {
+	if cfg.WorkerBatchSize < 1 {
 		return fmt.Errorf("ORQFLOW_WORKER_BATCH_SIZE must be positive")
 	}
-	if c.WorkerConcurrency < 1 {
+	if cfg.WorkerConcurrency < 1 {
 		return fmt.Errorf("ORQFLOW_WORKER_CONCURRENCY must be positive")
 	}
 	return nil
@@ -161,23 +145,4 @@ func parseBackends(defaultURL string, raw string) (map[string]string, error) {
 		backends[name] = url
 	}
 	return backends, nil
-}
-
-func getenv(key, fallback string) string {
-	if value, ok := os.LookupEnv(key); ok && value != "" {
-		return value
-	}
-	return fallback
-}
-
-func getenvInt(key string, fallback int) (int, error) {
-	value, ok := os.LookupEnv(key)
-	if !ok || value == "" {
-		return fallback, nil
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil {
-		return 0, fmt.Errorf("parse %s: %w", key, err)
-	}
-	return parsed, nil
 }

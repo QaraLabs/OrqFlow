@@ -32,17 +32,17 @@ func newServeCommand() *cobra.Command {
 					return err
 				}
 			}
-			cfg, err := config.Load()
+			cfg, err := config.LoadRuntime()
 			if err != nil {
 				return err
 			}
-			runtime, err := app.Build(context.Background())
+			runtime, err := app.Build(context.Background(), cfg)
 			if err != nil && strings.Contains(cfg.DatabaseURL, "localhost:5432") {
 				cmd := exec.CommandContext(context.Background(), "docker", "compose", "up", "-d", "postgres")
 				if output, composeErr := cmd.CombinedOutput(); composeErr != nil {
 					return fmt.Errorf("start local postgres with docker compose: %w: %s", composeErr, string(output))
 				}
-				runtime, err = waitForRuntime(context.Background(), app.Build, localPostgresStartupTimeout, localPostgresRetryInterval)
+				runtime, err = waitForRuntime(context.Background(), cfg, app.Build, localPostgresStartupTimeout, localPostgresRetryInterval)
 			}
 			if err != nil {
 				return err
@@ -57,7 +57,7 @@ func newServeCommand() *cobra.Command {
 	return cmd
 }
 
-func waitForRuntime(ctx context.Context, build func(context.Context) (*app.Runtime, error), timeout, interval time.Duration) (*app.Runtime, error) {
+func waitForRuntime(ctx context.Context, cfg config.RuntimeConfig, build func(context.Context, config.RuntimeConfig) (*app.Runtime, error), timeout, interval time.Duration) (*app.Runtime, error) {
 	if interval <= 0 {
 		interval = localPostgresRetryInterval
 	}
@@ -66,7 +66,7 @@ func waitForRuntime(ctx context.Context, build func(context.Context) (*app.Runti
 
 	var lastErr error
 	for {
-		runtime, err := build(ctx)
+		runtime, err := build(ctx, cfg)
 		if err == nil {
 			return runtime, nil
 		}

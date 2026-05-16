@@ -391,7 +391,7 @@ func assertExplainUsesIndex(t *testing.T, ctx context.Context, store *Store, ind
 	}
 }
 
-func postgresTestConfig(t *testing.T) config.Config {
+func postgresTestConfig(t *testing.T) config.RuntimeConfig {
 	t.Helper()
 	raw := os.Getenv("ORQFLOW_TEST_DATABASE_URL")
 	if raw == "" {
@@ -420,7 +420,7 @@ func postgresTestConfig(t *testing.T) config.Config {
 	query := parsed.Query()
 	query.Set("search_path", "orqflow_database_test")
 	parsed.RawQuery = query.Encode()
-	return config.Config{DatabaseURL: parsed.String(), ProjectRoot: repoRoot(t)}
+	return config.RuntimeConfig{DatabaseURL: parsed.String(), ProjectRoot: repoRoot(t)}
 }
 
 func storeTestSnapshot(commitHash string, revision int) workflow.WorkflowSnapshot {

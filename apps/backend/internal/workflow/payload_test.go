@@ -74,8 +74,13 @@ func TestValidatePayloadRejectsInvalidUUIDFormat(t *testing.T) {
 	if issues := ValidatePayload(schema, map[string]any{"customer_id": "11111111-1111-1111-1111-111111111111"}); len(issues) != 0 {
 		t.Fatalf("expected valid uuid to pass, got %+v", issues)
 	}
-	issues := ValidatePayload(schema, map[string]any{"customer_id": "customer-1"})
-	if len(issues) != 1 || issues[0].Type != "invalid_payload_format" || issues[0].Path != "payload.customer_id" {
-		t.Fatalf("expected invalid uuid format issue, got %+v", issues)
+	for _, input := range []string{
+		"customer-1",
+		"urn:uuid:11111111-1111-1111-1111-111111111111",
+	} {
+		issues := ValidatePayload(schema, map[string]any{"customer_id": input})
+		if len(issues) != 1 || issues[0].Type != "invalid_payload_format" || issues[0].Path != "payload.customer_id" {
+			t.Fatalf("expected invalid uuid format issue for %q, got %+v", input, issues)
+		}
 	}
 }

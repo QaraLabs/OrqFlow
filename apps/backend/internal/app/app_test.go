@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -64,7 +65,11 @@ func buildTestRuntime(t *testing.T) *Runtime {
 	t.Setenv("ORQFLOW_HTTP_ADDR", "127.0.0.1:0")
 	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "10ms")
 
-	runtime, err := Build(context.Background())
+	cfg, err := config.LoadRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := Build(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

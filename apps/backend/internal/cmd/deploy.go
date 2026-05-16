@@ -13,10 +13,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
-	"github.com/joho/godotenv"
+	"github.com/samber/lo"
 	"github.com/spf13/cobra"
 )
+
+type deployContext struct {
+	BaseURL      string
+	Token        string
+	RemoteName   string
+	SourceRemote string
+	Local        bool
+	Actor        string
+	Branch       string
+	CI           workflow.DeploymentCI
+}
 
 func newDeployCommand() *cobra.Command {
 	var (
@@ -32,20 +44,20 @@ func newDeployCommand() *cobra.Command {
 		Short: "Deploy a committed .orq workflow to a running OrqFlow API",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_ = godotenv.Load()
+			deployCfg, err := loadDeployContext(url, token, remoteName, sourceRemote, local)
+			if err != nil {
+				return err
+			}
 			var request workflow.CreateDeploymentInput
-			var err error
-			if local {
-				request, err = deploymentRequestFromLocal(cmd.Context(), args)
+			if deployCfg.Local {
+				request, err = deploymentRequestFromLocal(cmd.Context(), args, deployCfg.Actor)
 			} else {
-				request, err = deploymentRequestFromGit(cmd.Context(), args, remoteName, sourceRemote)
+				request, err = deploymentRequestFromGit(cmd.Context(), args, deployCfg)
 			}
 			if err != nil {
 				return err
 			}
-			baseURL := strings.TrimRight(firstNonEmpty(url, os.Getenv("ORQFLOW_URL"), os.Getenv("ORQFLOW_API"), "http://127.0.0.1:17400"), "/")
-			deployToken := firstNonEmpty(token, os.Getenv("ORQFLOW_TOKEN"), os.Getenv("ORQFLOW_DEPLOY_TOKEN"))
-			deployment, err := postDeployment(cmd.Context(), baseURL, deployToken, request)
+			deployment, err := postDeployment(cmd.Context(), deployCfg.BaseURL, deployCfg.Token, request)
 			if err != nil {
 				return err
 			}
@@ -61,7 +73,24 @@ func newDeployCommand() *cobra.Command {
 	return cmd
 }
 
-func deploymentRequestFromLocal(ctx context.Context, args []string) (workflow.CreateDeploymentInput, error) {
+func loadDeployContext(flagURL, flagToken, remoteName, sourceRemote string, local bool) (deployContext, error) {
+	raw, err := config.LoadDeploy()
+	if err != nil {
+		return deployContext{}, err
+	}
+	return deployContext{
+		BaseURL:      strings.TrimRight(lo.CoalesceOrEmpty(flagURL, raw.BaseURL), "/"),
+		Token:        lo.CoalesceOrEmpty(flagToken, raw.Token),
+		RemoteName:   remoteName,
+		SourceRemote: sourceRemote,
+		Local:        local,
+		Actor:        raw.Actor,
+		Branch:       raw.Branch,
+		CI:           workflow.DeploymentCI{Provider: raw.CIProvider, RunID: raw.CIRunID, RunURL: raw.CIRunURL, Job: raw.CIJob},
+	}, nil
+}
+
+func deploymentRequestFromLocal(ctx context.Context, args []string, actor string) (workflow.CreateDeploymentInput, error) {
 	workflowPath := ""
 	readPath := ""
 	if len(args) > 0 {
@@ -97,7 +126,7 @@ func deploymentRequestFromLocal(ctx context.Context, args []string) (workflow.Cr
 			Path:    path,
 			Content: string(content),
 		},
-		Actor: deployActor(),
+		Actor: actor,
 	}, nil
 }
 
@@ -108,7 +137,7 @@ func deploymentSourceLabel(source workflow.DeploymentSource) string {
 	return fmt.Sprintf("%s@%s:%s", source.Remote, source.ShortCommitHash, source.Path)
 }
 
-func deploymentRequestFromGit(ctx context.Context, args []string, remoteName string, sourceRemote string) (workflow.CreateDeploymentInput, error) {
+func deploymentRequestFromGit(ctx context.Context, args []string, cfg deployContext) (workflow.CreateDeploymentInput, error) {
 	root, err := gitOutputContext(ctx, "", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return workflow.CreateDeploymentInput{}, err
@@ -148,9 +177,9 @@ func deploymentRequestFromGit(ctx context.Context, args []string, remoteName str
 	if err := ensureTrackedClean(ctx, root, relPath); err != nil {
 		return workflow.CreateDeploymentInput{}, err
 	}
-	remote := sourceRemote
+	remote := cfg.SourceRemote
 	if remote == "" {
-		remote, err = gitOutputContext(ctx, root, "remote", "get-url", remoteName)
+		remote, err = gitOutputContext(ctx, root, "remote", "get-url", cfg.RemoteName)
 		if err != nil {
 			return workflow.CreateDeploymentInput{}, err
 		}
@@ -159,7 +188,7 @@ func deploymentRequestFromGit(ctx context.Context, args []string, remoteName str
 	if err != nil {
 		return workflow.CreateDeploymentInput{}, err
 	}
-	branch := ciBranch()
+	branch := cfg.Branch
 	if branch == "" {
 		branch, _ = gitOutputContext(ctx, root, "branch", "--show-current")
 	}
@@ -173,8 +202,8 @@ func deploymentRequestFromGit(ctx context.Context, args []string, remoteName str
 			Branch:          branch,
 			Path:            relPath,
 		},
-		CI:    ciMetadata(),
-		Actor: deployActor(),
+		CI:    cfg.CI,
+		Actor: cfg.Actor,
 	}, nil
 }
 
@@ -259,51 +288,4 @@ func splitLines(out string) []string {
 		}
 	}
 	return lines
-}
-
-func ciBranch() string {
-	for _, key := range []string{"GITHUB_HEAD_REF", "GITHUB_REF_NAME", "CI_COMMIT_REF_NAME", "FORGEJO_REF_NAME", "GITEA_REF_NAME"} {
-		if value := os.Getenv(key); value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func ciMetadata() workflow.DeploymentCI {
-	switch {
-	case os.Getenv("GITHUB_ACTIONS") == "true":
-		return workflow.DeploymentCI{Provider: "github-actions", RunID: os.Getenv("GITHUB_RUN_ID"), RunURL: githubRunURL(), Job: os.Getenv("GITHUB_JOB")}
-	case os.Getenv("GITLAB_CI") == "true":
-		return workflow.DeploymentCI{Provider: "gitlab-ci", RunID: os.Getenv("CI_PIPELINE_ID"), RunURL: os.Getenv("CI_PIPELINE_URL"), Job: os.Getenv("CI_JOB_NAME")}
-	case os.Getenv("FORGEJO_ACTIONS") == "true" || os.Getenv("GITEA_ACTIONS") == "true":
-		return workflow.DeploymentCI{Provider: "forgejo-actions", RunID: os.Getenv("GITHUB_RUN_ID"), RunURL: githubRunURL(), Job: os.Getenv("GITHUB_JOB")}
-	default:
-		return workflow.DeploymentCI{}
-	}
-}
-
-func githubRunURL() string {
-	if os.Getenv("GITHUB_SERVER_URL") == "" || os.Getenv("GITHUB_REPOSITORY") == "" || os.Getenv("GITHUB_RUN_ID") == "" {
-		return ""
-	}
-	return os.Getenv("GITHUB_SERVER_URL") + "/" + os.Getenv("GITHUB_REPOSITORY") + "/actions/runs/" + os.Getenv("GITHUB_RUN_ID")
-}
-
-func deployActor() string {
-	for _, key := range []string{"GITHUB_ACTOR", "GITLAB_USER_LOGIN", "FORGEJO_ACTOR", "GITEA_ACTOR", "USER"} {
-		if value := os.Getenv(key); value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }

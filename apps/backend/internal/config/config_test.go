@@ -7,17 +7,6 @@ import (
 	"time"
 )
 
-func TestValidateRejectsMissingDatabaseURL(t *testing.T) {
-	cfg := Config{HTTPAddr: ":17400"}
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("expected validation error")
-	}
-	if !strings.Contains(err.Error(), "ORQFLOW_DATABASE_URL") {
-		t.Fatalf("expected database URL error, got %v", err)
-	}
-}
-
 func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	dir := t.TempDir()
 	chdir(t, dir)
@@ -38,7 +27,7 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	t.Setenv("ORQFLOW_DB_MAX_CONNS", "12")
 	t.Setenv("ORQFLOW_OPERATOR_CREATE_REQUESTS", "true")
 
-	cfg, err := Load()
+	cfg, err := LoadRuntime()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +49,7 @@ func TestLoadRejectsInvalidBackendsJSON(t *testing.T) {
 	chdir(t, t.TempDir())
 	t.Setenv("ORQFLOW_BACKENDS", "{")
 
-	_, err := Load()
+	_, err := LoadRuntime()
 	if err == nil || !strings.Contains(err.Error(), "ORQFLOW_BACKENDS") {
 		t.Fatalf("expected backend registry error, got %v", err)
 	}
@@ -70,45 +59,62 @@ func TestLoadRejectsInvalidRuntimeInterval(t *testing.T) {
 	chdir(t, t.TempDir())
 	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "bad")
 
-	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), "ORQFLOW_RUNTIME_INTERVAL") {
+	_, err := LoadRuntime()
+	if err == nil || !strings.Contains(err.Error(), "RuntimeInterval") {
 		t.Fatalf("expected runtime interval error, got %v", err)
 	}
 }
 
-func TestValidateRejectsRequiredFields(t *testing.T) {
-	for name, cfg := range map[string]Config{
-		"database_url": {HTTPAddr: ":17400", BackendURL: "https://backend.example.com"},
-		"http":         {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", BackendURL: "https://backend.example.com"},
-		"backend_url":  {DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400"},
+func TestLoadUsesDefaultsWhenConfiguredValuesAreEmpty(t *testing.T) {
+	for name, value := range map[string]string{
+		"ORQFLOW_DATABASE_URL": "",
+		"ORQFLOW_HTTP_ADDR":    "",
+		"ORQFLOW_BACKEND_URL":  "",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := cfg.Validate(); err == nil {
-				t.Fatal("expected validation error")
+			chdir(t, t.TempDir())
+			t.Setenv(name, value)
+			cfg, err := LoadRuntime()
+			if err != nil {
+				t.Fatalf("expected %s empty value to fall back to default, got %v", name, err)
+			}
+			switch name {
+			case "ORQFLOW_DATABASE_URL":
+				if cfg.DatabaseURL == "" {
+					t.Fatal("expected default database URL")
+				}
+			case "ORQFLOW_HTTP_ADDR":
+				if cfg.HTTPAddr != ":17400" {
+					t.Fatalf("expected default HTTP addr, got %q", cfg.HTTPAddr)
+				}
+			case "ORQFLOW_BACKEND_URL":
+				if cfg.BackendURL != "http://127.0.0.1:18080" {
+					t.Fatalf("expected default backend URL, got %q", cfg.BackendURL)
+				}
 			}
 		})
 	}
 }
 
-func TestValidateRejectsInvalidRoleAndWorkerSettings(t *testing.T) {
-	base := Config{DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400", BackendURL: "https://backend.example.com", Backends: map[string]string{"default": "https://backend.example.com"}, Role: "all", WorkerBatchSize: 1, WorkerConcurrency: 1}
-	for name, mutate := range map[string]func(*Config){
-		"role":        func(cfg *Config) { cfg.Role = "bad" },
-		"batch":       func(cfg *Config) { cfg.WorkerBatchSize = 0 },
-		"concurrency": func(cfg *Config) { cfg.WorkerConcurrency = 0 },
+func TestValidateRuntimeConfigRejectsInvalidRoleAndWorkerSettings(t *testing.T) {
+	base := RuntimeConfig{DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400", BackendURL: "https://backend.example.com", Backends: map[string]string{"default": "https://backend.example.com"}, Role: "all", WorkerBatchSize: 1, WorkerConcurrency: 1}
+	for name, mutate := range map[string]func(*RuntimeConfig){
+		"role":        func(cfg *RuntimeConfig) { cfg.Role = "bad" },
+		"batch":       func(cfg *RuntimeConfig) { cfg.WorkerBatchSize = 0 },
+		"concurrency": func(cfg *RuntimeConfig) { cfg.WorkerConcurrency = 0 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := base
 			mutate(&cfg)
-			if err := cfg.Validate(); err == nil {
+			if err := validateRuntimeConfig(cfg); err == nil {
 				t.Fatal("expected validation error")
 			}
 		})
 	}
 }
 
-func TestValidateRejectsInvalidBackendRegistry(t *testing.T) {
-	base := Config{DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400", BackendURL: "https://backend.example.com", Role: "all", WorkerBatchSize: 1, WorkerConcurrency: 1}
+func TestValidateRuntimeConfigRejectsInvalidBackendRegistry(t *testing.T) {
+	base := RuntimeConfig{DatabaseURL: "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable", HTTPAddr: ":17400", BackendURL: "https://backend.example.com", Role: "all", WorkerBatchSize: 1, WorkerConcurrency: 1}
 	for name, backends := range map[string]map[string]string{
 		"empty_name":      {"": "https://backend.example.com", "default": "https://backend.example.com"},
 		"empty_url":       {"default": ""},
@@ -117,7 +123,7 @@ func TestValidateRejectsInvalidBackendRegistry(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := base
 			cfg.Backends = backends
-			if err := cfg.Validate(); err == nil {
+			if err := validateRuntimeConfig(cfg); err == nil {
 				t.Fatal("expected validation error")
 			}
 		})

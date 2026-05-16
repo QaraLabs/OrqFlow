@@ -3,11 +3,10 @@ package workflow
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
-)
 
-var uuidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	"github.com/google/uuid"
+)
 
 func ValidatePayload(schema map[string]any, payload map[string]any) []ValidationIssue {
 	if len(schema) == 0 {
@@ -74,7 +73,11 @@ func matchesFormat(format string, value any) bool {
 	switch format {
 	case SchemaFormatUUID:
 		text, ok := value.(string)
-		return ok && uuidPattern.MatchString(text)
+		if !ok {
+			return false
+		}
+		parsed, err := uuid.Parse(text)
+		return err == nil && strings.EqualFold(parsed.String(), text)
 	default:
 		return true
 	}
