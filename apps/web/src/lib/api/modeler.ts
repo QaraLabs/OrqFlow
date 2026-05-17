@@ -7,6 +7,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
+import type { OrqDocument, OrqImportState } from "@/routes/-components/types";
+
 import { api } from "./client";
 
 type ValidationIssueResponse = {
@@ -73,6 +75,8 @@ type ModelerStateResponse = {
   valid: boolean;
   issues?: ValidationIssueResponse[];
   definition: WorkflowDocResponse;
+  document?: OrqDocument;
+  imports?: OrqImportState[];
   sourceContent?: string;
   browserManaged?: boolean;
 };
@@ -112,8 +116,14 @@ export type SaveLayoutPayload = {
   }[];
 };
 
+export type SaveDocumentPayload = {
+  sourceHash: string;
+  document: OrqDocument;
+};
+
 const modelerWorkflowQueryKey = ["modeler-workflow"] as const;
 const modelerHomeQueryKey = ["modeler-home"] as const;
+const modelerDocumentQueryKey = ["modeler-document"] as const;
 
 const modelerWorkflowQueryOptions = (enabled = true) =>
   queryOptions({
@@ -135,6 +145,17 @@ const modelerHomeQueryOptions = () =>
     },
   });
 
+const modelerDocumentQueryOptions = (enabled = true) =>
+  queryOptions({
+    queryKey: modelerDocumentQueryKey,
+    queryFn: async ({ signal }) => {
+      const response = await api.get("/api/v1/modeler/document", { signal });
+      return response.data as ModelerStateResponse;
+    },
+    refetchInterval: 1500,
+    enabled,
+  });
+
 async function saveModelerLayout(payload: SaveLayoutPayload) {
   const response = await api.put("/api/v1/modeler/layout", payload);
   return response.data as ModelerStateResponse;
@@ -150,12 +171,21 @@ async function openModelerWorkflowContent(payload: OpenWorkflowContentPayload) {
   return response.data as ModelerStateResponse;
 }
 
+async function saveModelerDocument(payload: SaveDocumentPayload) {
+  const response = await api.put("/api/v1/modeler/document", payload);
+  return response.data as ModelerStateResponse;
+}
+
 export function useModelerHomeQuery() {
   return useQuery(modelerHomeQueryOptions());
 }
 
 export function useModelerWorkflowQuery(enabled = true) {
   return useQuery(modelerWorkflowQueryOptions(enabled));
+}
+
+export function useModelerDocumentQuery(enabled = true) {
+  return useQuery(modelerDocumentQueryOptions(enabled));
 }
 
 export function useSaveModelerLayoutMutation(
@@ -168,6 +198,28 @@ export function useSaveModelerLayoutMutation(
     mutationFn: saveModelerLayout,
     onSuccess: (data, variables, onMutateResult, context) => {
       queryClient.setQueryData(modelerWorkflowQueryKey, data);
+      queryClient.setQueryData(modelerDocumentQueryKey, data);
+      void queryClient.invalidateQueries({ queryKey: modelerHomeQueryKey });
+      options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
+}
+
+export function useSaveModelerDocumentMutation(
+  options?: UseMutationOptions<
+    ModelerStateResponse,
+    Error,
+    SaveDocumentPayload
+  >,
+) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    ...options,
+    mutationFn: saveModelerDocument,
+    onSuccess: (data, variables, onMutateResult, context) => {
+      queryClient.setQueryData(modelerWorkflowQueryKey, data);
+      queryClient.setQueryData(modelerDocumentQueryKey, data);
       void queryClient.invalidateQueries({ queryKey: modelerHomeQueryKey });
       options?.onSuccess?.(data, variables, onMutateResult, context);
     },
@@ -184,6 +236,7 @@ export function useOpenModelerWorkflowMutation(
     mutationFn: openModelerWorkflow,
     onSuccess: (data, variables, onMutateResult, context) => {
       queryClient.setQueryData(modelerWorkflowQueryKey, data);
+      queryClient.setQueryData(modelerDocumentQueryKey, data);
       void queryClient.invalidateQueries({ queryKey: modelerHomeQueryKey });
       options?.onSuccess?.(data, variables, onMutateResult, context);
     },
@@ -204,6 +257,7 @@ export function useOpenModelerWorkflowContentMutation(
     mutationFn: openModelerWorkflowContent,
     onSuccess: (data, variables, onMutateResult, context) => {
       queryClient.setQueryData(modelerWorkflowQueryKey, data);
+      queryClient.setQueryData(modelerDocumentQueryKey, data);
       void queryClient.invalidateQueries({ queryKey: modelerHomeQueryKey });
       options?.onSuccess?.(data, variables, onMutateResult, context);
     },

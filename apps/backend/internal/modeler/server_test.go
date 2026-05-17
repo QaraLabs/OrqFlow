@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -232,6 +233,306 @@ flow CreateOrderFlow {
 	rec = perform(handler, http.MethodPut, "/api/v1/modeler/layout", savePayload)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "not available") {
 		t.Fatalf("unexpected save response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestModelerDocumentIncludesLocalImportMetadata(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	importPath := filepath.Join(dir, "cubes.orq")
+	if err := os.WriteFile(importPath, []byte(strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+`)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workflowPath, []byte(strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+import "./cubes.orq" steps;
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate_order = steps.ValidateOrder -> done;
+  finish done;
+}
+`)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	server := New(workflowPath, "")
+	handler := server.Handler()
+
+	rec := perform(handler, http.MethodGet, "/api/v1/modeler/document", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected document response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"alias":"steps"`) ||
+		!strings.Contains(rec.Body.String(), `"kind":"local"`) ||
+		!strings.Contains(rec.Body.String(), `"editable":true`) ||
+		!strings.Contains(rec.Body.String(), `"name":"ValidateOrder"`) {
+		t.Fatalf("expected local import metadata and exports, got:\n%s", rec.Body.String())
+	}
+}
+
+func TestModelerSaveDocumentUpdatesImportAlias(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	source := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+import "./cubes.orq" steps;
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  finish done;
+}
+`) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "cubes.orq"), []byte(strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+`)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	server := New(workflowPath, "")
+	handler := server.Handler()
+
+	rec := perform(handler, http.MethodGet, "/api/v1/modeler/document", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected document response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var state State
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.Document == nil {
+		t.Fatal("expected document in state")
+	}
+	state.Document.Imports[0].Alias = "shared"
+
+	payload, _ := json.Marshal(DocumentInput{
+		SourceHash: state.SourceHash,
+		Document:   state.Document,
+	})
+	rec = perform(handler, http.MethodPut, "/api/v1/modeler/document", payload)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected save-document response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	updated, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(updated), `import "./cubes.orq" shared;`) {
+		t.Fatalf("expected import alias rewrite, got:\n%s", string(updated))
+	}
+}
+
+func TestModelerSaveDocumentPropagatesImportAliasRenameToReferences(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	source := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+import "./cubes.orq" steps;
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+  returns steps.ValidationResult;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+  step validate_order = steps.ValidateOrder;
+}
+`) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "cubes.orq"), []byte(strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command ValidationResult {
+  accepted: bool = 1;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output ValidationResult;
+}
+`)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	server := New(workflowPath, "")
+	handler := server.Handler()
+
+	rec := perform(handler, http.MethodGet, "/api/v1/modeler/document", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected document response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var state State
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	state.Document.Imports[0].Alias = "shared"
+
+	payload, _ := json.Marshal(DocumentInput{
+		SourceHash: state.SourceHash,
+		Document:   state.Document,
+	})
+	rec = perform(handler, http.MethodPut, "/api/v1/modeler/document", payload)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected save-document response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	updated, err := os.ReadFile(workflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`import "./cubes.orq" shared;`,
+		`returns shared.ValidationResult;`,
+		`step validate_order = shared.ValidateOrder;`,
+	} {
+		if !strings.Contains(string(updated), want) {
+			t.Fatalf("expected %q after alias propagation, got:\n%s", want, string(updated))
+		}
+	}
+	if strings.Contains(string(updated), "steps.ValidateOrder") || strings.Contains(string(updated), "steps.ValidationResult") {
+		t.Fatalf("expected old alias references to be rewritten, got:\n%s", string(updated))
+	}
+}
+
+func TestModelerDocumentIncludesRemoteImportMetadataFromLocalCheckout(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	sharedPath := filepath.Join(repo, "contracts", "shared.orq")
+	if err := os.MkdirAll(filepath.Dir(sharedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sharedPath, []byte(strings.TrimSpace(`syntax = "orq/v1";
+package demo.shared.v1;
+
+command SharedCommand {
+  id: string = 1;
+}
+
+receiver SharedReceiver {
+  accepts SharedCommand;
+}
+`)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	workflowPath := filepath.Join(repo, "workflow.orq")
+	if err := os.WriteFile(workflowPath, []byte(strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+import "github.com/QaraLabs/OrqFlow/contracts/shared.orq" shared;
+
+flow CreateOrderFlow {
+  receive shared.SharedReceiver;
+}
+`)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init")
+	runGit(t, repo, "remote", "add", "origin", "git@github.com:QaraLabs/OrqFlow.git")
+
+	server := New(workflowPath, "")
+	handler := server.Handler()
+
+	rec := perform(handler, http.MethodGet, "/api/v1/modeler/document", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected document response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"alias":"shared"`) ||
+		!strings.Contains(body, `"kind":"remote"`) ||
+		!strings.Contains(body, `"editable":false`) ||
+		!strings.Contains(body, `"sourceRef":"`+sharedPath+`"`) ||
+		!strings.Contains(body, `"name":"SharedReceiver"`) {
+		t.Fatalf("expected remote import metadata and exports, got:\n%s", body)
+	}
+	if strings.Contains(body, `"resolvedPath":"`) {
+		t.Fatalf("remote import should stay read-only and not expose resolvedPath for editing:\n%s", body)
+	}
+}
+
+func TestModelerSaveDocumentRejectsInvalidDocument(t *testing.T) {
+	dir := t.TempDir()
+	workflowPath := filepath.Join(dir, "workflow.orq")
+	source := strings.TrimSpace(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  receive CreateOrderReceiver;
+}
+`) + "\n"
+	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	server := New(workflowPath, "")
+	handler := server.Handler()
+
+	rec := perform(handler, http.MethodGet, "/api/v1/modeler/document", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected document response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var state State
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	state.Document.Package = ""
+
+	payload, _ := json.Marshal(DocumentInput{
+		SourceHash: state.SourceHash,
+		Document:   state.Document,
+	})
+	rec = perform(handler, http.MethodPut, "/api/v1/modeler/document", payload)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid document should return 422, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -492,4 +793,14 @@ func perform(handler http.Handler, method, target string, body []byte) *httptest
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	return rec
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s failed: %v\n%s", strings.Join(args, " "), err, string(out))
+	}
 }

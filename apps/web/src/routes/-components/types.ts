@@ -70,12 +70,16 @@ export type WorkflowBlock = {
   id: string;
   title: string;
   kind: BlockKind | string;
+  sourceName?: string;
   description?: string;
   deprecated?: string;
   outgoing?: WorkflowEdge[];
   topic?: string;
   backend?: string;
   duration?: string;
+  cube?: string;
+  receiver?: string;
+  note?: string;
   retry?: {
     maxAttempts: number;
     backoff?: string;
@@ -103,6 +107,165 @@ export type WorkflowEdge = {
     annotationX?: number;
     annotationY?: number;
   };
+};
+
+export type OrqImport = {
+  path: string;
+  alias: string;
+};
+
+export type OrqBackend = {
+  name: string;
+  sources?: string[];
+  default?: boolean;
+};
+
+export type OrqAlias = {
+  name: string;
+  targetType: {
+    name: string;
+    repeated?: boolean;
+  };
+};
+
+export type OrqField = {
+  name: string;
+  type: {
+    name: string;
+    repeated?: boolean;
+  };
+  tag: number;
+  attributes?: string[];
+  deprecated?: string;
+};
+
+export type OrqRelation = {
+  name: string;
+  target: {
+    name: string;
+    repeated?: boolean;
+  };
+  localField: string;
+  remoteType: string;
+  remoteField: string;
+};
+
+export type OrqStruct = {
+  kind: "entity" | "type" | "event" | "command";
+  name: string;
+  fields?: OrqField[];
+  relations?: OrqRelation[];
+  deprecated?: string;
+};
+
+export type OrqEnum = {
+  name: string;
+  values?: Array<{
+    name: string;
+    value: number;
+    deprecated?: string;
+  }>;
+  deprecated?: string;
+};
+
+export type OrqReceiver = {
+  name: string;
+  accepts: string;
+  returns?: string;
+  backend?: string;
+  idempotencyKey?: string;
+  timeout?: string;
+  emits?: string[];
+  deprecated?: string;
+};
+
+export type OrqCube = {
+  name: string;
+  input: string;
+  output: string;
+  backend?: string;
+  errors?: string[];
+  onErrors?: Array<{
+    error: string;
+    target: string;
+  }>;
+  retry?: {
+    maxAttempts: number;
+    backoff?: string;
+  };
+  onFail?: string;
+  deprecated?: string;
+};
+
+export type OrqFlowRouteRole = "repeat" | "exit";
+
+export type OrqFlowRoute = {
+  target: string;
+  condition?: string;
+  default?: boolean;
+  annotation?: string;
+  role?: OrqFlowRouteRole;
+};
+
+export type OrqFlowStep = {
+  name: string;
+  kind: BlockKind | string;
+  cube?: string;
+  receiver?: string;
+  duration?: string;
+  color?: "white" | "black" | "blue" | "green" | "amber" | "purple";
+  next?: string;
+  note?: string;
+  routes?: OrqFlowRoute[];
+  deprecated?: string;
+};
+
+export type OrqFlow = {
+  name: string;
+  receiver: string;
+  steps?: OrqFlowStep[];
+  returns?: string;
+  deprecated?: string;
+};
+
+export type OrqLayout = {
+  flow: string;
+  blocks?: Array<{
+    blockId: string;
+    x: number;
+    y: number;
+  }>;
+};
+
+export type OrqDocument = {
+  syntax: string;
+  package: string;
+  options?: Record<string, string>;
+  imports?: OrqImport[];
+  backends?: {
+    declared?: boolean;
+    entries?: OrqBackend[];
+  };
+  aliases?: OrqAlias[];
+  structs?: OrqStruct[];
+  enums?: OrqEnum[];
+  receivers?: OrqReceiver[];
+  cubes?: OrqCube[];
+  flows?: OrqFlow[];
+  layouts?: OrqLayout[];
+};
+
+export type OrqImportState = {
+  path: string;
+  alias: string;
+  kind: "local" | "remote";
+  editable: boolean;
+  resolvedPath?: string;
+  error?: string;
+  exportedDeclarations?: Array<{
+    name: string;
+    kind: string;
+  }>;
 };
 
 export type WorkflowDoc = {

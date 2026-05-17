@@ -1,4 +1,5 @@
 import type {
+  Connection,
   Edge,
   EdgeProps,
   EdgeTypes,
@@ -135,6 +136,7 @@ export function FlowCanvas(props: {
   onSelectEdge?: (edge: EdgeSelection) => void;
   onBeginBlockMove?: () => void;
   onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
+  onConnect?: (connection: { from: string; to: string }) => void;
 }) {
   const mode = props.mode ?? "readonly";
   const [zoom, setZoom] = useState(1);
@@ -209,8 +211,12 @@ export function FlowCanvas(props: {
         position: { x, y },
         data: {
           block,
-          sourceHandles: handlesByNode.get(block.id)?.sourceHandles ?? [],
-          targetHandles: handlesByNode.get(block.id)?.targetHandles ?? [],
+          sourceHandles:
+            handlesByNode.get(block.id)?.sourceHandles ??
+            defaultSourceHandles(block, mode),
+          targetHandles:
+            handlesByNode.get(block.id)?.targetHandles ??
+            defaultTargetHandles(block, mode),
           tokens: tokensByBlock.get(block.id) ?? [],
           mode,
           now: props.now,
@@ -362,7 +368,7 @@ export function FlowCanvas(props: {
         zoomOnPinch
         zoomOnScroll
         panOnScroll={false}
-        nodesConnectable={false}
+        nodesConnectable={mode === "modeler"}
         nodesDraggable={mode === "modeler"}
         elementsSelectable
         proOptions={{ hideAttribution: true }}
@@ -388,31 +394,43 @@ export function FlowCanvas(props: {
         onNodeDragStop={(_, node) => {
           commitDragPosition(node.id, node.position);
         }}
+        onConnect={(connection: Connection) => {
+          if (!connection.source || !connection.target) {
+            return;
+          }
+          props.onConnect?.({
+            from: connection.source,
+            to: connection.target,
+          });
+        }}
       >
         <Background
           gap={44}
           color="hsl(var(--border))"
           className="opacity-[0.42]"
         />
-        <Controls showInteractive={false} position="bottom-right" />
-        <Panel
-          position={mode === "modeler" ? "bottom-left" : "top-left"}
-          className="flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur"
-        >
-          {mode === "modeler" ? <span>Layout Modeler</span> : null}
-          <span className="text-muted-foreground">
-            {Math.round(zoom * ZOOM_PERCENT)}%
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="h-7 px-2 text-xs"
-            onClick={focusFlowStart}
+        {mode === "readonly" ? (
+          <Controls showInteractive={false} position="bottom-right" />
+        ) : null}
+        {mode === "readonly" ? (
+          <Panel
+            position="top-left"
+            className="flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur"
           >
-            Flow Start
-          </Button>
-        </Panel>
+            <span className="text-muted-foreground">
+              {Math.round(zoom * ZOOM_PERCENT)}%
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-7 px-2 text-xs"
+              onClick={focusFlowStart}
+            >
+              Flow Start
+            </Button>
+          </Panel>
+        ) : null}
       </ReactFlow>
     </section>
   );
@@ -471,7 +489,7 @@ function WorkflowHandle(props: {
       id={props.handle.id}
       type={props.type}
       position={handlePosition(props.handle.side)}
-      isConnectable={false}
+      isConnectable
       style={handleStyle(props.handle, props.corner)}
       className={cn(
         "size-3 rounded-full border-2 opacity-85 shadow-sm transition-[opacity,transform] group-hover:scale-125 group-hover:opacity-100",
@@ -514,6 +532,38 @@ function handleStyle(handle: RoutedHandle, corner: boolean): CSSProperties {
     return { top: offset };
   }
   return { left: offset };
+}
+
+function defaultSourceHandles(
+  block: WorkflowBlock,
+  mode: "readonly" | "modeler",
+) {
+  if (mode !== "modeler" || block.kind === "finish" || block.kind === "kill") {
+    return [];
+  }
+  return [
+    {
+      id: `source-${block.id}`,
+      side: "right" as const,
+      offset: 0,
+    },
+  ];
+}
+
+function defaultTargetHandles(
+  block: WorkflowBlock,
+  mode: "readonly" | "modeler",
+) {
+  if (mode !== "modeler" || block.kind === "start") {
+    return [];
+  }
+  return [
+    {
+      id: `target-${block.id}`,
+      side: "left" as const,
+      offset: 0,
+    },
+  ];
 }
 
 function WorkflowEdgeComponent({

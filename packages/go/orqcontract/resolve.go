@@ -24,6 +24,10 @@ func ResolveBytes(path string, content []byte) (*Document, []ResolvedFile, error
 	return resolveContent(path, content, map[string]bool{})
 }
 
+func IsRemoteImportPath(path string) bool {
+	return isRemoteImport(path)
+}
+
 func resolveFile(path string, stack map[string]bool) (*Document, []ResolvedFile, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {

@@ -90,6 +90,7 @@ tasks:
       - '{{.BIN}}/orqflow init'
 
   modeler:
+    desc: Run the visual OrqFlow modeler
     cmds:
       - task: generate
       - task: _build-orqflow

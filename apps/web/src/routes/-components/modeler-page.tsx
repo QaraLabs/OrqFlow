@@ -1,46 +1,52 @@
-import type { RefObject } from "react";
-
 import {
-  ArrowRight,
   AlertTriangle,
-  Clock3,
-  FileCode2,
-  FolderOpen,
-  GitBranch,
   Home,
-  MessageSquareText,
+  Menu,
+  PencilLine,
   RefreshCcw,
   Save,
   Sparkles,
-  Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { OpenWorkflowContentPayload } from "@/lib/api/modeler";
+import type { PaletteBlockKind } from "./modeler-flow-graph";
 
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+import { Separator } from "@/components/ui/separator";
 import {
+  useModelerDocumentQuery,
   useModelerHomeQuery,
   useModelerWorkflowQuery,
   useOpenModelerWorkflowContentMutation,
   useOpenModelerWorkflowMutation,
+  useSaveModelerDocumentMutation,
   useSaveModelerLayoutMutation,
 } from "@/lib/api/modeler";
 
-import type { ModelerState } from "./modeler-state";
+import type { OrqDocument, OrqImportState } from "./types";
 
 import { FlowCanvas } from "./flow-canvas";
 import {
-  initialModelerDraftState,
-  modelerDraftReducer,
-  resolvedLayoutBlocks,
-} from "./modeler-state";
+  buildFlowNames,
+  cloneDocument,
+  createEmptyImport,
+} from "./modeler-document";
+import {
+  applyBlocksToDocumentFlow,
+  buildFlowBlocksFromDocument,
+  connectFlowBlocks,
+  createPaletteBlock,
+  updateBlockLayout,
+  updateFlowEdgeDetails,
+} from "./modeler-flow-graph";
+import { ModelerHome } from "./modeler-home";
+import { ModelerPalette } from "./modeler-palette";
+import { canonicalLayoutPositions } from "./modeler-state";
+import { ModelerWorkbench } from "./modeler-workbench";
 
 type BrowserFileHandle = {
   getFile: () => Promise<File>;
@@ -62,23 +68,30 @@ type BrowserOpenWindow = Window & {
 
 export function ModelerPage() {
   const [view, setView] = useState<"home" | "editor">("home");
+  const [inspectorTab, setInspectorTab] = useState("selection");
   const [manualPath, setManualPath] = useState("");
   const [openError, setOpenError] = useState("");
+  const [editorError, setEditorError] = useState("");
+  const [documentDraft, setDocumentDraft] = useState<OrqDocument | null>(null);
+  const [documentBaseHash, setDocumentBaseHash] = useState("");
+  const [documentDirty, setDocumentDirty] = useState(false);
+  const [selectedImportIndex, setSelectedImportIndex] = useState(0);
+  const [selectedFlowName, setSelectedFlowName] = useState("");
+  const [selectedBlockId, setSelectedBlockId] = useState("");
+  const [selectedEdgeId, setSelectedEdgeId] = useState("");
   const [browserFileHandle, setBrowserFileHandle] =
     useState<BrowserFileHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [draft, dispatch] = useReducer(
-    modelerDraftReducer,
-    initialModelerDraftState,
-  );
   const home = useModelerHomeQuery();
   const state = useModelerWorkflowQuery(view === "editor");
+  const documentState = useModelerDocumentQuery(view === "editor");
   const openWorkflow = useOpenModelerWorkflowMutation({
-    onSuccess: (next) => {
+    onSuccess: () => {
       setBrowserFileHandle(null);
       setOpenError("");
+      setEditorError("");
       setView("editor");
-      dispatch({ type: "saved", state: next });
+      setInspectorTab("selection");
     },
     onError: (error) => {
       setOpenError(
@@ -87,10 +100,11 @@ export function ModelerPage() {
     },
   });
   const openContent = useOpenModelerWorkflowContentMutation({
-    onSuccess: (next) => {
+    onSuccess: () => {
       setOpenError("");
+      setEditorError("");
       setView("editor");
-      dispatch({ type: "saved", state: next });
+      setInspectorTab("selection");
     },
     onError: (error) => {
       setOpenError(
@@ -103,88 +117,256 @@ export function ModelerPage() {
       void persistBrowserManagedSource(next);
     },
     onError: (error) => {
-      dispatch({
-        type: "save-failed",
-        message:
-          error instanceof Error ? error.message : "failed to save layout",
-      });
+      setEditorError(
+        error instanceof Error ? error.message : "failed to save layout",
+      );
+    },
+  });
+  const saveDocument = useSaveModelerDocumentMutation({
+    onSuccess: (next) => {
+      void persistBrowserManagedSource(next);
+      setDocumentDraft(next.document ?? null);
+      setDocumentBaseHash(next.sourceHash);
+      setDocumentDirty(false);
+      setEditorError("");
+    },
+    onError: (error) => {
+      setEditorError(
+        error instanceof Error ? error.message : "failed to save document",
+      );
     },
   });
 
+  const flowNames = useMemo(
+    () => (documentDraft ? buildFlowNames(documentDraft) : []),
+    [documentDraft],
+  );
+  const activeFlowName =
+    selectedFlowName ||
+    documentDraft?.flows?.[0]?.name ||
+    documentState.data?.definition.name ||
+    "";
+  const canvasBlocks = useMemo(
+    () => buildFlowBlocksFromDocument(documentDraft, activeFlowName),
+    [activeFlowName, documentDraft],
+  );
+
+  function replaceFlowBlocks(nextBlocks: typeof canvasBlocks) {
+    if (!documentDraft || !activeFlowName) {
+      return;
+    }
+    setDocumentDraft(
+      applyBlocksToDocumentFlow(documentDraft, activeFlowName, nextBlocks),
+    );
+    setDocumentDirty(true);
+  }
+
   function saveLayout() {
     save.mutate({
-      flow: state.data?.definition.name,
-      sourceHash: draft.baseHash,
-      blocks: resolvedLayoutBlocks(draft.blocks),
-      edges: draft.blocks.flatMap((block) =>
-        (block.outgoing ?? []).map((edge) => ({
-          edgeId: edge.id,
-          from: edge.from,
-          to: edge.to,
-          annotation: edge.annotation ?? "",
+      flow: activeFlowName || state.data?.definition.name,
+      sourceHash: documentBaseHash,
+      blocks: canvasBlocks
+        .filter((block) => block.layout)
+        .map((block) => ({
+          blockId: block.id,
+          x: block.layout?.x ?? 0,
+          y: block.layout?.y ?? 0,
         })),
-      ),
     });
   }
 
-  useEffect(() => {
-    dispatch({ type: "remote", state: state.data });
-  }, [state.data]);
+  function persistDocument(next: OrqDocument) {
+    setDocumentDraft(next);
+    setDocumentDirty(true);
+  }
 
-  const selectedBlock = draft.blocks.find(
-    (block) => block.id === draft.selectedBlockId,
+  function saveDocumentDraft() {
+    if (!documentDraft) {
+      return;
+    }
+    saveDocument.mutate({
+      sourceHash: documentBaseHash,
+      document: documentDraft,
+    });
+  }
+
+  function updateImport(index: number, field: "path" | "alias", value: string) {
+    const next = cloneDocument(documentDraft);
+    if (!next) {
+      return;
+    }
+    next.imports ??= [];
+    if (!next.imports[index]) {
+      return;
+    }
+    next.imports[index] = {
+      ...next.imports[index],
+      [field]: value,
+    };
+    persistDocument(next);
+  }
+
+  function addImport() {
+    const next = cloneDocument(documentDraft);
+    if (!next) {
+      return;
+    }
+    next.imports = [...(next.imports ?? []), createEmptyImport()];
+    setSelectedImportIndex(next.imports.length - 1);
+    persistDocument(next);
+  }
+
+  function removeImport(index: number) {
+    const next = cloneDocument(documentDraft);
+    if (!next?.imports?.length) {
+      return;
+    }
+    next.imports = next.imports.filter((_, itemIndex) => itemIndex !== index);
+    setSelectedImportIndex(Math.max(index - 1, 0));
+    persistDocument(next);
+  }
+
+  function openImportedWorkflow(importState: OrqImportState | undefined) {
+    if (!importState?.editable || !importState.resolvedPath) {
+      return;
+    }
+    openWorkflow.mutate(importState.resolvedPath);
+  }
+
+  useEffect(() => {
+    const remoteState = documentState.data;
+    const remoteDocument = remoteState?.document;
+    if (!remoteState || !remoteDocument) {
+      return;
+    }
+    if (documentDirty) {
+      if (
+        documentBaseHash &&
+        remoteState.sourceHash &&
+        remoteState.sourceHash !== documentBaseHash
+      ) {
+        setEditorError(
+          "Workflow changed on disk. Reload before saving to avoid overwriting another edit.",
+        );
+      }
+      return;
+    }
+    setDocumentDraft(remoteDocument);
+    setDocumentBaseHash(remoteState.sourceHash);
+    setDocumentDirty(false);
+    setSelectedImportIndex((current) =>
+      Math.min(current, Math.max((remoteDocument.imports?.length ?? 1) - 1, 0)),
+    );
+    setSelectedFlowName((current) => {
+      if (
+        current &&
+        (remoteDocument.flows ?? []).some((flow) => flow.name === current)
+      ) {
+        return current;
+      }
+      return (
+        remoteDocument.flows?.find(
+          (flow) => flow.name === remoteState.definition.name,
+        )?.name ??
+        remoteDocument.flows?.[0]?.name ??
+        remoteState.definition.name
+      );
+    });
+    setSelectedBlockId("");
+    setSelectedEdgeId("");
+    setEditorError("");
+  }, [documentBaseHash, documentDirty, documentState.data]);
+
+  const selectedBlock = canvasBlocks.find(
+    (block) => block.id === selectedBlockId,
   );
-  const selectedEdge = draft.blocks
+  const selectedEdge = canvasBlocks
     .flatMap((block) => block.outgoing ?? [])
-    .find((edge) => edge.id === draft.selectedEdgeId);
+    .find((edge) => edge.id === selectedEdgeId);
   const selectedEdgeSource = selectedEdge
-    ? draft.blocks.find((block) => block.id === selectedEdge.from)
+    ? canvasBlocks.find((block) => block.id === selectedEdge.from)
     : undefined;
   const selectedEdgeTarget = selectedEdge
-    ? draft.blocks.find((block) => block.id === selectedEdge.to)
+    ? canvasBlocks.find((block) => block.id === selectedEdge.to)
     : undefined;
+  const importDrafts = documentDraft?.imports ?? [];
 
   function moveBlock(blockId: string, position: { x: number; y: number }) {
-    dispatch({ type: "move-block", blockId, position });
+    replaceFlowBlocks(updateBlockLayout(canvasBlocks, blockId, position));
   }
 
   function applyAutoLayout() {
-    dispatch({ type: "auto-layout" });
+    const positions = canonicalLayoutPositions(canvasBlocks);
+    replaceFlowBlocks(
+      canvasBlocks.map((block) => {
+        const position = positions.get(block.id);
+        return position
+          ? {
+              ...block,
+              layout: { x: position.x, y: position.y },
+            }
+          : block;
+      }),
+    );
+  }
+
+  function addBlock(kind: PaletteBlockKind) {
+    if (!documentDraft || !activeFlowName) {
+      return;
+    }
+    const nextBlock = createPaletteBlock(
+      documentDraft,
+      activeFlowName,
+      kind,
+      canvasBlocks,
+    );
+    replaceFlowBlocks([...canvasBlocks, nextBlock]);
+    setSelectedBlockId(nextBlock.id);
+    setSelectedEdgeId("");
+  }
+
+  function connectBlocks(from: string, to: string) {
+    replaceFlowBlocks(connectFlowBlocks(canvasBlocks, from, to));
+    setSelectedBlockId("");
+  }
+
+  function changeEdge(
+    updates: Partial<
+      Pick<
+        NonNullable<typeof selectedEdge>,
+        "annotation" | "condition" | "default" | "loopRole"
+      >
+    >,
+  ) {
+    if (!selectedEdge) {
+      return;
+    }
+    replaceFlowBlocks(
+      updateFlowEdgeDetails(canvasBlocks, selectedEdge.id, updates),
+    );
   }
 
   const reloadFromDisk = useCallback(async () => {
-    const next = await state.refetch({ cancelRefetch: false });
-    dispatch({ type: "reload", state: next.data });
-  }, [state]);
-
-  useEffect(() => {
-    if (view !== "editor") {
-      return;
+    const [, nextDocument] = await Promise.all([
+      state.refetch({ cancelRefetch: false }),
+      documentState.refetch({ cancelRefetch: false }),
+    ]);
+    if (nextDocument.data?.document) {
+      setDocumentDraft(nextDocument.data.document);
+      setDocumentBaseHash(nextDocument.data.sourceHash);
+      setDocumentDirty(false);
+      setSelectedBlockId("");
+      setSelectedEdgeId("");
+      setEditorError("");
+      setSelectedFlowName(
+        nextDocument.data.document.flows?.find(
+          (flow) => flow.name === nextDocument.data.definition.name,
+        )?.name ??
+          nextDocument.data.document.flows?.[0]?.name ??
+          nextDocument.data.definition.name,
+      );
     }
-    function onKeyDown(event: KeyboardEvent) {
-      if (
-        !(event.ctrlKey || event.metaKey) ||
-        event.key.toLowerCase() !== "z"
-      ) {
-        return;
-      }
-      if (event.shiftKey) {
-        if (draft.redoBlocks.length === 0) {
-          return;
-        }
-        event.preventDefault();
-        dispatch({ type: "redo" });
-        return;
-      }
-      if (draft.undoBlocks.length === 0) {
-        return;
-      }
-      event.preventDefault();
-      dispatch({ type: "undo" });
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [draft.redoBlocks.length, draft.undoBlocks.length, view]);
+  }, [documentState, state]);
 
   function openPath(path: string) {
     if (!path.trim()) {
@@ -235,32 +417,29 @@ export function ModelerPage() {
     openContent.mutate(payload);
   }
 
-  async function persistBrowserManagedSource(next: ModelerState) {
+  async function persistBrowserManagedSource(next: {
+    browserManaged?: boolean;
+    sourceContent?: string;
+  }) {
     if (!next.browserManaged) {
-      dispatch({ type: "saved", state: next });
       return;
     }
     if (!next.sourceContent || !browserFileHandle?.createWritable) {
-      dispatch({
-        type: "save-failed",
-        message:
-          "Browser opened this workflow read-only. Reopen it in a browser that supports writing selected files.",
-      });
+      setEditorError(
+        "Browser opened this workflow read-only. Reopen it in a browser that supports writing selected files.",
+      );
       return;
     }
     try {
       const writable = await browserFileHandle.createWritable();
       await writable.write(next.sourceContent);
       await writable.close();
-      dispatch({ type: "saved", state: next });
     } catch (error) {
-      dispatch({
-        type: "save-failed",
-        message:
-          error instanceof Error
-            ? error.message
-            : "failed to write workflow file",
-      });
+      setEditorError(
+        error instanceof Error
+          ? error.message
+          : "failed to write workflow file",
+      );
     }
   }
 
@@ -284,31 +463,15 @@ export function ModelerPage() {
 
   return (
     <main className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <div className="relative min-h-0 flex-1 px-3 py-3">
-        <FlowCanvas
-          blocks={draft.blocks}
-          mode="modeler"
-          onBeginBlockMove={() => dispatch({ type: "begin-local-edit" })}
-          onMoveBlock={moveBlock}
-          onSelectBlock={(blockId) =>
-            dispatch({ type: "select-block", blockId })
-          }
-          onSelectEdge={(edge) =>
-            dispatch({ type: "select-edge", edgeId: edge.edgeId })
-          }
-        />
-        <Card className="absolute top-5 left-5 z-20 flex max-w-[calc(100vw-2.5rem)] flex-wrap items-center gap-2 rounded-md border-border bg-card/95 p-2 text-card-foreground shadow-xl backdrop-blur">
-          <div className="flex min-w-0 items-center gap-3 px-2 py-1">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
-              <GitBranch className="h-4 w-4 text-primary" />
+      <header className="border-b border-border/70 bg-card/70 px-4 py-3 backdrop-blur">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Menu className="h-4 w-4 text-primary" />
+              OrqFlow Modeler
             </div>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold tracking-tight">
-                OrqFlow Modeler
-              </div>
-              <div className="max-w-[42rem] truncate text-[11px] text-muted-foreground">
-                {state.data?.workflowPath ?? "Loading workflow..."}
-              </div>
+            <div className="truncate text-xs text-muted-foreground">
+              {state.data?.workflowPath ?? "Loading workflow..."}
             </div>
           </div>
           <Button size="sm" variant="secondary" onClick={() => setView("home")}>
@@ -319,298 +482,122 @@ export function ModelerPage() {
             size="sm"
             variant="secondary"
             onClick={applyAutoLayout}
-            disabled={draft.blocks.length === 0}
+            disabled={canvasBlocks.length === 0}
           >
             <Sparkles className="mr-2 h-4 w-4" />
             Auto layout
           </Button>
           <Button
             size="sm"
+            variant="secondary"
             onClick={saveLayout}
-            disabled={!draft.dirty || save.isPending || !state.data?.valid}
+            disabled={save.isPending || canvasBlocks.length === 0}
           >
             <Save className="mr-2 h-4 w-4" />
             {save.isPending ? "Saving..." : "Save layout"}
           </Button>
           <Button
             size="sm"
+            onClick={saveDocumentDraft}
+            disabled={
+              !documentDirty ||
+              saveDocument.isPending ||
+              !documentDraft ||
+              !documentState.data?.valid
+            }
+          >
+            <PencilLine className="mr-2 h-4 w-4" />
+            {saveDocument.isPending ? "Saving..." : "Save contract"}
+          </Button>
+          <Button
+            size="sm"
             variant="secondary"
-            disabled={state.isFetching}
+            disabled={state.isFetching || documentState.isFetching}
             onClick={() => void reloadFromDisk()}
           >
             <RefreshCcw className="mr-2 h-4 w-4" />
             Reload from disk
           </Button>
-          <Badge variant={draft.dirty ? "outline" : "secondary"}>
-            {draft.dirty ? "Unsaved local layout" : "Synced"}
+          <Separator orientation="vertical" className="hidden h-7 md:block" />
+          <Badge variant={documentDirty ? "outline" : "secondary"}>
+            {documentDirty ? "Unsaved contract" : "Contract synced"}
           </Badge>
-        </Card>
-        <div className="absolute top-5 right-5 z-20 rounded-md border border-border bg-card/95 p-1 text-card-foreground shadow-xl backdrop-blur">
+          {activeFlowName ? (
+            <Badge variant="outline">Flow: {activeFlowName}</Badge>
+          ) : null}
           <ThemeToggle />
         </div>
-        <Card className="absolute right-5 bottom-5 z-20 w-[22rem] rounded-md border-border bg-card/95 p-4 text-sm shadow-xl backdrop-blur">
-          {selectedEdge ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
-                <MessageSquareText className="h-3.5 w-3.5" />
-                Selected line
-              </div>
-              <div>
-                <div className="truncate font-semibold">
-                  {selectedEdgeSource?.title ?? selectedEdge.from}
-                </div>
-                <div className="truncate text-muted-foreground">
-                  {"->"} {selectedEdgeTarget?.title ?? selectedEdge.to}
-                </div>
-              </div>
-              <Textarea
-                value={selectedEdge.annotation ?? ""}
-                maxLength={180}
-                rows={4}
-                placeholder="Add line text"
-                className="min-h-24 resize-none text-sm"
-                onChange={(event) =>
-                  dispatch({
-                    type: "update-edge-annotation",
-                    edgeId: selectedEdge.id,
-                    annotation: event.target.value,
-                  })
-                }
-              />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {(selectedEdge.annotation ?? "").length}/180
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={!selectedEdge.annotation}
-                  onClick={() =>
-                    dispatch({
-                      type: "update-edge-annotation",
-                      edgeId: selectedEdge.id,
-                      annotation: "",
-                    })
-                  }
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Clear
-                </Button>
-              </div>
-            </div>
-          ) : selectedBlock ? (
-            <div className="space-y-2">
-              <div className="text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
-                Selected block
-              </div>
-              <div className="font-semibold">{selectedBlock.title}</div>
-              <div className="text-muted-foreground">{selectedBlock.id}</div>
-              <div className="font-mono text-xs text-muted-foreground">
-                x={selectedBlock.layout?.x ?? "auto"}, y=
-                {selectedBlock.layout?.y ?? "auto"}
-              </div>
-            </div>
-          ) : (
-            <div className="text-muted-foreground">
-              Drag blocks to edit layout. Hover lines to highlight source and
-              target.
-            </div>
-          )}
-        </Card>
-        {draft.conflict || !state.data?.valid ? (
-          <Alert
-            variant="destructive"
-            className="absolute bottom-5 left-5 z-20 max-w-xl shadow-xl"
-          >
+        {editorError || !documentState.data?.valid ? (
+          <Alert variant="destructive" className="mt-3 max-w-4xl shadow-sm">
             <AlertTriangle className="mr-2 inline h-4 w-4" />
             <AlertTitle>Workflow needs attention</AlertTitle>
             <AlertDescription>
-              {draft.conflict || state.data?.issues?.[0]?.message}
+              {editorError || documentState.data?.issues?.[0]?.message}
             </AlertDescription>
           </Alert>
         ) : null}
+      </header>
+
+      <div className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[18rem_minmax(0,1fr)_26rem]">
+        <aside className="min-h-0">
+          <ModelerPalette
+            flowNames={flowNames}
+            selectedFlowName={activeFlowName}
+            onSelectFlow={setSelectedFlowName}
+            onAddBlock={addBlock}
+          />
+        </aside>
+
+        <section className="relative min-h-0 overflow-hidden rounded-2xl border border-border/70 bg-card/30">
+          <FlowCanvas
+            blocks={canvasBlocks}
+            mode="modeler"
+            framed={false}
+            onMoveBlock={moveBlock}
+            onSelectBlock={(blockId) => {
+              setSelectedBlockId(blockId);
+              setSelectedEdgeId("");
+              setInspectorTab("selection");
+            }}
+            onSelectEdge={(edge) => {
+              setSelectedEdgeId(edge.edgeId);
+              setSelectedBlockId("");
+              setInspectorTab("selection");
+            }}
+            onConnect={(connection) =>
+              connectBlocks(connection.from, connection.to)
+            }
+          />
+        </section>
+
+        <aside className="min-h-0">
+          <ModelerWorkbench
+            tab={inspectorTab}
+            imports={importDrafts}
+            importStates={documentState.data?.imports ?? []}
+            document={documentDraft}
+            selectedImportIndex={selectedImportIndex}
+            selectedFlowName={activeFlowName}
+            previewFlowName={documentState.data?.definition.name ?? ""}
+            selectedBlock={selectedBlock}
+            selectedEdge={selectedEdge}
+            selectedEdgeSource={selectedEdgeSource}
+            selectedEdgeTarget={selectedEdgeTarget}
+            onTabChange={setInspectorTab}
+            onSelectImport={setSelectedImportIndex}
+            onAddImport={addImport}
+            onRemoveImport={removeImport}
+            onOpenImport={openImportedWorkflow}
+            onUpdateImport={updateImport}
+            onSelectFlow={setSelectedFlowName}
+            onDocumentChange={(next) => {
+              setDocumentDraft(next);
+              setDocumentDirty(true);
+            }}
+            onChangeEdge={changeEdge}
+          />
+        </aside>
       </div>
     </main>
   );
-}
-
-function ModelerHome(props: {
-  activeWorkflowPath?: string;
-  recent: {
-    path: string;
-    name: string;
-    directory: string;
-    openedAt: string;
-    exists: boolean;
-  }[];
-  loading: boolean;
-  opening: boolean;
-  manualPath: string;
-  error: string;
-  fileInputRef: RefObject<HTMLInputElement | null>;
-  onManualPathChange: (path: string) => void;
-  onOpenBrowserFile: () => void;
-  onBrowserFileSelected: (file: File) => void;
-  onOpenPath: (path: string) => void;
-}) {
-  return (
-    <main className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-6 px-5 py-6">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-card">
-              <GitBranch className="h-5 w-5 text-primary" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-xl font-semibold tracking-tight">
-                OrqFlow Modeler
-              </h1>
-              <div className="truncate text-sm text-muted-foreground">
-                Open a workflow source to edit its graph layout and line text.
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              onClick={props.onOpenBrowserFile}
-              disabled={props.opening}
-            >
-              <FolderOpen className="mr-2 h-4 w-4" />
-              {props.opening ? "Opening..." : "Open"}
-            </Button>
-            <input
-              ref={props.fileInputRef}
-              type="file"
-              accept=".orq"
-              className="hidden"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file) {
-                  props.onBrowserFileSelected(file);
-                }
-              }}
-            />
-            <ThemeToggle />
-          </div>
-        </header>
-
-        {props.error ? (
-          <Alert variant="destructive">
-            <AlertTriangle className="mr-2 inline h-4 w-4" />
-            <AlertTitle>Workflow was not opened</AlertTitle>
-            <AlertDescription>{props.error}</AlertDescription>
-          </Alert>
-        ) : null}
-
-        <section className="grid gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold tracking-[0.18em] text-muted-foreground uppercase">
-                Recent workflows
-              </h2>
-            </div>
-            {props.activeWorkflowPath ? (
-              <Badge variant="secondary">Active workflow ready</Badge>
-            ) : null}
-          </div>
-
-          {props.loading ? (
-            <Card className="rounded-md border-border p-4 text-sm text-muted-foreground">
-              Loading recent workflows...
-            </Card>
-          ) : props.recent.length > 0 ? (
-            <div className="grid gap-2">
-              {props.recent.map((workflow) => (
-                <Card
-                  key={workflow.path}
-                  className="rounded-md border-border bg-card p-3 text-card-foreground"
-                >
-                  <div className="flex min-w-0 items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
-                        <FileCode2 className="h-4 w-4 text-primary" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold">
-                          {workflow.name}
-                        </div>
-                        <div className="truncate text-xs text-muted-foreground">
-                          {workflow.directory}
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                          <Clock3 className="h-3 w-3" />
-                          {formatRecentTime(workflow.openedAt)}
-                          {!workflow.exists ? (
-                            <Badge variant="outline">missing</Badge>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      disabled={!workflow.exists || props.opening}
-                      onClick={() => props.onOpenPath(workflow.path)}
-                    >
-                      <ArrowRight className="mr-2 h-4 w-4" />
-                      Open
-                    </Button>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          ) : (
-            <Card className="rounded-md border-border p-4 text-sm text-muted-foreground">
-              No workflows opened yet.
-            </Card>
-          )}
-        </section>
-
-        <section className="grid gap-3 border-t border-border pt-5">
-          <h2 className="text-sm font-semibold tracking-[0.18em] text-muted-foreground uppercase">
-            Open by path
-          </h2>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              value={props.manualPath}
-              placeholder="/path/to/workflow.orq"
-              onChange={(event) => props.onManualPathChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  props.onOpenPath(props.manualPath);
-                }
-              }}
-            />
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={props.opening || !props.manualPath.trim()}
-              onClick={() => props.onOpenPath(props.manualPath)}
-            >
-              <FileCode2 className="mr-2 h-4 w-4" />
-              Open path
-            </Button>
-          </div>
-        </section>
-      </div>
-    </main>
-  );
-}
-
-function formatRecentTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return new Intl.DateTimeFormat("en-GB", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
 }

@@ -48,8 +48,26 @@ type State struct {
 	Valid           bool                        `json:"valid"`
 	Issues          []workflow.ValidationIssue  `json:"issues,omitempty"`
 	Definition      workflow.WorkflowDefinition `json:"definition"`
+	Document        *orqcontract.Document       `json:"document,omitempty"`
+	Imports         []DocumentImportState       `json:"imports,omitempty"`
 	SourceContent   string                      `json:"sourceContent,omitempty"`
 	BrowserManaged  bool                        `json:"browserManaged,omitempty"`
+}
+
+type DocumentImportState struct {
+	Path                 string                   `json:"path"`
+	Alias                string                   `json:"alias"`
+	Kind                 string                   `json:"kind"`
+	Editable             bool                     `json:"editable"`
+	ResolvedPath         string                   `json:"resolvedPath,omitempty"`
+	SourceRef            string                   `json:"sourceRef,omitempty"`
+	Error                string                   `json:"error,omitempty"`
+	ExportedDeclarations []DocumentDeclarationRef `json:"exportedDeclarations,omitempty"`
+}
+
+type DocumentDeclarationRef struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 type LayoutInput struct {
@@ -57,6 +75,11 @@ type LayoutInput struct {
 	SourceHash string        `json:"sourceHash"`
 	Blocks     []LayoutBlock `json:"blocks"`
 	Edges      []LayoutEdge  `json:"edges,omitempty"`
+}
+
+type DocumentInput struct {
+	SourceHash string                `json:"sourceHash"`
+	Document   *orqcontract.Document `json:"document"`
 }
 
 type LayoutBlock struct {
@@ -97,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/modeler/home", s.home)
 	mux.HandleFunc("/api/v1/modeler/open", s.open)
 	mux.HandleFunc("/api/v1/modeler/open-content", s.openContent)
+	mux.HandleFunc("/api/v1/modeler/document", s.document)
 	mux.HandleFunc("/api/v1/modeler/workflow", s.workflow)
 	mux.HandleFunc("/api/v1/modeler/layout", s.layout)
 	mux.HandleFunc("/api/v1/modeler/events", s.events)
@@ -168,6 +192,36 @@ func (s *Server) workflow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, state)
 }
 
+func (s *Server) document(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		state, err := s.state()
+		if err != nil {
+			if errors.Is(err, errNoWorkflowOpen) {
+				writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, state)
+	case http.MethodPut:
+		var input DocumentInput
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid document payload"})
+			return
+		}
+		state, status, err := s.saveDocument(input)
+		if err != nil {
+			writeJSON(w, status, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, state)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
 func (s *Server) layout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPut {
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -226,35 +280,43 @@ func (s *Server) state() (State, error) {
 		return State{}, errNoWorkflowOpen
 	}
 	if path, raw, updatedAt, ok := s.activeBrowserSource(); ok {
-		definition, err := loadDefinitionFromSource(path, raw)
-		state := State{
-			WorkflowPath:    path,
-			SourceHash:      hash(raw),
-			SourceUpdatedAt: updatedAt,
-			Valid:           err == nil,
-			Definition:      definition,
-			SourceContent:   string(raw),
-			BrowserManaged:  true,
-		}
-		if err != nil {
-			state.Issues = []workflow.ValidationIssue{{Type: "invalid_workflow", Path: path, Message: err.Error(), Fix: "fix workflow.orq and save again"}}
-		}
-		return state, nil
+		return buildStateFromSource(path, raw, updatedAt, true)
 	}
 	raw, info, err := readSource(workflowPath)
 	if err != nil {
 		return State{}, err
 	}
-	definition, _, err := workflow.LoadDefinitionFile(workflowPath)
+	return buildStateFromSource(workflowPath, raw, info.ModTime().UTC(), false)
+}
+
+func buildStateFromSource(path string, raw []byte, updatedAt time.Time, browserManaged bool) (State, error) {
+	definition, defErr := loadDefinitionFromSource(path, raw)
+	rootDoc, importStates, docErr := loadDocumentState(path, raw)
+	valid := defErr == nil && docErr == nil
 	state := State{
-		WorkflowPath:    workflowPath,
+		WorkflowPath:    path,
 		SourceHash:      hash(raw),
-		SourceUpdatedAt: info.ModTime().UTC(),
-		Valid:           err == nil,
+		SourceUpdatedAt: updatedAt,
+		Valid:           valid,
 		Definition:      definition,
+		Document:        rootDoc,
+		Imports:         importStates,
+		BrowserManaged:  browserManaged,
 	}
-	if err != nil {
-		state.Issues = []workflow.ValidationIssue{{Type: "invalid_workflow", Path: workflowPath, Message: err.Error(), Fix: "fix workflow.orq and save again"}}
+	if browserManaged {
+		state.SourceContent = string(raw)
+	}
+	if !valid {
+		err := defErr
+		if err == nil {
+			err = docErr
+		}
+		state.Issues = []workflow.ValidationIssue{{
+			Type:    "invalid_workflow",
+			Path:    path,
+			Message: err.Error(),
+			Fix:     "fix workflow.orq and save again",
+		}}
 	}
 	return state, nil
 }
@@ -302,6 +364,59 @@ func (s *Server) saveLayout(input LayoutInput) (State, int, error) {
 		if err := writeAtomic(workflowPath, []byte(updated)); err != nil {
 			return State{}, http.StatusInternalServerError, err
 		}
+	}
+	state, err := s.state()
+	if err != nil {
+		return State{}, http.StatusInternalServerError, err
+	}
+	return state, http.StatusOK, nil
+}
+
+func (s *Server) saveDocument(input DocumentInput) (State, int, error) {
+	workflowPath := s.activeWorkflowPath()
+	if workflowPath == "" {
+		return State{}, http.StatusBadRequest, errNoWorkflowOpen
+	}
+	if input.Document == nil {
+		return State{}, http.StatusBadRequest, errors.New("document is required")
+	}
+	raw, browserManaged, err := s.readActiveSource(workflowPath)
+	if err != nil {
+		return State{}, http.StatusInternalServerError, err
+	}
+	if current := hash(raw); input.SourceHash != "" && input.SourceHash != current {
+		return State{}, http.StatusConflict, errors.New("workflow source changed on disk")
+	}
+	if currentDoc, err := orqcontract.ParseBytes(raw); err == nil {
+		applyImportAliasRenames(currentDoc, input.Document)
+	}
+	if err := orqcontract.Validate(input.Document); err != nil {
+		return State{}, http.StatusUnprocessableEntity, err
+	}
+	formatted, err := orqcontract.FormatDocument(input.Document)
+	if err != nil {
+		return State{}, http.StatusBadRequest, err
+	}
+	parsedFormatted, err := orqcontract.ParseBytes(formatted)
+	if err != nil {
+		return State{}, http.StatusUnprocessableEntity, err
+	}
+	if err := orqcontract.Validate(parsedFormatted); err != nil {
+		return State{}, http.StatusUnprocessableEntity, err
+	}
+	if _, _, err := orqcontract.ResolveBytes(workflowPath, formatted); err != nil {
+		return State{}, http.StatusUnprocessableEntity, err
+	}
+	if _, err := loadDefinitionFromSource(workflowPath, formatted); err != nil {
+		return State{}, http.StatusUnprocessableEntity, err
+	}
+	if browserManaged {
+		s.mu.Lock()
+		s.source = append([]byte(nil), formatted...)
+		s.sourceTime = time.Now().UTC()
+		s.mu.Unlock()
+	} else if err := writeAtomic(workflowPath, formatted); err != nil {
+		return State{}, http.StatusInternalServerError, err
 	}
 	state, err := s.state()
 	if err != nil {
@@ -411,6 +526,194 @@ func loadDefinitionFromSource(path string, raw []byte) (workflow.WorkflowDefinit
 		return workflow.WorkflowDefinition{}, err
 	}
 	return workflow.LoadDefinitionFromContract(doc)
+}
+
+func loadDocumentState(path string, raw []byte) (*orqcontract.Document, []DocumentImportState, error) {
+	doc, err := orqcontract.ParseBytes(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	importStates := make([]DocumentImportState, 0, len(doc.Imports))
+	baseDir := filepath.Dir(path)
+	for _, item := range doc.Imports {
+		importStates = append(importStates, loadImportState(baseDir, item))
+	}
+	if err := orqcontract.Validate(doc); err != nil {
+		return doc, importStates, err
+	}
+	return doc, importStates, nil
+}
+
+func resolveImportPath(baseDir, importPath string) (string, error) {
+	if orqcontract.IsRemoteImportPath(importPath) {
+		return importPath, nil
+	}
+	if filepath.IsAbs(importPath) {
+		return importPath, nil
+	}
+	if baseDir == "." || baseDir == "" {
+		return filepath.Clean(importPath), nil
+	}
+	return filepath.Clean(filepath.Join(baseDir, importPath)), nil
+}
+
+func loadReferencedImportDocument(baseDir string, item orqcontract.Import) (*orqcontract.Document, string, error) {
+	if orqcontract.IsRemoteImportPath(item.Path) {
+		doc, files, err := orqcontract.ResolveBytes(filepath.Join(baseDir, "workflow.orq"), []byte(fmt.Sprintf(
+			"syntax = %q;\npackage temp.imports;\nimport %q %s;\n",
+			"orq/v1",
+			item.Path,
+			item.Alias,
+		)))
+		if err != nil {
+			return nil, "", err
+		}
+		sourceRef := item.Path
+		if len(files) > 1 && strings.TrimSpace(files[1].Ref) != "" {
+			sourceRef = files[1].Ref
+		}
+		return extractImportedDocument(doc, item.Alias), sourceRef, nil
+	}
+	resolvedPath, err := resolveImportPath(baseDir, item.Path)
+	if err != nil {
+		return nil, "", err
+	}
+	doc, err := orqcontract.ParseFile(resolvedPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return doc, resolvedPath, nil
+}
+
+func extractImportedDocument(doc *orqcontract.Document, alias string) *orqcontract.Document {
+	imported := &orqcontract.Document{}
+	prefix := alias + "."
+	for _, item := range doc.Aliases {
+		if strings.HasPrefix(item.Name, prefix) {
+			item.Name = strings.TrimPrefix(item.Name, prefix)
+			imported.Aliases = append(imported.Aliases, item)
+		}
+	}
+	for _, item := range doc.Structs {
+		if strings.HasPrefix(item.Name, prefix) {
+			item.Name = strings.TrimPrefix(item.Name, prefix)
+			imported.Structs = append(imported.Structs, item)
+		}
+	}
+	for _, item := range doc.Enums {
+		if strings.HasPrefix(item.Name, prefix) {
+			item.Name = strings.TrimPrefix(item.Name, prefix)
+			imported.Enums = append(imported.Enums, item)
+		}
+	}
+	for _, item := range doc.Receivers {
+		if strings.HasPrefix(item.Name, prefix) {
+			item.Name = strings.TrimPrefix(item.Name, prefix)
+			imported.Receivers = append(imported.Receivers, item)
+		}
+	}
+	for _, item := range doc.Cubes {
+		if strings.HasPrefix(item.Name, prefix) {
+			item.Name = strings.TrimPrefix(item.Name, prefix)
+			imported.Cubes = append(imported.Cubes, item)
+		}
+	}
+	for _, item := range doc.Flows {
+		if strings.HasPrefix(item.Name, prefix) {
+			item.Name = strings.TrimPrefix(item.Name, prefix)
+			imported.Flows = append(imported.Flows, item)
+		}
+	}
+	return imported
+}
+
+func collectDeclarationRefs(doc *orqcontract.Document) []DocumentDeclarationRef {
+	if doc == nil {
+		return nil
+	}
+	refs := make([]DocumentDeclarationRef, 0, len(doc.Aliases)+len(doc.Structs)+len(doc.Enums)+len(doc.Receivers)+len(doc.Cubes)+len(doc.Flows))
+	for _, item := range doc.Aliases {
+		refs = append(refs, DocumentDeclarationRef{Name: item.Name, Kind: "alias"})
+	}
+	for _, item := range doc.Structs {
+		refs = append(refs, DocumentDeclarationRef{Name: item.Name, Kind: string(item.Kind)})
+	}
+	for _, item := range doc.Enums {
+		refs = append(refs, DocumentDeclarationRef{Name: item.Name, Kind: "enum"})
+	}
+	for _, item := range doc.Receivers {
+		refs = append(refs, DocumentDeclarationRef{Name: item.Name, Kind: "receiver"})
+	}
+	for _, item := range doc.Cubes {
+		refs = append(refs, DocumentDeclarationRef{Name: item.Name, Kind: "cube"})
+	}
+	for _, item := range doc.Flows {
+		refs = append(refs, DocumentDeclarationRef{Name: item.Name, Kind: "flow"})
+	}
+	return refs
+}
+
+func loadImportState(baseDir string, item orqcontract.Import) DocumentImportState {
+	state := DocumentImportState{
+		Path:     item.Path,
+		Alias:    item.Alias,
+		Editable: !orqcontract.IsRemoteImportPath(item.Path),
+		Kind:     "local",
+	}
+	if !state.Editable {
+		state.Kind = "remote"
+	}
+	doc, sourceRef, err := loadReferencedImportDocument(baseDir, item)
+	if err != nil {
+		state.Error = err.Error()
+		return state
+	}
+	if state.Editable {
+		state.ResolvedPath = sourceRef
+	} else {
+		state.SourceRef = sourceRef
+	}
+	state.ExportedDeclarations = collectDeclarationRefs(doc)
+	return state
+}
+
+func applyImportAliasRenames(previous, next *orqcontract.Document) {
+	if previous == nil || next == nil {
+		return
+	}
+	renames := detectImportAliasRenames(previous.Imports, next.Imports)
+	orqcontract.RewriteQualifiedReferences(next, renames)
+}
+
+func detectImportAliasRenames(previous, next []orqcontract.Import) map[string]string {
+	if len(previous) == 0 || len(next) == 0 {
+		return nil
+	}
+	previousCounts := map[string]int{}
+	previousAliases := map[string]string{}
+	for _, item := range previous {
+		key := importRenameKey(item.Path, previousCounts[item.Path])
+		previousAliases[key] = item.Alias
+		previousCounts[item.Path]++
+	}
+	nextCounts := map[string]int{}
+	renames := map[string]string{}
+	for _, item := range next {
+		key := importRenameKey(item.Path, nextCounts[item.Path])
+		oldAlias, ok := previousAliases[key]
+		if ok && oldAlias != "" && item.Alias != "" && oldAlias != item.Alias {
+			renames[oldAlias] = item.Alias
+		}
+		nextCounts[item.Path]++
+	}
+	if len(renames) == 0 {
+		return nil
+	}
+	return renames
+}
+
+func importRenameKey(path string, index int) string {
+	return path + "\x00" + strconv.Itoa(index)
 }
 
 func (s *Server) recentWorkflows() []RecentWorkflow {
