@@ -2,7 +2,7 @@
 
 ## Commands
 - Use the root `Taskfile.yml` as the command source of truth; root `package.json` forwards quality commands to `task` and owns `npm-run-all2` example process orchestration.
-- First setup: `task setup` (`pnpm install` for the JS workspace only).
+- First setup: `task setup` (`pnpm install` for the JS workspace, plus conditional repo-local VS Code/Zed extension setup when the editor install folders already exist).
 - Generate local outputs before development on a fresh checkout: `task generate`.
 - Full build: `task build` generates the example contract, builds `bin/orqflow`, `bin/orqc`, and builds the web app.
 - Full verification: `task check` runs `task test` and `task lint`.

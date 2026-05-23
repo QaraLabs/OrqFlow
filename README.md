@@ -32,7 +32,7 @@ task example
 task demo
 ```
 
-`task setup` installs the JS workspace dependencies for `apps/web`. Go packages are built directly by the root `Taskfile.yml`; backend code is not a JavaScript workspace package.
+`task setup` installs the JS workspace dependencies for `apps/web`, symlinks the repo-local VS Code/Zed extensions when the editor extension install folders already exist on the system, and rebuilds the local Zed grammar artifact. Go packages are built directly by the root `Taskfile.yml`; backend code is not a JavaScript workspace package.
 
 `task generate` refreshes SQLC output, Go generate outputs, and the committed example contract artifacts. Run it after changing SQL queries/migrations, `.orq` parsing/validation/generation, or `examples/orders-mini/workflow.orq`.
 

@@ -4,7 +4,7 @@ The root `Taskfile.yml` is the command source of truth. Run `task` or `task --li
 
 ## Public Task Commands
 
-- `task setup`: install JS workspace dependencies with `pnpm install`.
+- `task setup`: install JS workspace dependencies with `pnpm install`, symlink repo-local VS Code/Zed extensions when the editor install folders already exist, and rebuild the local Zed grammar artifact.
 - `task generate`: run `sqlc generate`, validate/generate the example contract, and run `go generate ./...`.
 - `task build`: run generation, build `bin/orqflow`, `bin/orqc`, `bin/orqlsp`, and build web assets.
 - `task check`: run `task test` and `task lint`.

@@ -57,6 +57,7 @@ func (s *Server) handle(msg requestMessage) error {
 			Capabilities: serverCapabilities{
 				TextDocumentSync:       1,
 				DefinitionProvider:     true,
+				ReferencesProvider:     true,
 				DocumentSymbolProvider: true,
 			},
 		})
@@ -99,11 +100,18 @@ func (s *Server) handle(msg requestMessage) error {
 			return s.respond(msg.ID, nil)
 		}
 		text := s.docs[params.TextDocument.URI]
-		location := Definition(params.TextDocument.URI, text, params.Position)
-		if location == nil {
+		result := DefinitionResult(params.TextDocument.URI, text, params.Position)
+		if result == nil {
 			return s.respond(msg.ID, nil)
 		}
-		return s.respond(msg.ID, location)
+		return s.respond(msg.ID, result)
+	case "textDocument/references":
+		var params referenceParams
+		if err := json.Unmarshal(msg.Params, &params); err != nil {
+			return s.respond(msg.ID, nil)
+		}
+		text := s.docs[params.TextDocument.URI]
+		return s.respond(msg.ID, References(params.TextDocument.URI, text, params.Position, params.Context.IncludeDeclaration))
 	case "textDocument/documentSymbol":
 		var params documentSymbolParams
 		if err := json.Unmarshal(msg.Params, &params); err != nil {
@@ -162,6 +170,12 @@ func analyzeDocument(uri string, text string) []Diagnostic {
 }
 
 func Definition(uri string, text string, position Position) *Location {
+	result := DefinitionResult(uri, text, position)
+	location, _ := result.(*Location)
+	return location
+}
+
+func DefinitionResult(uri string, text string, position Position) any {
 	index := newDocumentIndex(text)
 	word, ok := index.wordAtPosition(position)
 	if !ok {
@@ -179,15 +193,56 @@ func Definition(uri string, text string, position Position) *Location {
 		}
 	}
 	if declaration, ok := index.TopLevel[word]; ok {
+		if declaration.contains(position) {
+			references := References(uri, text, position, false)
+			if len(references) > 0 {
+				return references
+			}
+		}
 		return declaration.location(uri)
 	}
 	if declaration, ok := index.Backends[word]; ok {
+		if declaration.contains(position) {
+			references := References(uri, text, position, false)
+			if len(references) > 0 {
+				return references
+			}
+		}
 		return declaration.location(uri)
 	}
 	if declaration, ok := index.FlowBlocks[word]; ok {
+		if declaration.contains(position) {
+			references := References(uri, text, position, false)
+			if len(references) > 0 {
+				return references
+			}
+		}
 		return declaration.location(uri)
 	}
 	return nil
+}
+
+func References(uri string, text string, position Position, includeDeclaration bool) []Location {
+	index := newDocumentIndex(text)
+	word, ok := index.wordAtPosition(position)
+	if !ok {
+		return nil
+	}
+	declaration, hasDeclaration := index.declarationForWordAtPosition(word, position)
+	if !hasDeclaration {
+		return nil
+	}
+	locations := index.references(uri, word)
+	if includeDeclaration {
+		return locations
+	}
+	filtered := locations[:0]
+	for _, location := range locations {
+		if !rangeEqual(location.Range, declaration.Range) {
+			filtered = append(filtered, location)
+		}
+	}
+	return filtered
 }
 
 func DocumentSymbols(text string) []DocumentSymbol {
@@ -230,6 +285,13 @@ type indexedDeclaration struct {
 
 func (d indexedDeclaration) location(uri string) *Location {
 	return &Location{URI: uri, Range: d.Range}
+}
+
+func (d indexedDeclaration) contains(position Position) bool {
+	if position.Line != d.Range.Start.Line || position.Line != d.Range.End.Line {
+		return false
+	}
+	return position.Character >= d.Range.Start.Character && position.Character <= d.Range.End.Character
 }
 
 type indexedLine struct {
@@ -560,6 +622,81 @@ func (d documentIndex) flowStartingAt(line int) *indexedFlow {
 		}
 	}
 	return nil
+}
+
+func (d documentIndex) declarationForWordAtPosition(word string, position Position) (indexedDeclaration, bool) {
+	if cube := d.cubeAt(position.Line); cube != nil {
+		if declaration, ok := cube.Errors[word]; ok {
+			return declaration, true
+		}
+	}
+	if flow := d.flowAt(position.Line); flow != nil {
+		if declaration, ok := flow.Blocks[word]; ok {
+			return declaration, true
+		}
+	}
+	if declaration, ok := d.TopLevel[word]; ok {
+		return declaration, true
+	}
+	if declaration, ok := d.Backends[word]; ok {
+		return declaration, true
+	}
+	if declaration, ok := d.FlowBlocks[word]; ok {
+		return declaration, true
+	}
+	return indexedDeclaration{}, false
+}
+
+func (d documentIndex) references(uri string, word string) []Location {
+	var locations []Location
+	for lineNumber, line := range d.Lines {
+		limit := len(line.Stripped)
+		for offset := 0; offset < limit; {
+			index := strings.Index(line.Raw[offset:limit], word)
+			if index < 0 {
+				break
+			}
+			start := offset + index
+			end := start + len(word)
+			if isIdentifierBoundary(line.Raw, start, end) && !insideString(line.Raw[:start]) {
+				locations = append(locations, Location{
+					URI:   uri,
+					Range: d.rangeForBytes(lineNumber, start, end),
+				})
+			}
+			offset = end
+		}
+	}
+	return locations
+}
+
+func isIdentifierBoundary(line string, start int, end int) bool {
+	before := start == 0 || !isIdentifierByte(line[start-1])
+	after := end >= len(line) || !isIdentifierByte(line[end])
+	return before && after
+}
+
+func insideString(prefix string) bool {
+	inString := false
+	escaped := false
+	for _, r := range prefix {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		if r == '"' {
+			inString = !inString
+		}
+	}
+	return inString
+}
+
+func rangeEqual(a Range, b Range) bool {
+	return a.Start == b.Start && a.End == b.End
 }
 
 func blockHeader(line string) (string, string, bool) {
@@ -977,6 +1114,7 @@ type initializeResult struct {
 type serverCapabilities struct {
 	TextDocumentSync       int  `json:"textDocumentSync"`
 	DefinitionProvider     bool `json:"definitionProvider"`
+	ReferencesProvider     bool `json:"referencesProvider"`
 	DocumentSymbolProvider bool `json:"documentSymbolProvider"`
 }
 
@@ -1010,6 +1148,16 @@ type didSaveParams struct {
 type definitionParams struct {
 	TextDocument textDocumentIdentifier `json:"textDocument"`
 	Position     Position               `json:"position"`
+}
+
+type referenceParams struct {
+	TextDocument textDocumentIdentifier `json:"textDocument"`
+	Position     Position               `json:"position"`
+	Context      referenceContext       `json:"context"`
+}
+
+type referenceContext struct {
+	IncludeDeclaration bool `json:"includeDeclaration"`
 }
 
 type documentSymbolParams struct {

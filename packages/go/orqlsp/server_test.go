@@ -223,6 +223,56 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestDefinitionOnTypeAliasDeclarationReturnsUsages(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+type UUID = uuid;
+
+entity Customer {
+  id: UUID = 1;
+}
+
+command CreateOrder {
+  customer_id: UUID = 1;
+}
+`
+	result := DefinitionResult("file:///tmp/workflow.orq", text, positionOf(t, text, "type UUID", "UUID"))
+	locations, ok := result.([]Location)
+	if !ok {
+		t.Fatalf("expected definition result to list usages, got %#v", result)
+	}
+	if got, want := len(locations), 2; got != want {
+		t.Fatalf("expected %d usages without the declaration, got %d: %+v", want, got, locations)
+	}
+	if locations[0].Range.Start.Line != 6 || locations[1].Range.Start.Line != 10 {
+		t.Fatalf("unexpected usage locations: %+v", locations)
+	}
+}
+
+func TestReferencesReturnsTypeAliasDeclarationAndUsages(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+type UUID = uuid;
+
+entity Customer {
+  id: UUID = 1;
+}
+
+command CreateOrder {
+  customer_id: UUID = 1;
+}
+`
+	locations := References("file:///tmp/workflow.orq", text, positionOf(t, text, "id: UUID", "UUID"), true)
+	if got, want := len(locations), 3; got != want {
+		t.Fatalf("expected %d references including declaration, got %d: %+v", want, got, locations)
+	}
+	if locations[0].Range.Start.Line != 3 || locations[1].Range.Start.Line != 6 || locations[2].Range.Start.Line != 10 {
+		t.Fatalf("unexpected reference locations: %+v", locations)
+	}
+}
+
 func TestDefinitionResolvesBackendReferencesAndAliases(t *testing.T) {
 	text := `syntax = "orq/v1";
 package demo.orders.v1;
@@ -617,6 +667,48 @@ func TestServerRespondsToDefinitionRequest(t *testing.T) {
 		}
 	}
 	t.Fatalf("expected definition response in %s", output.String())
+}
+
+func TestServerRespondsToReferencesRequest(t *testing.T) {
+	text := "syntax = \"orq/v1\";\npackage demo.orders.v1;\n\ntype UUID = uuid;\n\ncommand CreateOrder {\n  id: UUID = 1;\n}\n"
+	input := lspMessage(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`) +
+		lspMessage(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/workflow.orq","text":`+strconv.Quote(text)+`}}}`) +
+		lspMessage(`{"jsonrpc":"2.0","id":2,"method":"textDocument/references","params":{"textDocument":{"uri":"file:///tmp/workflow.orq"},"position":{"line":6,"character":7},"context":{"includeDeclaration":true}}}`) +
+		lspMessage(`{"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}`) +
+		lspMessage(`{"jsonrpc":"2.0","method":"exit"}`)
+	var output bytes.Buffer
+	server := NewServer(strings.NewReader(input), &output)
+	if err := server.Run(); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := DecodeMessages(output.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range messages {
+		var envelope struct {
+			ID int `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if envelope.ID == 2 {
+			var msg struct {
+				Result []Location `json:"result"`
+			}
+			if err := json.Unmarshal(raw, &msg); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := len(msg.Result), 2; got != want {
+				t.Fatalf("expected %d references, got %d: %+v", want, got, msg.Result)
+			}
+			if msg.Result[0].Range.Start.Line != 3 || msg.Result[1].Range.Start.Line != 6 {
+				t.Fatalf("unexpected references response: %+v", msg.Result)
+			}
+			return
+		}
+	}
+	t.Fatalf("expected references response in %s", output.String())
 }
 
 func findDocumentSymbol(symbols []DocumentSymbol, name string) *DocumentSymbol {

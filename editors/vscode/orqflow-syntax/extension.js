@@ -35,6 +35,11 @@ class OrqLspClient {
         provideDefinition: (document, position) => this.provideDefinition(document, position),
       }),
     );
+    this.context.subscriptions.push(
+      vscode.languages.registerReferenceProvider({ language: "orq" }, {
+        provideReferences: (document, position) => this.provideReferences(document, position),
+      }),
+    );
 
     for (const document of vscode.workspace.textDocuments) {
       this.didOpen(document);
@@ -175,15 +180,28 @@ class OrqLspClient {
     if (!result) {
       return undefined;
     }
-    return new vscode.Location(
-      vscode.Uri.parse(result.uri),
-      new vscode.Range(
-        result.range.start.line,
-        result.range.start.character,
-        result.range.end.line,
-        result.range.end.character,
-      ),
-    );
+    if (Array.isArray(result)) {
+      return result.map((location) => toVSCodeLocation(location));
+    }
+    return toVSCodeLocation(result);
+  }
+
+  async provideReferences(document, position) {
+    if (!isOrqDocument(document) || !this.process) {
+      return undefined;
+    }
+    if (!this.openDocuments.has(document.uri.toString())) {
+      this.didOpen(document);
+    }
+    const result = await this.request("textDocument/references", {
+      textDocument: { uri: document.uri.toString() },
+      position: { line: position.line, character: position.character },
+      context: { includeDeclaration: true },
+    });
+    if (!Array.isArray(result)) {
+      return undefined;
+    }
+    return result.map((location) => toVSCodeLocation(location));
   }
 
   request(method, params) {
@@ -224,6 +242,18 @@ class OrqLspClient {
       this.process.kill();
     }
   }
+}
+
+function toVSCodeLocation(location) {
+  return new vscode.Location(
+    vscode.Uri.parse(location.uri),
+    new vscode.Range(
+      location.range.start.line,
+      location.range.start.character,
+      location.range.end.line,
+      location.range.end.character,
+    ),
+  );
 }
 
 function resolveServerCommand() {

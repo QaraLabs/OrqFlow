@@ -27,7 +27,7 @@ task build
 task check
 ```
 
-`task setup` installs only the JS workspace dependencies for `apps/web`. Backend, compiler, runtime, migrations, and examples are Go module code.
+`task setup` installs the JS workspace dependencies for `apps/web`, symlinks the repo-local VS Code/Zed extensions when the editor extension install folders already exist, and rebuilds the local Zed grammar artifact. Backend, compiler, runtime, migrations, and examples are Go module code.
 
 `task generate` refreshes SQLC output, Go generate outputs, and the committed example contract artifacts under `examples/orders-mini/gen`.
 

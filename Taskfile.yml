@@ -17,9 +17,10 @@ tasks:
       - task --list
 
   setup:
-    desc: Install JS workspace dependencies
+    desc: Install JS workspace dependencies and available editor extensions
     cmds:
       - pnpm install
+      - bash scripts/install-editor-extensions.sh
 
   # Generation and build
 
