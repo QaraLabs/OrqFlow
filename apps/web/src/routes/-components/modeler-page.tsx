@@ -2,6 +2,8 @@ import {
   AlertTriangle,
   Home,
   Menu,
+  PanelRightClose,
+  PanelRightOpen,
   PencilLine,
   RefreshCcw,
   Save,
@@ -10,7 +12,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { OpenWorkflowContentPayload } from "@/lib/api/modeler";
-import type { PaletteBlockKind } from "./modeler-flow-graph";
 
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -26,7 +27,9 @@ import {
   useSaveModelerDocumentMutation,
   useSaveModelerLayoutMutation,
 } from "@/lib/api/modeler";
+import { cn } from "@/lib/utils";
 
+import type { PaletteBlockKind } from "./modeler-flow-graph";
 import type { OrqDocument, OrqImportState } from "./types";
 
 import { FlowCanvas } from "./flow-canvas";
@@ -79,6 +82,8 @@ export function ModelerPage() {
   const [selectedFlowName, setSelectedFlowName] = useState("");
   const [selectedBlockId, setSelectedBlockId] = useState("");
   const [selectedEdgeId, setSelectedEdgeId] = useState("");
+  const [paletteOpen, setPaletteOpen] = useState(true);
+  const [workbenchOpen, setWorkbenchOpen] = useState(true);
   const [browserFileHandle, setBrowserFileHandle] =
     useState<BrowserFileHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -290,6 +295,16 @@ export function ModelerPage() {
     ? canvasBlocks.find((block) => block.id === selectedEdge.to)
     : undefined;
   const importDrafts = documentDraft?.imports ?? [];
+  const editorGridClassName = cn(
+    "grid min-h-0 flex-1 gap-4 p-4",
+    paletteOpen && workbenchOpen
+      ? "lg:grid-cols-[18rem_minmax(0,1fr)_26rem]"
+      : paletteOpen
+        ? "lg:grid-cols-[18rem_minmax(0,1fr)]"
+        : workbenchOpen
+          ? "lg:grid-cols-[minmax(0,1fr)_26rem]"
+          : "lg:grid-cols-[minmax(0,1fr)]",
+  );
 
   function moveBlock(blockId: string, position: { x: number; y: number }) {
     replaceFlowBlocks(updateBlockLayout(canvasBlocks, blockId, position));
@@ -465,9 +480,20 @@ export function ModelerPage() {
     <main className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <header className="border-b border-border/70 bg-card/70 px-4 py-3 backdrop-blur">
         <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            size="icon"
+            variant={paletteOpen ? "secondary" : "outline"}
+            aria-label={
+              paletteOpen ? "Hide block selector" : "Show block selector"
+            }
+            title={paletteOpen ? "Hide block selector" : "Show block selector"}
+            onClick={() => setPaletteOpen((current) => !current)}
+          >
+            <Menu className="h-4 w-4" />
+          </Button>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-sm font-semibold">
-              <Menu className="h-4 w-4 text-primary" />
               OrqFlow Modeler
             </div>
             <div className="truncate text-xs text-muted-foreground">
@@ -512,6 +538,21 @@ export function ModelerPage() {
           <Button
             size="sm"
             variant="secondary"
+            type="button"
+            onClick={() => setWorkbenchOpen((current) => !current)}
+            aria-label={workbenchOpen ? "Hide right panel" : "Show right panel"}
+            title={workbenchOpen ? "Hide right panel" : "Show right panel"}
+          >
+            {workbenchOpen ? (
+              <PanelRightClose className="mr-2 h-4 w-4" />
+            ) : (
+              <PanelRightOpen className="mr-2 h-4 w-4" />
+            )}
+            Inspector
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
             disabled={state.isFetching || documentState.isFetching}
             onClick={() => void reloadFromDisk()}
           >
@@ -538,15 +579,17 @@ export function ModelerPage() {
         ) : null}
       </header>
 
-      <div className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[18rem_minmax(0,1fr)_26rem]">
-        <aside className="min-h-0">
-          <ModelerPalette
-            flowNames={flowNames}
-            selectedFlowName={activeFlowName}
-            onSelectFlow={setSelectedFlowName}
-            onAddBlock={addBlock}
-          />
-        </aside>
+      <div className={editorGridClassName}>
+        {paletteOpen ? (
+          <aside className="min-h-0">
+            <ModelerPalette
+              flowNames={flowNames}
+              selectedFlowName={activeFlowName}
+              onSelectFlow={setSelectedFlowName}
+              onAddBlock={addBlock}
+            />
+          </aside>
+        ) : null}
 
         <section className="relative min-h-0 overflow-hidden rounded-2xl border border-border/70 bg-card/30">
           <FlowCanvas
@@ -570,33 +613,35 @@ export function ModelerPage() {
           />
         </section>
 
-        <aside className="min-h-0">
-          <ModelerWorkbench
-            tab={inspectorTab}
-            imports={importDrafts}
-            importStates={documentState.data?.imports ?? []}
-            document={documentDraft}
-            selectedImportIndex={selectedImportIndex}
-            selectedFlowName={activeFlowName}
-            previewFlowName={documentState.data?.definition.name ?? ""}
-            selectedBlock={selectedBlock}
-            selectedEdge={selectedEdge}
-            selectedEdgeSource={selectedEdgeSource}
-            selectedEdgeTarget={selectedEdgeTarget}
-            onTabChange={setInspectorTab}
-            onSelectImport={setSelectedImportIndex}
-            onAddImport={addImport}
-            onRemoveImport={removeImport}
-            onOpenImport={openImportedWorkflow}
-            onUpdateImport={updateImport}
-            onSelectFlow={setSelectedFlowName}
-            onDocumentChange={(next) => {
-              setDocumentDraft(next);
-              setDocumentDirty(true);
-            }}
-            onChangeEdge={changeEdge}
-          />
-        </aside>
+        {workbenchOpen ? (
+          <aside className="min-h-0">
+            <ModelerWorkbench
+              tab={inspectorTab}
+              imports={importDrafts}
+              importStates={documentState.data?.imports ?? []}
+              document={documentDraft}
+              selectedImportIndex={selectedImportIndex}
+              selectedFlowName={activeFlowName}
+              previewFlowName={documentState.data?.definition.name ?? ""}
+              selectedBlock={selectedBlock}
+              selectedEdge={selectedEdge}
+              selectedEdgeSource={selectedEdgeSource}
+              selectedEdgeTarget={selectedEdgeTarget}
+              onTabChange={setInspectorTab}
+              onSelectImport={setSelectedImportIndex}
+              onAddImport={addImport}
+              onRemoveImport={removeImport}
+              onOpenImport={openImportedWorkflow}
+              onUpdateImport={updateImport}
+              onSelectFlow={setSelectedFlowName}
+              onDocumentChange={(next) => {
+                setDocumentDraft(next);
+                setDocumentDirty(true);
+              }}
+              onChangeEdge={changeEdge}
+            />
+          </aside>
+        ) : null}
       </div>
     </main>
   );

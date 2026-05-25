@@ -22,7 +22,7 @@ import {
   Position,
   ReactFlow,
 } from "@xyflow/react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   BaseNode,
@@ -148,6 +148,11 @@ export function FlowCanvas(props: {
   const [dragPositions, setDragPositions] = useState<
     Record<string, DragPosition | undefined>
   >({});
+  const dragFrameRef = useRef<number | null>(null);
+  const pendingDragPositionRef = useRef<{
+    blockId: string;
+    position: DragPosition;
+  } | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const blockStructureKey = useMemo(
     () =>
@@ -299,17 +304,48 @@ export function FlowCanvas(props: {
   }
 
   function updateZoom(viewport: Viewport) {
-    setZoom(viewport.zoom);
+    setZoom((current) =>
+      Math.round(current * ZOOM_PERCENT) ===
+      Math.round(viewport.zoom * ZOOM_PERCENT)
+        ? current
+        : viewport.zoom,
+    );
   }
 
   function updateDragPosition(blockId: string, position: DragPosition) {
-    setDragPositions((current) => ({
-      ...current,
-      [blockId]: position,
-    }));
+    pendingDragPositionRef.current = { blockId, position };
+    if (dragFrameRef.current !== null) {
+      return;
+    }
+    dragFrameRef.current = window.requestAnimationFrame(() => {
+      dragFrameRef.current = null;
+      const pending = pendingDragPositionRef.current;
+      if (!pending) {
+        return;
+      }
+      setDragPositions((current) => {
+        const existing = current[pending.blockId];
+        if (
+          existing &&
+          existing.x === pending.position.x &&
+          existing.y === pending.position.y
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          [pending.blockId]: pending.position,
+        };
+      });
+    });
   }
 
   function commitDragPosition(blockId: string, position: DragPosition) {
+    if (dragFrameRef.current !== null) {
+      window.cancelAnimationFrame(dragFrameRef.current);
+      dragFrameRef.current = null;
+    }
+    pendingDragPositionRef.current = null;
     const snapped = {
       x: snap(position.x),
       y: snap(position.y),
@@ -324,6 +360,15 @@ export function FlowCanvas(props: {
   useEffect(() => {
     setDragPositions({});
   }, [baseCanvasNodes]);
+
+  useEffect(
+    () => () => {
+      if (dragFrameRef.current !== null) {
+        window.cancelAnimationFrame(dragFrameRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!instance || baseCanvasNodes.length === 0) {
@@ -373,7 +418,11 @@ export function FlowCanvas(props: {
         elementsSelectable
         proOptions={{ hideAttribution: true }}
         onInit={setInstance}
-        onMove={(_, viewport) => updateZoom(viewport)}
+        onMove={
+          mode === "readonly"
+            ? (_, viewport) => updateZoom(viewport)
+            : undefined
+        }
         onNodeClick={(_, node) => props.onSelectBlock?.(node.id)}
         onEdgeClick={(_, edge) =>
           edge.data?.editable
