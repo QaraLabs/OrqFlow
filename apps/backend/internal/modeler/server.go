@@ -798,7 +798,7 @@ func updateEdgeAnnotations(content, flow string, edges []LayoutEdge) (string, er
 				depth++
 				continue
 			}
-			if trimmed == "}" {
+			if strings.HasPrefix(trimmed, "}") {
 				if depth == 0 {
 					end = cursor
 					break
@@ -861,10 +861,22 @@ func sourceLineEdge(line, gatewayFrom string, routeIndexByFrom map[string]int) (
 	if trimmed == "" || strings.HasPrefix(trimmed, "//") {
 		return sourceEdge{}, gatewayFrom, false
 	}
-	if trimmed == "}" {
+	if strings.HasPrefix(trimmed, "}") {
+		if gatewayFrom != "" {
+			if target, ok := targetAfterArrow(trimmed); ok {
+				from := normalizeID(gatewayFrom)
+				to := normalizeID(target)
+				return sourceEdge{id: from + "->" + to, from: from, to: to}, "", true
+			}
+		}
 		return sourceEdge{}, "", false
 	}
 	if from, ok := gatewayHeaderFrom(trimmed); ok {
+		if target, ok := targetAfterArrow(trimmed); ok {
+			normalizedFrom := normalizeID(from)
+			to := normalizeID(target)
+			return sourceEdge{id: normalizedFrom + "->" + to, from: normalizedFrom, to: to}, from, true
+		}
 		return sourceEdge{}, from, false
 	}
 	if gatewayFrom != "" {
@@ -887,21 +899,38 @@ func sourceLineEdge(line, gatewayFrom string, routeIndexByFrom map[string]int) (
 }
 
 func gatewayHeaderFrom(line string) (string, bool) {
-	switch {
-	case strings.HasPrefix(line, "exclusive ") && strings.HasSuffix(line, "{"):
-		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "exclusive "), "{"))), true
-	case strings.HasPrefix(line, "loop ") && strings.HasSuffix(line, "{"):
-		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "loop "), "{"))), true
-	case strings.HasPrefix(line, "parallel ") && strings.HasSuffix(line, "{"):
-		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "parallel "), "{"))), true
-	case strings.HasPrefix(line, "inclusive ") && strings.HasSuffix(line, "{"):
-		return stripColor(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "inclusive "), "{"))), true
-	case strings.HasPrefix(line, "if ") && strings.HasSuffix(line, "{"):
+	if !strings.HasSuffix(line, "{") {
+		return "", false
+	}
+	switch keyword, rest, ok := strings.Cut(line, " "); {
+	case !ok:
+		return "", false
+	case keyword == "if":
 		header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(line, "if "), "{"))
 		name, _, ok := strings.Cut(header, " when ")
 		return strings.TrimSpace(name), ok
+	case isGatewayHeaderKeyword(keyword):
+		header := strings.TrimSpace(strings.TrimSuffix(rest, "{"))
+		header = stripColor(header)
+		if left, _, ok := strings.Cut(header, " -> "); ok {
+			header = left
+		}
+		fields := strings.Fields(header)
+		if len(fields) == 0 {
+			return "", false
+		}
+		return fields[0], true
 	default:
 		return "", false
+	}
+}
+
+func isGatewayHeaderKeyword(keyword string) bool {
+	switch keyword {
+	case "choose", "fork", "join", "race", "repeat", "exclusive", "loop", "parallel", "inclusive":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -911,7 +940,7 @@ func linearEdge(line string) (string, string, bool) {
 		return "", "", false
 	}
 	switch keyword {
-	case "receive", "step", "task", "timer":
+	case "start", "call", "wait", "task", "receive", "step", "timer":
 	default:
 		return "", "", false
 	}
@@ -919,11 +948,10 @@ func linearEdge(line string) (string, string, bool) {
 	if !ok {
 		return "", "", false
 	}
-	name := strings.TrimSpace(left)
-	if beforeEquals, _, ok := strings.Cut(name, "="); ok {
-		name = strings.TrimSpace(beforeEquals)
+	name, ok := linearSourceName(keyword, left)
+	if !ok {
+		return "", "", false
 	}
-	name = stripColor(name)
 	target, ok := targetAfterArrow(line)
 	return name, target, ok
 }
@@ -938,18 +966,34 @@ func linearSource(line string) (string, bool) {
 		return "", false
 	}
 	switch keyword {
-	case "receive", "step", "task", "timer":
+	case "call", "wait", "task", "receive", "step", "timer":
 	default:
 		return "", false
 	}
-	name := stripColor(strings.TrimSpace(rest))
-	if beforeEquals, _, ok := strings.Cut(name, "="); ok {
-		name = strings.TrimSpace(beforeEquals)
-	}
-	if keyword == "receive" && !strings.Contains(rest, "=") {
+	name, ok := linearSourceName(keyword, rest)
+	if !ok {
 		return "", false
 	}
 	return normalizeID(name), true
+}
+
+func linearSourceName(keyword, rest string) (string, bool) {
+	rest = stripColor(strings.TrimSpace(rest))
+	if keyword == "start" {
+		return "start", true
+	}
+	if beforeEquals, _, ok := strings.Cut(rest, "="); ok {
+		name := strings.TrimSpace(beforeEquals)
+		return name, name != ""
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", false
+	}
+	if keyword == "receive" {
+		return "", false
+	}
+	return fields[0], true
 }
 
 func stripColor(line string) string {
@@ -1010,14 +1054,68 @@ func rewriteLineNote(line, annotation string) string {
 	if !ok {
 		return line
 	}
+	_, right, _ := strings.Cut(body, "->")
+	afterTarget := ""
+	if targetStart := strings.Index(right, target); targetStart >= 0 {
+		afterTarget = stripNoteModifier(strings.TrimSpace(right[targetStart+len(target):]))
+	}
 	rewritten := strings.TrimRight(body[:arrowIndex+2], " \t") + " " + target
 	if annotation = strings.TrimSpace(annotation); annotation != "" {
 		rewritten += " note " + strconv.Quote(annotation)
+	}
+	if afterTarget != "" {
+		rewritten += " " + afterTarget
 	}
 	if hasSemicolon {
 		rewritten += ";"
 	}
 	return indent + rewritten
+}
+
+func stripNoteModifier(rest string) string {
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return ""
+	}
+	noteStart := strings.Index(rest, " note ")
+	notePrefixLen := len(" note ")
+	if strings.HasPrefix(rest, "note ") {
+		noteStart = 0
+		notePrefixLen = len("note ")
+	}
+	if noteStart < 0 {
+		return rest
+	}
+	before := strings.TrimSpace(rest[:noteStart])
+	after := strings.TrimSpace(rest[noteStart+notePrefixLen:])
+	if strings.HasPrefix(after, `"`) {
+		escaped := false
+		for index, r := range after[1:] {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if r == '\\' {
+				escaped = true
+				continue
+			}
+			if r == '"' {
+				after = strings.TrimSpace(after[index+2:])
+				return strings.Join(compactStrings(before, after), " ")
+			}
+		}
+	}
+	return before
+}
+
+func compactStrings(values ...string) []string {
+	compacted := make([]string, 0, len(values))
+	for _, value := range values {
+		if value != "" {
+			compacted = append(compacted, value)
+		}
+	}
+	return compacted
 }
 
 func appendLineNote(line, target, annotation string) string {

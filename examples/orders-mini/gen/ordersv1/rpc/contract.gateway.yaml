@@ -12,3 +12,6 @@ http:
     - selector: commerce.orders.v1.OrdersReceiverService.ApproveOrderReceiverV2
       post: /receivers/approve-order-receiver-v2
       body: "*"
+    - selector: commerce.orders.v1.OrdersTaskService.CompleteReviewOrderTask
+      post: /tasks/review-order/complete
+      body: "*"

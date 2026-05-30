@@ -91,7 +91,7 @@ type WorkflowEdgeData = {
   condition?: string;
   default?: boolean;
   annotation?: string;
-  loopRole?: "repeat" | "exit";
+  loopRole?: string;
   path: string;
   labelX: number;
   labelY: number;
@@ -587,7 +587,12 @@ function defaultSourceHandles(
   block: WorkflowBlock,
   mode: "readonly" | "modeler",
 ) {
-  if (mode !== "modeler" || block.kind === "finish" || block.kind === "kill") {
+  if (
+    mode !== "modeler" ||
+    block.kind === "finish" ||
+    block.kind === "kill" ||
+    block.kind === "end"
+  ) {
     return [];
   }
   return [
@@ -936,7 +941,7 @@ function blockShapeClass(kind: string) {
   if (kind === "start") {
     return "rounded-full p-0";
   }
-  if (kind === "finish") {
+  if (kind === "finish" || kind === "end") {
     return "rounded-full border-4 p-0";
   }
   if (kind === "kill") {

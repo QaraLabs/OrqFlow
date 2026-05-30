@@ -5,6 +5,9 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/google/uuid"
 )
 
 func (s *Service) AdvanceAll(ctx context.Context) error {
@@ -88,6 +91,16 @@ func (s *Service) advanceRequest(ctx context.Context, requestID, onlyExecutionID
 			continue
 		}
 		changed = true
+		if execution.Status == ExecutionStatusWaiting && execution.DelayedTarget != "" && execution.WakeUpAt != nil && !now.Before(*execution.WakeUpAt) {
+			nextExecutionID := execution.ExecutionID
+			if execution.DelayedTarget != execution.BlockID {
+				nextExecutionID = uuid.NewString()
+			}
+			step.activateNextBlockFromEdge(idx, execution.DelayedTarget, nextExecutionID, execution.DelayedEdgeID, execution.ArrivalID)
+			step.addEvent(execution.ExecutionID, workflow.EventTypeTimerFired, "delayed route fired", workflow.NewEventPayload(workflow.PayloadBlockID(execution.BlockID), workflow.PayloadTo(execution.DelayedTarget), workflow.PayloadEdgeID(execution.DelayedEdgeID)))
+			step.addActivatedEvent(nextExecutionID, execution.DelayedTarget, execution.DelayedEdgeID)
+			continue
+		}
 		step.handleExecution(idx, execution, block)
 		if request.Status != RequestStatusActive {
 			break
@@ -121,8 +134,8 @@ func isDueWaitingExecution(execution ExecutionState, block BlockSpec, now time.T
 	if execution.Status != ExecutionStatusWaiting || execution.WakeUpAt == nil {
 		return false
 	}
-	if block.Kind != BlockKindTimer && block.Kind != BlockKindService {
-		return false
+	if block.Kind != BlockKindTimer && block.Kind != BlockKindService && block.Kind != BlockKindTask {
+		return execution.DelayedTarget != "" || block.Kind == BlockKindRace
 	}
 	return !now.Before(*execution.WakeUpAt)
 }

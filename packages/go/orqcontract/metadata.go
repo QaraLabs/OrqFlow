@@ -39,10 +39,11 @@ type DSLConstructMetadata struct {
 var (
 	topLevelPreambleKeywords = []string{KeywordSyntax, KeywordPackage, KeywordOption, KeywordImport, KeywordBackends}
 	receiverFieldKeywords    = []string{KeywordAccepts, KeywordReturns, KeywordEmits, KeywordBackend, KeywordIdempotencyKey, KeywordTimeout}
-	cubeFieldKeywords        = []string{KeywordInput, KeywordOutput, KeywordBackend, KeywordError, KeywordOnError, KeywordOnFail, KeywordRetry}
+	cubeFieldKeywords        = []string{KeywordInput, KeywordOutput, KeywordBackend, KeywordError, KeywordOnError, KeywordOnFail, KeywordRetry, KeywordUndo}
+	taskFieldKeywords        = []string{KeywordInput, KeywordOutput, KeywordBackend, KeywordTimeout}
 	retryFieldKeywords       = []string{KeywordMaxAttempts, KeywordBackoff}
 	routeKeywords            = []string{KeywordWhen, KeywordDefault}
-	loopRouteKeywords        = []string{KeywordRepeat, KeywordExit}
+	loopRouteKeywords        = []string{KeywordAgain, KeywordExit}
 	layoutFieldKeywords      = []string{KeywordBlock}
 )
 
@@ -55,22 +56,22 @@ var topLevelBlockMetadata = []DSLConstructMetadata{
 	{Keyword: KeywordEnum, BlockKind: KeywordEnum, VisualLabel: "Enum", VisualIcon: "list", VisualCategory: DSLCategorySchema, LSPSymbolKind: DSLSymbolKindEnum, DocsSummary: "Closed set of named values.", DocsExample: "enum OrderStatus { ORDER_STATUS_PENDING = 1; }"},
 	{Keyword: KeywordReceiver, BlockKind: KeywordReceiver, AllowedFields: receiverFieldKeywords, VisualLabel: "Receiver", VisualIcon: "inbox", VisualCategory: DSLCategoryContract, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "External entry point for messages.", DocsExample: "receiver CreateOrderReceiver { backend = orders; accepts CreateOrder; }"},
 	{Keyword: KeywordCube, BlockKind: KeywordCube, AllowedFields: cubeFieldKeywords, VisualLabel: "Cube", VisualIcon: "box", VisualCategory: DSLCategoryContract, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Service unit used by a workflow step.", DocsExample: "cube ValidateOrder { backend = orders; input CreateOrder; output CreateOrder; }"},
-	{Keyword: KeywordFlow, BlockKind: KeywordFlow, AllowedFields: []string{KeywordReceive, KeywordStep, KeywordTask, KeywordTimer, KeywordKill, KeywordFinish, KeywordExclusive, KeywordIf, KeywordLoop, KeywordParallel, KeywordInclusive, KeywordReturns}, VisualLabel: "Flow", VisualIcon: "workflow", VisualCategory: DSLCategoryFlow, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Workflow block graph.", DocsExample: "flow CreateOrderFlow { receive CreateOrderReceiver; }"},
+	{Keyword: KeywordTask, BlockKind: KeywordTask, AllowedFields: taskFieldKeywords, VisualLabel: "Task", VisualIcon: "square-check", VisualCategory: DSLCategoryContract, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Operator task contract.", DocsExample: "task ReviewOrder { input Order; output Approval; }"},
+	{Keyword: KeywordFlow, BlockKind: KeywordFlow, AllowedFields: []string{KeywordStart, KeywordCall, KeywordTask, KeywordWait, KeywordChoose, KeywordFork, KeywordJoin, KeywordRace, KeywordRepeat, KeywordEnd, KeywordReturns}, VisualLabel: "Flow", VisualIcon: "workflow", VisualCategory: DSLCategoryFlow, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Workflow block graph.", DocsExample: "flow CreateOrderFlow { start CreateOrderReceiver -> validate; }"},
 	{Keyword: KeywordLayout, BlockKind: KeywordLayout, AllowedFields: layoutFieldKeywords, VisualLabel: "Layout", VisualIcon: "layout-dashboard", VisualCategory: DSLCategoryLayout, LSPSymbolKind: DSLSymbolKindObject, DocsSummary: "Canvas positions for flow blocks.", DocsExample: "layout CreateOrderFlow { block validate at 240,0; }"},
 }
 
 var flowBlockMetadata = []DSLConstructMetadata{
-	{Keyword: KeywordReceive, BlockKind: string(FlowStepKindReceive), FlowStepKind: FlowStepKindReceive, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Receiver", VisualIcon: "inbox", VisualCategory: DSLCategoryEvent, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Waits for an incoming receiver message.", DocsExample: "receive approval = ApproveOrderReceiver -> validate;"},
-	{Keyword: KeywordStep, BlockKind: string(FlowStepKindService), FlowStepKind: FlowStepKindService, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Cube", VisualIcon: "box", VisualCategory: DSLCategoryFlow, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Runs a cube service.", DocsExample: "step validate = ValidateOrder -> route;"},
-	{Keyword: KeywordTask, BlockKind: string(FlowStepKindTask), FlowStepKind: FlowStepKindTask, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Task", VisualIcon: "square-check", VisualCategory: DSLCategoryFlow, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Marks an operator-visible task block.", DocsExample: "task review -> finish;"},
-	{Keyword: KeywordTimer, BlockKind: string(FlowStepKindTimer), FlowStepKind: FlowStepKindTimer, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Timer", VisualIcon: "timer", VisualCategory: DSLCategoryEvent, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Waits for a duration before continuing.", DocsExample: "timer wait = 2s -> review;"},
-	{Keyword: KeywordKill, BlockKind: string(FlowStepKindKill), FlowStepKind: FlowStepKindKill, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Kill", VisualIcon: "octagon-x", VisualCategory: DSLCategoryEvent, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Terminates the request unsuccessfully.", DocsExample: "kill reject;"},
-	{Keyword: KeywordFinish, BlockKind: string(FlowStepKindFinish), FlowStepKind: FlowStepKindFinish, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Finish", VisualIcon: "circle-check", VisualCategory: DSLCategoryEvent, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Completes the request.", DocsExample: "finish done;"},
-	{Keyword: KeywordExclusive, BlockKind: string(FlowStepKindExclusiveGateway), FlowStepKind: FlowStepKindExclusiveGateway, AllowedFields: routeKeywords, VisualLabel: "Exclusive Gateway", VisualIcon: "git-branch", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Chooses one route by condition with a default.", DocsExample: "exclusive route { when ok -> done; default -> reject; }"},
-	{Keyword: KeywordIf, BlockKind: string(FlowStepKindExclusiveGateway), FlowStepKind: FlowStepKindExclusiveGateway, AllowedFields: routeKeywords, VisualLabel: "If Gateway", VisualIcon: "git-branch-plus", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Compact exclusive gateway with a shared condition.", DocsExample: "if approved when score > 10 { -> done; default -> reject; }"},
-	{Keyword: KeywordLoop, BlockKind: string(FlowStepKindLoopGateway), FlowStepKind: FlowStepKindLoopGateway, AllowedFields: loopRouteKeywords, VisualLabel: "Loop Gateway", VisualIcon: "repeat", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Routes loop repeats and exits.", DocsExample: "loop retry { repeat when tries < 3 -> validate; exit default -> done; }"},
-	{Keyword: KeywordParallel, BlockKind: string(FlowStepKindParallelGateway), FlowStepKind: FlowStepKindParallelGateway, AllowedFields: routeKeywords, VisualLabel: "Parallel Gateway", VisualIcon: "git-fork", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Starts one token for every outgoing branch.", DocsExample: "parallel notify { -> email; -> audit; }"},
-	{Keyword: KeywordInclusive, BlockKind: string(FlowStepKindInclusiveGateway), FlowStepKind: FlowStepKindInclusiveGateway, AllowedFields: routeKeywords, VisualLabel: "Inclusive Gateway", VisualIcon: "git-pull-request", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Starts tokens for every matching condition, with a default fallback.", DocsExample: "inclusive notify { when email -> email_user; when audit -> audit_log; default -> skip; }"},
+	{Keyword: KeywordStart, BlockKind: string(FlowStepKindStart), FlowStepKind: FlowStepKindStart, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Start", VisualIcon: "play", VisualCategory: DSLCategoryEvent, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Starts a flow from a receiver.", DocsExample: "start CreateOrderReceiver -> validate;"},
+	{Keyword: KeywordCall, BlockKind: string(FlowStepKindService), FlowStepKind: FlowStepKindService, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Call", VisualIcon: "box", VisualCategory: DSLCategoryFlow, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Runs a cube service.", DocsExample: "call validate ValidateOrder -> route;"},
+	{Keyword: KeywordWait, BlockKind: string(FlowStepKindWait), FlowStepKind: FlowStepKindWait, AllowedFields: []string{KeywordTimeout, KeywordColor, KeywordNote}, VisualLabel: "Wait", VisualIcon: "timer", VisualCategory: DSLCategoryEvent, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Waits for a receiver message or duration.", DocsExample: "wait approval ApproveOrderReceiver timeout 24h -> done;"},
+	{Keyword: KeywordChoose, BlockKind: string(FlowStepKindChoose), FlowStepKind: FlowStepKindChoose, AllowedFields: routeKeywords, VisualLabel: "Choose", VisualIcon: "git-branch", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Chooses one or many routes with a default.", DocsExample: "choose route { when ok -> done; default -> failed; }"},
+	{Keyword: KeywordFork, BlockKind: string(FlowStepKindFork), FlowStepKind: FlowStepKindFork, AllowedFields: routeKeywords, VisualLabel: "Fork", VisualIcon: "git-fork", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Starts one token for every route.", DocsExample: "fork side_work { -> audit; -> notify; }"},
+	{Keyword: KeywordJoin, BlockKind: string(FlowStepKindJoin), FlowStepKind: FlowStepKindJoin, VisualLabel: "Join", VisualIcon: "merge", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Waits for branch arrivals.", DocsExample: "join done wait all { audit_done; notify_done; } -> next;"},
+	{Keyword: KeywordRace, BlockKind: string(FlowStepKindRace), FlowStepKind: FlowStepKindRace, VisualLabel: "Race", VisualIcon: "timer-reset", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Continues with the first completed event or timer.", DocsExample: "race approval { on wait Approve -> ok; on time 24h -> expired; }"},
+	{Keyword: KeywordRepeat, BlockKind: string(FlowStepKindRepeat), FlowStepKind: FlowStepKindRepeat, AllowedFields: loopRouteKeywords, VisualLabel: "Repeat", VisualIcon: "repeat", VisualCategory: DSLCategoryGateway, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Bounded loop with timeout and delayed repeat edges.", DocsExample: "repeat poll timeout 10m -> failed { again when pending after 5s -> poll; exit default -> done; }"},
+	{Keyword: KeywordEnd, BlockKind: string(FlowStepKindEnd), FlowStepKind: FlowStepKindEnd, AllowedFields: []string{KeywordReturns}, VisualLabel: "End", VisualIcon: "circle-check", VisualCategory: DSLCategoryEvent, LSPSymbolKind: DSLSymbolKindEvent, DocsSummary: "Terminates the request with ok, failure, or cancel.", DocsExample: "end ok done returns price.output;"},
+	{Keyword: KeywordTask, BlockKind: string(FlowStepKindTask), FlowStepKind: FlowStepKindTask, AllowedFields: []string{KeywordColor, KeywordNote}, VisualLabel: "Task", VisualIcon: "square-check", VisualCategory: DSLCategoryFlow, LSPSymbolKind: DSLSymbolKindMethod, DocsSummary: "Creates a pending task from a task contract.", DocsExample: "task review ReviewOrder -> done;"},
 }
 
 var (
@@ -122,6 +123,10 @@ func CubeFieldKeywords() []string {
 	return copyStrings(cubeFieldKeywords)
 }
 
+func TaskFieldKeywords() []string {
+	return copyStrings(taskFieldKeywords)
+}
+
 func RetryFieldKeywords() []string {
 	return copyStrings(retryFieldKeywords)
 }
@@ -161,8 +166,8 @@ func BuiltInFlowStepKinds() []FlowStepKind {
 func FlowStepKeyword(kind FlowStepKind) string {
 	switch kind {
 	case FlowStepKindService:
-		return KeywordStep
-	case FlowStepKindReceive, FlowStepKindTask, FlowStepKindTimer:
+		return KeywordCall
+	case FlowStepKindReceive, FlowStepKindTask, FlowStepKindTimer, FlowStepKindStart, FlowStepKindWait, FlowStepKindChoose, FlowStepKindFork, FlowStepKindJoin, FlowStepKindRace, FlowStepKindRepeat, FlowStepKindEnd:
 		if metadata, ok := FlowStepMetadata(kind); ok {
 			return metadata.Keyword
 		}
@@ -184,6 +189,7 @@ func buildDSLKeywords() []string {
 		{KeywordRelation},
 		receiverFieldKeywords,
 		cubeFieldKeywords,
+		taskFieldKeywords,
 		retryFieldKeywords,
 		flowFieldKeywords,
 		routeKeywords,

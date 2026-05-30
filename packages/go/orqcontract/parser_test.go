@@ -95,6 +95,85 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestParseFinalV1FlowSyntax(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+/*
+  block comments are contract documentation.
+*/
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+receiver ApproveOrderReceiver {
+  accepts CreateOrder;
+  timeout = 24h;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+  error InvalidOrder;
+}
+
+task ReviewOrder {
+  input CreateOrder;
+  timeout = 24h;
+}
+
+flow CreateOrderFlow {
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder -> route {
+    on_error InvalidOrder -> failed;
+  }
+  choose route mode many {
+    when id != "" -> review;
+    default -> failed;
+  }
+  task review ReviewOrder mode manual -> wait_approval;
+  wait wait_approval ApproveOrderReceiver timeout 24h -> done;
+  repeat retry timeout 2m -> timeout {
+    again when id == "" after 1s -> validate;
+    exit default -> done;
+  }
+  fork fanout {
+    -> done;
+    -> failed;
+  }
+  end failure failed rollback;
+  end cancel timeout;
+  end ok done returns validate.output;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	flow := doc.Flows[0]
+	if flow.Receiver != "CreateOrderReceiver" {
+		t.Fatalf("unexpected flow receiver %q", flow.Receiver)
+	}
+	if got := flow.Steps[0]; got.Kind != FlowStepKindStart || got.Next != "validate" {
+		t.Fatalf("unexpected start step %+v", got)
+	}
+	if got := flow.Steps[1]; got.Kind != FlowStepKindService || got.Cube != "ValidateOrder" || len(got.Routes) != 1 {
+		t.Fatalf("unexpected call step %+v", got)
+	}
+	if got := flow.Steps[4]; got.Kind != FlowStepKindWait || got.Receiver != "ApproveOrderReceiver" || got.Timeout != "24h" {
+		t.Fatalf("unexpected wait step %+v", got)
+	}
+	if got := flow.Steps[len(flow.Steps)-1]; got.Kind != FlowStepKindEnd || got.Status != "ok" || got.Next != "validate.output" {
+		t.Fatalf("unexpected end step %+v", got)
+	}
+}
+
 func TestParseFileAndExclusiveRoutes(t *testing.T) {
 	source := `syntax = "orq/v1";
 package demo.orders.v1;
@@ -642,5 +721,49 @@ flow CreateOrderFlow {
 	}
 	if err := Validate(doc); err == nil {
 		t.Fatal("expected undeclared on_error validation error")
+	}
+}
+
+func TestParseJoinWithClosingArrowTarget(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  start CreateOrderReceiver -> audit
+
+  fork fanout {
+    -> audit
+    -> notify
+  }
+
+  task audit ReviewOrder mode system -> audit_done
+  task notify ReviewOrder mode system -> notify_done
+
+  join joined wait all {
+    audit_done
+    notify_done optional
+  } -> done
+
+  end ok done
+}
+
+task ReviewOrder {
+  input CreateOrder;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	join := doc.Flows[0].Steps[4]
+	if join.Kind != FlowStepKindJoin || join.Next != "done" || len(join.Routes) != 2 || !join.Routes[1].Optional {
+		t.Fatalf("unexpected join step: %+v", join)
 	}
 }

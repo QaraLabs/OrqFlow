@@ -33,6 +33,10 @@ receiver CreateOrderReceiver {
   returns OrderCreated;
 }
 
+task ReviewOrder {
+  input CreateOrder;
+}
+
 cube ValidateOrder {
   input CreateOrder;
   output CreateOrder;
@@ -52,7 +56,7 @@ cube ValidateOrder {
 		t.Fatal(err)
 	}
 	source := string(raw)
-	for _, want := range []string{"type Order struct", "var ErrValidateOrderOrderNotFound", "type CreateOrderReceiver interface", "func (c *Client) CreateOrder", "func (s *Server) RegisterCreateOrderReceiver", "func (s *Server) RegisterGRPC", "func NewGateway"} {
+	for _, want := range []string{"type Order struct", "var ErrValidateOrderOrderNotFound", "type CreateOrderReceiver interface", "type ReviewOrderTaskCompletion struct", "func (c *Client) CompleteReviewOrderTask", "func (s *Server) RegisterReviewOrderTaskCompleter", "case \"tasks/review-order/complete\"", "func (s *Server) RegisterGRPC", "func NewGateway"} {
 		t.Run(want, func(t *testing.T) {
 			if !strings.Contains(source, want) {
 				t.Fatalf("generated source missing %q:\n%s", want, source)
@@ -71,7 +75,7 @@ cube ValidateOrder {
 		t.Fatal(err)
 	}
 	protoSource := string(proto)
-	for _, want := range []string{"service OrdersReceiverService", "rpc CreateOrder(.demo.orders.v1.CreateOrder) returns (.demo.orders.v1.OrderCreated)", "string order_id = 1"} {
+	for _, want := range []string{"import \"google/protobuf/struct.proto\"", "message ReviewOrderTaskCompletion", "service OrdersReceiverService", "service OrdersTaskService", "rpc CreateOrder(.demo.orders.v1.CreateOrder) returns (.demo.orders.v1.OrderCreated)", "rpc CompleteReviewOrderTask(.demo.orders.v1.ReviewOrderTaskCompletion) returns (google.protobuf.Empty)", "google.protobuf.Value output = 3 [json_name = \"output\"]", "string order_id = 1"} {
 		if !strings.Contains(protoSource, want) {
 			t.Fatalf("generated proto missing %q:\n%s", want, protoSource)
 		}
@@ -145,6 +149,8 @@ func TestGenerateGoForOrdersMiniWorkflow(t *testing.T) {
 		"type CreateOrderFlow struct",
 		"var ErrStepsValidateOrderV2CustomerNotFound",
 		"HandleApproveOrderReceiverV2(ctx context.Context, input ApproveOrderV2) error",
+		"type ReviewOrderTaskCompletion struct",
+		"func (c *Client) CompleteReviewOrderTask",
 	} {
 		if !strings.Contains(generated, want) {
 			t.Fatalf("generated orders mini source missing %q", want)
@@ -159,6 +165,7 @@ func TestGenerateGoForOrdersMiniWorkflow(t *testing.T) {
 		"enum OrderStatus",
 		"repeated CreateOrderItem items = 2",
 		"rpc ApproveOrderReceiverV2(.commerce.orders.v1.ApproveOrderV2) returns (google.protobuf.Empty)",
+		"rpc CompleteReviewOrderTask(.commerce.orders.v1.ReviewOrderTaskCompletion) returns (google.protobuf.Empty)",
 	} {
 		if !strings.Contains(protoSource, want) {
 			t.Fatalf("generated orders mini proto missing %q", want)

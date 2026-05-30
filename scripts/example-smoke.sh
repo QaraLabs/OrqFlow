@@ -16,6 +16,7 @@ attempts="${ORQFLOW_EXAMPLE_SMOKE_ATTEMPTS:-120}"
 sleep_seconds="${ORQFLOW_EXAMPLE_SMOKE_SLEEP_SECONDS:-0.5}"
 example_pid=""
 runtime_payload=""
+deployed_hash=""
 
 export ORQFLOW_DEMO_TIMEOUT_SECONDS="${ORQFLOW_DEMO_TIMEOUT_SECONDS:-90}"
 
@@ -35,9 +36,14 @@ trap cleanup EXIT INT TERM
 
 runtime_matches() {
 	payload="$1"
+	deployed_hash="$(sed -n "s/^Deployed ${expected_source_ref//\//\\/} as //p" "${log_path}" | tail -n 1)"
+	if [ -z "${deployed_hash}" ]; then
+		return 1
+	fi
 	if command -v jq >/dev/null 2>&1; then
-		jq -e --arg expected_source_ref "${expected_source_ref}" '
+		jq -e --arg expected_source_ref "${expected_source_ref}" --arg deployed_hash "${deployed_hash}" '
 			.workflowStatus.sourceRef == $expected_source_ref
+			and .workflowStatus.shortCommitHash == $deployed_hash
 			and (.workflowDefinition | type == "object")
 			and ((.workflowDefinition.name // "") != "")
 			and ((.workflowDefinition.blocks // []) | length > 0)
@@ -46,6 +52,7 @@ runtime_matches() {
 	fi
 
 	grep -Fq "\"sourceRef\":\"${expected_source_ref}\"" "${payload}" &&
+		grep -Fq "\"shortCommitHash\":\"${deployed_hash}\"" "${payload}" &&
 		grep -q "\"workflowDefinition\"" "${payload}" &&
 		grep -q "\"blocks\"" "${payload}"
 }

@@ -77,8 +77,13 @@ export type WorkflowBlock = {
   topic?: string;
   backend?: string;
   duration?: string;
+  timeout?: string;
   cube?: string;
+  task?: string;
   receiver?: string;
+  mode?: string;
+  endStatus?: string;
+  rollback?: boolean;
   note?: string;
   retry?: {
     maxAttempts: number;
@@ -102,7 +107,7 @@ export type WorkflowEdge = {
   condition?: string;
   default?: boolean;
   annotation?: string;
-  loopRole?: "repeat" | "exit";
+  loopRole?: OrqFlowRouteRole;
   layout?: {
     annotationX?: number;
     annotationY?: number;
@@ -194,10 +199,26 @@ export type OrqCube = {
     backoff?: string;
   };
   onFail?: string;
+  undo?: string;
   deprecated?: string;
 };
 
-export type OrqFlowRouteRole = "repeat" | "exit";
+export type OrqTask = {
+  name: string;
+  input: string;
+  output?: string;
+  backend?: string;
+  timeout?: string;
+  deprecated?: string;
+};
+
+export type OrqFlowRouteRole =
+  | "repeat"
+  | "exit"
+  | "again"
+  | "wait"
+  | "time"
+  | "join";
 
 export type OrqFlowRoute = {
   target: string;
@@ -205,14 +226,24 @@ export type OrqFlowRoute = {
   default?: boolean;
   annotation?: string;
   role?: OrqFlowRouteRole;
+  source?: string;
+  delay?: string;
+  optional?: boolean;
 };
 
 export type OrqFlowStep = {
   name: string;
   kind: BlockKind | string;
   cube?: string;
+  task?: string;
   receiver?: string;
   duration?: string;
+  timeout?: string;
+  mode?: string;
+  status?: string;
+  rollback?: boolean;
+  joinMode?: string;
+  joinQuorum?: number;
   color?: "white" | "black" | "blue" | "green" | "amber" | "purple";
   next?: string;
   note?: string;
@@ -251,6 +282,7 @@ export type OrqDocument = {
   enums?: OrqEnum[];
   receivers?: OrqReceiver[];
   cubes?: OrqCube[];
+  tasks?: OrqTask[];
   flows?: OrqFlow[];
   layouts?: OrqLayout[];
 };

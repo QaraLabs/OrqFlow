@@ -32,13 +32,16 @@ func renderNativeGo(doc *orqcontract.Document, pkg string, rpcImportPath string)
 	f("\trpc \"%s\"\n", rpcImportPath)
 	f("\t\"google.golang.org/grpc\"\n")
 	f("\t\"google.golang.org/grpc/credentials/insecure\"\n")
-	if hasEmptyReceiverResponse(doc) {
+	if hasEmptyTransportResponse(doc) {
 		f("\t\"google.golang.org/grpc/metadata\"\n")
 	}
 	f("\t\"google.golang.org/grpc/reflection\"\n")
 	f("\t\"google.golang.org/protobuf/proto\"\n")
-	if hasEmptyReceiverResponse(doc) {
+	if hasEmptyTransportResponse(doc) {
 		f("\t\"google.golang.org/protobuf/types/known/emptypb\"\n")
+	}
+	if len(doc.Tasks) > 0 {
+		f("\t\"google.golang.org/protobuf/types/known/structpb\"\n")
 	}
 	f(")\n\n")
 	renderAliases(&b, doc)
@@ -46,6 +49,7 @@ func renderNativeGo(doc *orqcontract.Document, pkg string, rpcImportPath string)
 	renderStructs(&b, doc)
 	renderReceivers(&b, doc)
 	renderCubes(&b, doc)
+	renderTasks(&b, doc)
 	renderFlows(&b, doc)
 	renderClient(&b, doc)
 	renderServer(&b, doc)
@@ -122,6 +126,29 @@ func renderCubes(b *bytes.Buffer, doc *orqcontract.Document) {
 		for _, cubeErr := range cube.Errors {
 			fmt.Fprintf(b, "var Err%s%s = fmt.Errorf(\"%s.%s\")\n\n", name, orqcontract.ExportName(cubeErr), cube.Name, cubeErr)
 		}
+	}
+}
+
+func renderTasks(b *bytes.Buffer, doc *orqcontract.Document) {
+	for _, task := range doc.Tasks {
+		name := taskCompletionTypeName(task)
+		handler := taskCompletionHandlerName(task)
+		method := taskCompletionMethodName(task)
+		renderDeprecatedComment(b, task.Deprecated)
+		fmt.Fprintf(b, "type %s struct {\n", name)
+		fmt.Fprint(b, "\tRequestID string `json:\"requestId,omitempty\"`\n")
+		fmt.Fprint(b, "\tTaskID string `json:\"taskId,omitempty\"`\n")
+		fmt.Fprint(b, "\tOutput any `json:\"output,omitempty\"`\n")
+		fmt.Fprint(b, "}\n\n")
+		renderDeprecatedComment(b, task.Deprecated)
+		fmt.Fprintf(b, "type %s interface {\n", handler)
+		fmt.Fprintf(b, "\t%s(ctx context.Context, input %s) error\n", method, name)
+		fmt.Fprint(b, "}\n\n")
+		renderDeprecatedComment(b, task.Deprecated)
+		fmt.Fprintf(b, "type %sFunc func(ctx context.Context, input %s) error\n\n", handler, name)
+		fmt.Fprintf(b, "func (fn %sFunc) %s(ctx context.Context, input %s) error {\n", handler, method, name)
+		fmt.Fprintln(b, "\treturn fn(ctx, input)")
+		fmt.Fprint(b, "}\n\n")
 	}
 }
 
@@ -509,4 +536,8 @@ func hasEmptyReceiverResponse(doc *orqcontract.Document) bool {
 	return slices.ContainsFunc(doc.Receivers, func(receiver orqcontract.Receiver) bool {
 		return receiver.Returns == ""
 	})
+}
+
+func hasEmptyTransportResponse(doc *orqcontract.Document) bool {
+	return hasEmptyReceiverResponse(doc) || len(doc.Tasks) > 0
 }

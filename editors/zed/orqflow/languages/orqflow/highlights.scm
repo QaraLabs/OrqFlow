@@ -25,22 +25,34 @@
   "error"
   "on_error"
   "on_fail"
+  "undo"
   "retry"
   "max_attempts"
   "backoff"
+  "start"
+  "call"
   "receive"
   "step"
   "task"
+  "wait"
   "timer"
   "kill"
   "finish"
+  "end"
   "exclusive"
+  "choose"
   "loop"
+  "fork"
   "parallel"
   "inclusive"
+  "race"
+  "join"
   "if"
   "repeat"
+  "again"
   "exit"
+  "mode"
+  "after"
   "when"
   "default"
   "block"
@@ -102,11 +114,20 @@
 (error_route error: (identifier) @constant)
 (error_route (edge target: (identifier) @function))
 (fail_route (edge target: (identifier) @function))
+(flow_start receiver: (qualified_identifier) @function)
+(flow_call name: (identifier) @function)
 (flow_receive name: (identifier) @function)
 (flow_step name: (identifier) @function)
 (flow_task name: (identifier) @function)
+(flow_wait name: (identifier) @function)
 (flow_timer name: (identifier) @function)
 (flow_terminal name: (identifier) @function)
+(flow_end name: (identifier) @function)
+(choose_gateway name: (identifier) @function)
+(fork_gateway name: (identifier) @function)
+(join_gateway name: (identifier) @function)
+(race_gateway name: (identifier) @function)
+(repeat_gateway name: (identifier) @function)
 (exclusive_gateway name: (identifier) @function)
 (if_gateway name: (identifier) @function)
 (loop_gateway name: (identifier) @function)

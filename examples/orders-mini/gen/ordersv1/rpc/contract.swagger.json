@@ -7,6 +7,9 @@
   "tags": [
     {
       "name": "OrdersReceiverService"
+    },
+    {
+      "name": "OrdersTaskService"
     }
   ],
   "consumes": [
@@ -113,6 +116,39 @@
           "OrdersReceiverService"
         ]
       }
+    },
+    "/tasks/review-order/complete": {
+      "post": {
+        "operationId": "OrdersTaskService_CompleteReviewOrderTask",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1ReviewOrderTaskCompletion"
+            }
+          }
+        ],
+        "tags": [
+          "OrdersTaskService"
+        ]
+      }
     }
   },
   "definitions": {
@@ -150,6 +186,14 @@
         }
       },
       "additionalProperties": {}
+    },
+    "protobufNullValue": {
+      "type": "string",
+      "enum": [
+        "NULL_VALUE"
+      ],
+      "default": "NULL_VALUE",
+      "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
     },
     "rpcStatus": {
       "type": "object",
@@ -208,6 +252,18 @@
         "total": {
           "type": "string"
         }
+      }
+    },
+    "v1ReviewOrderTaskCompletion": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "output": {}
       }
     }
   }

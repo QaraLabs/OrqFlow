@@ -127,9 +127,9 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  step validate_order = ValidateOrder -> done
-  finish done
+  start CreateOrderReceiver -> validate_order
+  call validate_order ValidateOrder -> done
+  end ok done
 }
 `) + "\n"
 	server := New("", "")
@@ -191,9 +191,9 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  step validate_v2 = steps.ValidateOrderV2 -> done
-  finish done
+  start CreateOrderReceiver -> validate_v2
+  call validate_v2 steps.ValidateOrderV2 -> done
+  end ok done
 }
 `) + "\n"
 	if err := os.WriteFile(cubesPath, []byte(cubes), 0o644); err != nil {
@@ -425,7 +425,7 @@ cube ValidateOrder {
 	for _, want := range []string{
 		`import "./cubes.orq" shared;`,
 		`returns shared.ValidationResult;`,
-		`step validate_order = shared.ValidateOrder;`,
+		`call validate_order shared.ValidateOrder;`,
 	} {
 		if !strings.Contains(string(updated), want) {
 			t.Fatalf("expected %q after alias propagation, got:\n%s", want, string(updated))
@@ -541,16 +541,16 @@ func TestUpdateEdgeAnnotationsRewritesFlowEdgeNotes(t *testing.T) {
 package demo.orders.v1;
 
 flow CreateOrderFlow {
-  step validate_v2 = ValidateOrder color blue -> route_order note "Old annotation";
+  call validate_v2 ValidateOrder color blue -> route_order note "Old annotation";
 
-  exclusive route_order color purple {
+  choose route_order color purple {
     when total > 100 -> manual_review;
     default -> auto_approve note "Old default";
   }
 
   task manual_review -> done;
   task auto_approve -> done note "Remove me";
-  finish done;
+  end ok done;
 }
 
 layout CreateOrderFlow {
@@ -568,7 +568,7 @@ layout CreateOrderFlow {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`step validate_v2 = ValidateOrder color blue -> route_order note "Updated linear edge";`,
+		`call validate_v2 ValidateOrder color blue -> route_order note "Updated linear edge";`,
 		`when total > 100 -> manual_review note "Manual route";`,
 		`task auto_approve -> done;`,
 		`block validate-v2 at 0,0;`,
@@ -584,8 +584,8 @@ layout CreateOrderFlow {
 
 func TestUpdateEdgeAnnotationsMatchesDSLUnderscoresFromRuntimeHyphenIDs(t *testing.T) {
 	source := strings.TrimSpace(`flow CreateOrderFlow {
-  loop retry_loop color purple {
-    repeat when status == "retry" -> validate_v2
+  repeat retry_loop timeout 10m -> done color purple {
+    again when status == "retry" after 1m -> validate_v2
     exit default -> done
   }
 }
@@ -597,17 +597,49 @@ func TestUpdateEdgeAnnotationsMatchesDSLUnderscoresFromRuntimeHyphenIDs(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(updated, `repeat when status == "retry" -> validate_v2 note "Try again"`) {
+	if !strings.Contains(updated, `again when status == "retry" after 1m -> validate_v2 note "Try again"`) {
 		t.Fatalf("expected underscore DSL identifiers to match hyphen runtime ids:\n%s", updated)
+	}
+}
+
+func TestUpdateEdgeAnnotationsRewritesFinalGatewayHeaderEdges(t *testing.T) {
+	source := strings.TrimSpace(`flow CreateOrderFlow {
+  join aggregate wait all {
+    audit_done
+    notify_done
+  } -> done note "Old join";
+  repeat poll timeout 10m -> failed color purple {
+    again when status == "pending" after 1m -> poll
+    exit default -> done
+  }
+  end ok done
+  end failure failed
+}
+`) + "\n"
+
+	updated, err := updateEdgeAnnotations(source, "CreateOrderFlow", []LayoutEdge{
+		{EdgeID: "aggregate->done", From: "aggregate", To: "done", Annotation: "Branches joined"},
+		{EdgeID: "poll->failed", From: "poll", To: "failed", Annotation: "Timed out"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`} -> done note "Branches joined";`,
+		`repeat poll timeout 10m -> failed note "Timed out" color purple {`,
+	} {
+		if !strings.Contains(updated, want) {
+			t.Fatalf("expected %q in:\n%s", want, updated)
+		}
 	}
 }
 
 func TestUpdateEdgeAnnotationsCanMaterializeImplicitSequentialEdges(t *testing.T) {
 	source := strings.TrimSpace(`flow CreateOrderFlow {
-  step price = PriceOrder color blue
-  task review_note color amber;
-  if finish_route when customer_id != "" {
-    -> done
+  call price PriceOrder color blue
+  task review_note ReviewOrder color amber;
+  choose finish_route {
+    when customer_id != "" -> done
     default -> impossible
   }
 }
@@ -619,7 +651,7 @@ func TestUpdateEdgeAnnotationsCanMaterializeImplicitSequentialEdges(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(updated, `task review_note color amber -> finish_route note "Ready to finish";`) {
+	if !strings.Contains(updated, `task review_note ReviewOrder color amber -> finish_route note "Ready to finish";`) {
 		t.Fatalf("expected implicit edge to become explicit with note:\n%s", updated)
 	}
 }
@@ -728,9 +760,9 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  step validate_order = ValidateOrder -> done note "Old note"
-  finish done
+  start CreateOrderReceiver -> validate_order
+  call validate_order ValidateOrder -> done note "Old note"
+  end ok done
 }
 `) + "\n"
 	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
@@ -762,7 +794,7 @@ flow CreateOrderFlow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(updated), `step validate_order = ValidateOrder -> done note "Saved from modeler"`) {
+	if !strings.Contains(string(updated), `call validate_order ValidateOrder -> done note "Saved from modeler"`) {
 		t.Fatalf("edge annotation was not written:\n%s", updated)
 	}
 }

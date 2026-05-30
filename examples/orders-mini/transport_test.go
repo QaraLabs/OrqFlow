@@ -25,6 +25,11 @@ func TestGeneratedTransportServesGRPCGatewaySwaggerAndReflection(t *testing.T) {
 	server.RegisterCreateOrderReceiverFunc(createOrder)
 	server.RegisterApproveOrderReceiverFunc(approveOrder)
 	server.RegisterApproveOrderReceiverV2Func(approveOrderV2)
+	var completed ordersv1.ReviewOrderTaskCompletion
+	server.RegisterReviewOrderTaskCompleterFunc(func(_ context.Context, input ordersv1.ReviewOrderTaskCompletion) error {
+		completed = input
+		return nil
+	})
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -93,6 +98,19 @@ func TestGeneratedTransportServesGRPCGatewaySwaggerAndReflection(t *testing.T) {
 		t.Fatalf("unexpected gateway approve status: %s", response.Status)
 	}
 
+	response, err = http.Post(httpServer.URL+"/tasks/review-order/complete", "application/json", strings.NewReader(`{"requestId":"req-1","taskId":"task-1","output":{"approved":true,"comment":"ok"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("unexpected gateway task completion status: %s", response.Status)
+	}
+	output, ok := completed.Output.(map[string]any)
+	if completed.RequestID != "req-1" || completed.TaskID != "task-1" || !ok || output["approved"] != true || output["comment"] != "ok" {
+		t.Fatalf("unexpected task completion: %+v", completed)
+	}
+
 	response, err = http.Get(httpServer.URL + "/swagger.json")
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +123,9 @@ func TestGeneratedTransportServesGRPCGatewaySwaggerAndReflection(t *testing.T) {
 	paths, _ := swagger["paths"].(map[string]any)
 	if _, ok := paths["/receivers/create-order-receiver"]; !ok {
 		t.Fatalf("swagger missing receiver path: %+v", paths)
+	}
+	if _, ok := paths["/tasks/review-order/complete"]; !ok {
+		t.Fatalf("swagger missing task completion path: %+v", paths)
 	}
 
 	reflectionClient := reflectionv1alpha.NewServerReflectionClient(conn)
@@ -124,10 +145,13 @@ func TestGeneratedTransportServesGRPCGatewaySwaggerAndReflection(t *testing.T) {
 		t.Fatal(err)
 	}
 	services := reflectionResponse.GetListServicesResponse().GetService()
+	found := map[string]bool{}
 	for _, service := range services {
-		if service.GetName() == "commerce.orders.v1.OrdersReceiverService" {
-			return
+		found[service.GetName()] = true
+	}
+	for _, want := range []string{"commerce.orders.v1.OrdersReceiverService", "commerce.orders.v1.OrdersTaskService"} {
+		if !found[want] {
+			t.Fatalf("reflection did not list %s: %+v", want, services)
 		}
 	}
-	t.Fatalf("reflection did not list receiver service: %+v", services)
 }

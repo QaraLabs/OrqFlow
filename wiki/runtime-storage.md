@@ -81,7 +81,7 @@ Migrations also take a transaction-level advisory lock before reading and applyi
 
 ## Runtime Events
 
-Runtime transitions append request events to `request_events`. Current event types include:
+Runtime transitions append request events to `request_events`. Event type strings are stable compatibility values for API consumers. Some names keep legacy compatibility vocabulary even though new `.orq` source should use final v1 DSL block names:
 
 - `request_created`
 - `step_activated`

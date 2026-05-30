@@ -22,6 +22,7 @@ type workflowService interface {
 	RuntimeWorkers(ctx context.Context) ([]workflow.RuntimeWorkerSummary, error)
 	RecentLogs() []workflow.LogEntry
 	HandleReceive(ctx context.Context, requestID, executionID, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
+	CompleteTask(ctx context.Context, input workflow.TaskCompletionInput, correlationID string) (workflow.Request, error)
 	ApplyOperatorAction(ctx context.Context, requestID string, action appruntime.OperatorAction) (workflow.Request, error)
 	TeleportRequest(ctx context.Context, requestID string, input appruntime.TeleportInput, correlationID string) (workflow.Request, error)
 	DeployWorkflow(ctx context.Context, input workflow.CreateDeploymentInput) (workflow.WorkflowDeployment, error)
@@ -59,6 +60,8 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc(routeDeployments, h.deployments)
 	mux.HandleFunc(routeRequests, h.requests)
 	mux.HandleFunc(routeRequestsByID, h.requestByID)
+	mux.HandleFunc(routeTasksByID, h.taskByTopic)
+	mux.HandleFunc(routePublicTasksByID, h.taskByTopic)
 	mux.HandleFunc(routeOperatorRequestsSearch, h.operatorRequestsSearch)
 	mux.HandleFunc(routeOperatorRequests, h.operatorRequests)
 	mux.HandleFunc(routeOperatorRequestsByID, h.operatorRequestByID)
@@ -69,6 +72,28 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc(routeOperatorStream, h.operatorStream)
 	mux.HandleFunc(routeOperatorLogs, h.operatorLogs)
 	return withMetadata(mux)
+}
+
+func (h *Handler) taskByTopic(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, routeTasksByID)
+	if path == r.URL.Path {
+		path = strings.TrimPrefix(r.URL.Path, routePublicTasksByID)
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 || parts[1] != taskPathComplete || r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	input, ok := decodeJSON[CompleteTaskInput](w, r, ErrorCodeInvalidRequest, "invalid task completion payload")
+	if !ok {
+		return
+	}
+	request, err := h.service.CompleteTask(r.Context(), workflow.TaskCompletionInput{RequestID: input.RequestID, TaskID: input.TaskID, Topic: parts[0], Output: input.Output}, correlationID(r.Context()))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, request)
 }
 
 func (h *Handler) healthz(w http.ResponseWriter, _ *http.Request) {

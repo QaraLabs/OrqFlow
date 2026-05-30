@@ -343,9 +343,9 @@ describe("ModelerPage document workbench", () => {
     await openRecentWorkflow(container);
     await clickButton(container, "Contract");
 
-    const syntaxInput = findInputByValue(container, "orq.flow/v1");
+    const syntaxInput = findInputByValue(container, "orq/v1");
     const packageInput = findInputByValue(container, "orders");
-    await setInputValue(syntaxInput, "orq.flow/v2");
+    await setInputValue(syntaxInput, "orq/v1");
     await setInputValue(packageInput, "orders.visual");
 
     expect(container.textContent).toContain("Unsaved contract");
@@ -353,7 +353,7 @@ describe("ModelerPage document workbench", () => {
     await clickButton(container, "Save contract");
 
     expect(mockApiState.savedDocuments.at(-1)?.document).toMatchObject({
-      syntax: "orq.flow/v2",
+      syntax: "orq/v1",
       package: "orders.visual",
     });
     expect(container.textContent).toContain("Contract synced");
@@ -389,7 +389,7 @@ function buildDocumentState(): ModelerStateResponse {
   return {
     ...buildWorkflowState(),
     document: {
-      syntax: "orq.flow/v1",
+      syntax: "orq/v1",
       package: "orders",
       imports,
       structs: [{ kind: "type", name: "OrderPayload" }],
@@ -463,9 +463,7 @@ async function clickButton(container: HTMLElement, label: string) {
 function findButton(container: HTMLElement, label: string) {
   const button = Array.from(
     container.querySelectorAll<HTMLButtonElement>("button"),
-  ).find(
-    (element) => element.textContent.trim() === label,
-  );
+  ).find((element) => element.textContent.trim() === label);
   if (!button) {
     throw new Error(`button ${label} not found`);
   }

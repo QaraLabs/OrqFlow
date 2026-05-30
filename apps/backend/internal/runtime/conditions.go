@@ -72,7 +72,7 @@ func (step advanceStep) completeAndActivateFirstOutgoingFromCompletedBlock(idx i
 		step.markIncident(idx, execution, block, "block has no outgoing edge", "", nil)
 		return
 	}
-	step.activateNextBlock(idx, next.To, execution.ExecutionID)
+	step.activateNextBlockFromEdge(idx, next.To, execution.ExecutionID, next.ID, next.ArrivalID)
 	step.addEvent(execution.ExecutionID, eventType, message, payload(next))
 	step.addActivatedEvent(execution.ExecutionID, next.To, next.ID)
 }

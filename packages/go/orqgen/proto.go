@@ -44,14 +44,20 @@ func renderProto(doc *orqcontract.Document, rpcImportPath string, rpcPackageName
 	f("syntax = \"proto3\";\n\n")
 	f("package %s;\n\n", doc.Package)
 	f("option go_package = \"%s;%s\";\n\n", rpcImportPath, rpcPackageName)
-	if hasEmptyReceiverResponse(doc) {
+	if hasEmptyTransportResponse(doc) {
 		f("import \"google/protobuf/empty.proto\";\n\n")
+	}
+	if len(doc.Tasks) > 0 {
+		f("import \"google/protobuf/struct.proto\";\n\n")
 	}
 	for _, enum := range doc.Enums {
 		renderProtoEnum(&b, enum)
 	}
 	for _, st := range doc.Structs {
 		renderProtoMessage(&b, doc, st)
+	}
+	for _, task := range doc.Tasks {
+		renderProtoTaskCompletion(&b, task)
 	}
 	serviceName := receiverServiceName(doc)
 	f("service %s {\n", serviceName)
@@ -71,6 +77,22 @@ func renderProto(doc *orqcontract.Document, rpcImportPath string, rpcPackageName
 		}
 	}
 	f("}\n")
+	if len(doc.Tasks) > 0 {
+		taskService := taskServiceName(doc)
+		f("\nservice %s {\n", taskService)
+		for _, task := range doc.Tasks {
+			if task.Deprecated != "" {
+				f("  // Deprecated: %s\n", task.Deprecated)
+			}
+			f("  rpc %s(.%s.%s) returns (google.protobuf.Empty)", taskCompletionMethodName(task), doc.Package, taskCompletionTypeName(task))
+			if task.Deprecated != "" {
+				f(" {\n    option deprecated = true;\n  }\n")
+			} else {
+				f(";\n")
+			}
+		}
+		f("}\n")
+	}
 	return b.Bytes(), nil
 }
 
@@ -124,6 +146,21 @@ func renderProtoMessage(b *bytes.Buffer, doc *orqcontract.Document, st orqcontra
 		}
 		fmt.Fprintf(b, "  %s%s %s = %d [%s];\n", repeated, protoType(doc, item), protoFieldName(field.Name), field.Tag, strings.Join(options, ", "))
 	}
+	fmt.Fprint(b, "}\n\n")
+}
+
+func renderProtoTaskCompletion(b *bytes.Buffer, task orqcontract.Task) {
+	name := taskCompletionTypeName(task)
+	if task.Deprecated != "" {
+		fmt.Fprintf(b, "// Deprecated: %s\n", task.Deprecated)
+	}
+	fmt.Fprintf(b, "message %s {\n", name)
+	if task.Deprecated != "" {
+		fmt.Fprint(b, "  option deprecated = true;\n")
+	}
+	fmt.Fprint(b, "  string request_id = 1 [json_name = \"requestId\"];\n")
+	fmt.Fprint(b, "  string task_id = 2 [json_name = \"taskId\"];\n")
+	fmt.Fprint(b, "  google.protobuf.Value output = 3 [json_name = \"output\"];\n")
 	fmt.Fprint(b, "}\n\n")
 }
 

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
@@ -122,6 +123,229 @@ func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 	}
 	if !hasEvent(repo.events, workflow.EventTypeServiceTopicResult) {
 		t.Fatalf("expected service result event, got %+v", repo.events)
+	}
+}
+
+func TestManualTaskCompletionResumesWorkflow(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:  "ManualTaskFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "review")}},
+			{ID: "review", Kind: workflow.BlockKindTask, Task: "ReviewOrder", Duration: "1h", Outgoing: []workflow.FlowEdgeSpec{edge("review", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	waiting, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := waiting.ActiveExecutions[0]
+	if execution.Status != workflow.ExecutionStatusWaiting || execution.TaskID == "" || execution.TaskTopic != "review-order" {
+		t.Fatalf("expected pending review task, got %+v", execution)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeTaskCreated) {
+		t.Fatalf("expected task_created event, got %+v", repo.events)
+	}
+	completed, err := service.CompleteTask(ctx, workflow.TaskCompletionInput{RequestID: request.RequestID, TaskID: execution.TaskID, Topic: "review-order", Output: map[string]any{"approved": true}}, "complete")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed.Context["approved"] != true || completed.ActiveExecutions[0].BlockID != "done" {
+		t.Fatalf("expected task output and done activation, got %+v", completed)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeTaskCompleted) {
+		t.Fatalf("expected task_completed event, got %+v", repo.events)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 1)
+	done, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != workflow.RequestStatusCompleted {
+		t.Fatalf("expected completed request, got %+v", done)
+	}
+}
+
+func TestRaceTimerWinsAndCancelsMessageWait(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:  "RaceFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "approval")}},
+			{ID: "approval", Kind: workflow.BlockKindRace, Outgoing: []workflow.FlowEdgeSpec{
+				{ID: "approval->approved", From: "approval", To: "approved", WaitTopic: "approve-order"},
+				{ID: "approval->expired", From: "approval", To: "expired", Duration: "0s"},
+			}},
+			{ID: "approved", Kind: workflow.BlockKindEnd, EndStatus: "ok"},
+			{ID: "expired", Kind: workflow.BlockKindEnd, EndStatus: "cancel"},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	waiting, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting.ActiveExecutions[0].Status != workflow.ExecutionStatusWaiting || waiting.ActiveExecutions[1].Status != workflow.ExecutionStatusWaiting {
+		t.Fatalf("expected race cases waiting, got %+v", waiting.ActiveExecutions)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 1)
+	won, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := won.ActiveExecutions[0].BlockID; got != "expired" {
+		t.Fatalf("expected timer winner to activate expired, got %+v", won.ActiveExecutions)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeRaceWon) || !hasEvent(repo.events, workflow.EventTypeRaceCancelled) {
+		t.Fatalf("expected race win and cancellation events, got %+v", repo.events)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 1)
+	cancelled, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.Status != workflow.RequestStatusCancelled {
+		t.Fatalf("expected cancel end status, got %+v", cancelled)
+	}
+}
+
+func TestJoinWaitsForAllArrivals(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:  "JoinFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "fork")}},
+			{ID: "fork", Kind: workflow.BlockKindFork, Outgoing: []workflow.FlowEdgeSpec{
+				{ID: "fork->audit", From: "fork", To: "audit"},
+				{ID: "fork->notify", From: "fork", To: "notify"},
+			}},
+			{ID: "audit", Kind: workflow.BlockKindService, Topic: "audit", Outgoing: []workflow.FlowEdgeSpec{{ID: "audit->join", From: "audit", To: "join", ArrivalID: "audit_done"}}},
+			{ID: "notify", Kind: workflow.BlockKindService, Topic: "notify", Outgoing: []workflow.FlowEdgeSpec{{ID: "notify->join", From: "notify", To: "join", ArrivalID: "notify_done"}}},
+			{ID: "join", Kind: workflow.BlockKindJoin, JoinMode: "all", JoinArrivals: []workflow.JoinArrivalSpec{{ID: "audit_done"}, {ID: "notify_done"}}, Outgoing: []workflow.FlowEdgeSpec{edge("join", "done")}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, noopExecutor{})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 4)
+	waiting, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeJoinWaiting) {
+		t.Fatalf("expected join waiting after first arrival, got events=%+v request=%+v", repo.events, waiting)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	joined, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasEvent(repo.events, workflow.EventTypeJoinCompleted) || joined.Status != workflow.RequestStatusCompleted {
+		t.Fatalf("expected join to complete and activate done, events=%+v request=%+v", repo.events, joined)
+	}
+}
+
+func TestRepeatRouteSchedulesDelayBeforeReentering(t *testing.T) {
+	ctx := context.Background()
+	definition := workflow.WorkflowDefinition{
+		Name:  "RepeatFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "check")}},
+			{ID: "check", Kind: workflow.BlockKindService, Topic: "check", Outgoing: []workflow.FlowEdgeSpec{edge("check", "repeat")}},
+			{ID: "repeat", Kind: workflow.BlockKindLoopGateway, Gateway: &workflow.GatewaySpec{Mode: workflow.GatewayModeLoop}, Outgoing: []workflow.FlowEdgeSpec{
+				{ID: "repeat->again", From: "repeat", To: "check", Condition: `status == "pending"`, LoopRole: workflow.LoopRoleRepeat, Duration: "0s"},
+				{ID: "repeat->done", From: "repeat", To: "done", IsDefault: true, LoopRole: workflow.LoopRoleExit},
+			}},
+			{ID: "done", Kind: workflow.BlockKindFinish},
+		},
+	}
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo, &sequenceExecutor{outputs: []map[string]any{{"status": "pending"}, {"status": "done"}}})
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 3)
+	delayed, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := delayed.ActiveExecutions[0]; got.Status != workflow.ExecutionStatusWaiting || got.DelayedTarget != "check" || got.WakeUpAt == nil {
+		t.Fatalf("expected delayed repeat route, got %+v", got)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 4)
+	done, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.Status != workflow.RequestStatusCompleted {
+		t.Fatalf("expected repeat to exit and finish, got %+v", done)
+	}
+}
+
+func TestRollbackRunsUndoCubesInReverseOrder(t *testing.T) {
+	ctx := context.Background()
+	definition := rollbackDefinition(false)
+	repo := newBenchmarkRepo(t, definition)
+	executor := &recordingExecutor{}
+	service := NewService(repo, executor)
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 4)
+	failed, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"reserve-funds", "reserve-inventory", "release-inventory", "release-funds"}
+	if !sameStrings(executor.topics, want) {
+		t.Fatalf("expected rollback order %v, got %v", want, executor.topics)
+	}
+	if failed.Status != workflow.RequestStatusFailed || !hasEvent(repo.events, workflow.EventTypeRollbackStarted) || !hasEvent(repo.events, workflow.EventTypeRollbackStepCompleted) {
+		t.Fatalf("expected failed request with rollback events, request=%+v events=%+v", failed, repo.events)
+	}
+}
+
+func TestRollbackUndoFailureCreatesIncident(t *testing.T) {
+	ctx := context.Background()
+	definition := rollbackDefinition(true)
+	repo := newBenchmarkRepo(t, definition)
+	executor := &recordingExecutor{failTopic: "release-inventory"}
+	service := NewService(repo, executor)
+	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 4)
+	incident, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if incident.Status != workflow.RequestStatusIncidentRestartable || incident.Incident == nil || !strings.Contains(incident.Incident.Reason, "undo failed") {
+		t.Fatalf("expected rollback incident, got %+v", incident)
 	}
 }
 
@@ -760,4 +984,65 @@ func (backendMissingExecutor) Execute(context.Context, WorkflowSnapshot, Request
 
 func (backendMissingExecutor) Topics(WorkflowDefinition) []string {
 	return nil
+}
+
+type sequenceExecutor struct {
+	outputs []map[string]any
+	calls   int
+}
+
+func (e *sequenceExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
+	if e.calls >= len(e.outputs) {
+		e.calls++
+		return nil, nil
+	}
+	out := e.outputs[e.calls]
+	e.calls++
+	return out, nil
+}
+
+func (*sequenceExecutor) Topics(WorkflowDefinition) []string {
+	return nil
+}
+
+type recordingExecutor struct {
+	topics    []string
+	failTopic string
+}
+
+func (e *recordingExecutor) Execute(_ context.Context, _ WorkflowSnapshot, _ Request, _ ExecutionState, block BlockSpec) (map[string]any, error) {
+	e.topics = append(e.topics, block.Topic)
+	if block.Topic == e.failTopic {
+		return nil, errString("undo failed")
+	}
+	return map[string]any{strings.ReplaceAll(block.Topic, "-", "_") + "_ok": true}, nil
+}
+
+func (*recordingExecutor) Topics(WorkflowDefinition) []string {
+	return nil
+}
+
+func rollbackDefinition(_ bool) workflow.WorkflowDefinition {
+	return workflow.WorkflowDefinition{
+		Name:  "RollbackFlow",
+		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
+		Blocks: []workflow.BlockSpec{
+			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "reserve-funds")}},
+			{ID: "reserve-funds", Kind: workflow.BlockKindService, Topic: "reserve-funds", UndoTopic: "release-funds", Outgoing: []workflow.FlowEdgeSpec{edge("reserve-funds", "reserve-inventory")}},
+			{ID: "reserve-inventory", Kind: workflow.BlockKindService, Topic: "reserve-inventory", UndoTopic: "release-inventory", Outgoing: []workflow.FlowEdgeSpec{edge("reserve-inventory", "booking-failed")}},
+			{ID: "booking-failed", Kind: workflow.BlockKindEnd, EndStatus: "failure", Rollback: true},
+		},
+	}
+}
+
+func sameStrings(got, want []string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for index := range got {
+		if got[index] != want[index] {
+			return false
+		}
+	}
+	return true
 }

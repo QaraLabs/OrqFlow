@@ -19,6 +19,7 @@ func ParseFile(path string) (*Document, error) {
 
 func ParseBytes(raw []byte) (*Document, error) {
 	doc := &Document{Options: map[string]string{}}
+	raw = stripBlockComments(raw)
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	seenContractDeclarations := false
 	for lineNo := 1; scanner.Scan(); lineNo++ {
@@ -84,6 +85,34 @@ func ParseBytes(raw []byte) (*Document, error) {
 		return nil, err
 	}
 	return doc, nil
+}
+
+func stripBlockComments(raw []byte) []byte {
+	var out bytes.Buffer
+	inString := false
+	inBlock := false
+	for i := 0; i < len(raw); i++ {
+		if inBlock {
+			if raw[i] == '\n' {
+				out.WriteByte('\n')
+			}
+			if raw[i] == '*' && i+1 < len(raw) && raw[i+1] == '/' {
+				inBlock = false
+				i++
+			}
+			continue
+		}
+		if raw[i] == '"' && (i == 0 || raw[i-1] != '\\') {
+			inString = !inString
+		}
+		if !inString && raw[i] == '/' && i+1 < len(raw) && raw[i+1] == '*' {
+			inBlock = true
+			i++
+			continue
+		}
+		out.WriteByte(raw[i])
+	}
+	return out.Bytes()
 }
 
 func stripComment(line string) string {
@@ -222,6 +251,12 @@ func applyBlock(doc *Document, kind, name string, body []string) error {
 			return err
 		}
 		doc.Cubes = append(doc.Cubes, cube)
+	case "task":
+		task, err := parseTask(name, body)
+		if err != nil {
+			return err
+		}
+		doc.Tasks = append(doc.Tasks, task)
 	case "flow":
 		flow, err := parseFlow(name, body)
 		if err != nil {
@@ -470,6 +505,8 @@ func parseCube(name string, body []string) (Cube, error) {
 				return Cube{}, fmt.Errorf("cube %s backend is required when declared", name)
 			}
 			cube.Backend = value
+		case strings.HasPrefix(line, "undo "):
+			cube.Undo = strings.TrimSpace(strings.TrimPrefix(line, "undo "))
 		case strings.HasPrefix(line, "error "):
 			cube.Errors = append(cube.Errors, strings.TrimSpace(strings.TrimPrefix(line, "error ")))
 		case strings.HasPrefix(line, "on_error "):
@@ -497,6 +534,43 @@ func parseCube(name string, body []string) (Cube, error) {
 		}
 	}
 	return cube, nil
+}
+
+func parseTask(name string, body []string) (Task, error) {
+	task := Task{Name: name}
+	for _, line := range body {
+		line = strings.TrimSuffix(line, ";")
+		switch {
+		case strings.HasPrefix(line, "@deprecated"):
+			deprecated, _, err := parseDeprecatedLine(line)
+			if err != nil {
+				return Task{}, err
+			}
+			task.Deprecated = deprecated
+		case strings.HasPrefix(line, "input "):
+			task.Input = strings.TrimSpace(strings.TrimPrefix(line, "input "))
+		case strings.HasPrefix(line, "output "):
+			task.Output = strings.TrimSpace(strings.TrimPrefix(line, "output "))
+		case strings.HasPrefix(line, "backend"):
+			value, err := parseAssignment(line, "backend")
+			if err != nil {
+				return Task{}, err
+			}
+			if value == "" {
+				return Task{}, fmt.Errorf("task %s backend is required when declared", name)
+			}
+			task.Backend = value
+		case strings.HasPrefix(line, "timeout"):
+			value, err := parseAssignment(line, "timeout")
+			if err != nil {
+				return Task{}, err
+			}
+			task.Timeout = value
+		default:
+			return Task{}, statementError("task", line, TaskFieldKeywords(), "task blocks support input, output, backend, timeout, and @deprecated")
+		}
+	}
+	return task, nil
 }
 
 func parseErrorRoute(line string) (ErrorRoute, error) {
@@ -555,6 +629,67 @@ func parseFlow(name string, body []string) (Flow, error) {
 				return Flow{}, err
 			}
 			flow.Deprecated = deprecated
+		case strings.HasPrefix(line, "start "):
+			step, err := parseStartFlowStep(line)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Receiver = step.Receiver
+			flow.Steps = append(flow.Steps, step)
+		case strings.HasPrefix(line, "call "):
+			step, nextIndex, err := parseCallFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "wait "):
+			step, err := parseWaitFlowStep(line)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+		case strings.HasPrefix(line, "choose "):
+			step, nextIndex, err := parseChooseFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "fork "):
+			step, nextIndex, err := parseRouteGatewayFlowStep(body, index, KeywordFork, FlowStepKindFork)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "join "):
+			step, nextIndex, err := parseJoinFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "race "):
+			step, nextIndex, err := parseRaceFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "repeat "):
+			step, nextIndex, err := parseRepeatFlowStep(body, index)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
+			index = nextIndex
+		case strings.HasPrefix(line, "end "):
+			step, err := parseEndFlowStep(line)
+			if err != nil {
+				return Flow{}, err
+			}
+			flow.Steps = append(flow.Steps, step)
 		case strings.HasPrefix(line, "receive "):
 			step, receiver, err := parseLinearFlowStep(FlowStepKindReceive, line)
 			if err != nil {
@@ -572,7 +707,7 @@ func parseFlow(name string, body []string) (Flow, error) {
 			}
 			flow.Steps = append(flow.Steps, step)
 		case strings.HasPrefix(line, "task "):
-			step, _, err := parseLinearFlowStep(FlowStepKindTask, line)
+			step, err := parseTaskFlowStep(line)
 			if err != nil {
 				return Flow{}, err
 			}
@@ -627,14 +762,18 @@ func parseFlow(name string, body []string) (Flow, error) {
 		case strings.HasPrefix(line, "returns "):
 			flow.Returns = strings.TrimSpace(strings.TrimPrefix(line, "returns "))
 		default:
-			return Flow{}, statementError("flow", line, FlowFieldKeywords(), "flow blocks support receive, step, task, timer, kill, finish, exclusive, if, loop, parallel, inclusive, returns, and @deprecated")
+			return Flow{}, statementError("flow", line, FlowFieldKeywords(), "flow blocks support start, call, task, wait, choose, fork, join, race, repeat, end, returns, and @deprecated")
 		}
 	}
 	return flow, nil
 }
 
 func parseLinearFlowStep(kind FlowStepKind, line string) (FlowStep, string, error) {
-	raw := strings.TrimSpace(strings.TrimPrefix(line, FlowStepKeyword(kind)+" "))
+	keyword := FlowStepKeyword(kind)
+	if kind == FlowStepKindService && strings.HasPrefix(line, KeywordStep+" ") {
+		keyword = KeywordStep
+	}
+	raw := strings.TrimSpace(strings.TrimPrefix(line, keyword+" "))
 	raw, color := parseFlowColor(raw)
 	raw, next, note, err := parseFlowTarget(raw)
 	if err != nil {
@@ -669,6 +808,259 @@ func parseLinearFlowStep(kind FlowStepKind, line string) (FlowStep, string, erro
 		return FlowStep{}, "", fmt.Errorf("unsupported linear flow step kind %s", kind)
 	}
 	return step, "", nil
+}
+
+func parseStartFlowStep(line string) (FlowStep, error) {
+	raw := strings.TrimSpace(strings.TrimPrefix(line, "start "))
+	raw, color := parseFlowColor(raw)
+	raw, next, note, err := parseFlowTarget(raw)
+	if err != nil {
+		return FlowStep{}, err
+	}
+	if raw == "" || next == "" {
+		return FlowStep{}, fmt.Errorf("start must use 'start <Receiver> -> <target>'")
+	}
+	return FlowStep{Name: "start", Kind: FlowStepKindStart, Receiver: raw, Color: color, Next: next, Note: note}, nil
+}
+
+func parseCallFlowStep(body []string, index int) (FlowStep, int, error) {
+	line := strings.TrimSuffix(body[index], ";")
+	header := line
+	hasBlock := strings.HasSuffix(strings.TrimSpace(line), "{")
+	if hasBlock {
+		header = strings.TrimSpace(strings.TrimSuffix(line, "{"))
+	}
+	raw := strings.TrimSpace(strings.TrimPrefix(header, "call "))
+	raw, color := parseFlowColor(raw)
+	raw, next, note, err := parseFlowTarget(raw)
+	if err != nil {
+		return FlowStep{}, index, err
+	}
+	parts := strings.Fields(raw)
+	if len(parts) != 2 {
+		return FlowStep{}, index, fmt.Errorf("call must use 'call <block> <Cube> -> <target>'")
+	}
+	step := FlowStep{Name: parts[0], Kind: FlowStepKindService, Cube: parts[1], Color: color, Next: next, Note: note}
+	if !hasBlock {
+		return step, index, nil
+	}
+	nextIndex, err := traverseNestedBlock(body, index, fmt.Sprintf("call %s", step.Name), func(line string) error {
+		switch {
+		case strings.HasPrefix(line, "on_error "):
+			route, err := parseErrorRoute(strings.TrimSpace(strings.TrimPrefix(line, "on_error ")))
+			if err != nil {
+				return err
+			}
+			step.Routes = append(step.Routes, FlowRoute{Target: route.Target, Source: route.Error, Role: FlowRouteRole("error")})
+		case strings.HasPrefix(line, "on_fail "):
+			target := strings.TrimSpace(strings.TrimPrefix(line, "on_fail "))
+			target = strings.TrimSpace(strings.TrimPrefix(target, "->"))
+			if target == "" {
+				return fmt.Errorf("on_fail target is required")
+			}
+			step.Routes = append(step.Routes, FlowRoute{Target: target, Role: FlowRouteRole("fail")})
+		default:
+			return statementError("call", line, []string{KeywordOnError, KeywordOnFail}, "call blocks support on_error and on_fail")
+		}
+		return nil
+	})
+	return step, nextIndex, err
+}
+
+func parseTaskFlowStep(line string) (FlowStep, error) {
+	raw := strings.TrimSpace(strings.TrimPrefix(line, "task "))
+	raw, color := parseFlowColor(raw)
+	raw, next, note, err := parseFlowTarget(raw)
+	if err != nil {
+		return FlowStep{}, err
+	}
+	parts := strings.Fields(raw)
+	if len(parts) == 1 {
+		return FlowStep{Name: parts[0], Kind: FlowStepKindTask, Color: color, Next: next, Note: note}, nil
+	}
+	if len(parts) < 2 {
+		return FlowStep{}, fmt.Errorf("task must use 'task <block> <Task> -> <target>'")
+	}
+	step := FlowStep{Name: parts[0], Kind: FlowStepKindTask, Task: parts[1], Color: color, Next: next, Note: note}
+	for index := 2; index < len(parts); index++ {
+		if parts[index] == KeywordMode && index+1 < len(parts) {
+			step.Mode = parts[index+1]
+			index++
+			continue
+		}
+		return FlowStep{}, fmt.Errorf("task %s has unsupported option %q", step.Name, parts[index])
+	}
+	return step, nil
+}
+
+func parseWaitFlowStep(line string) (FlowStep, error) {
+	raw := strings.TrimSpace(strings.TrimPrefix(line, "wait "))
+	raw, color := parseFlowColor(raw)
+	raw, next, note, err := parseFlowTarget(raw)
+	if err != nil {
+		return FlowStep{}, err
+	}
+	parts := strings.Fields(raw)
+	if len(parts) < 2 {
+		return FlowStep{}, fmt.Errorf("wait must use 'wait <block> <Receiver|duration> -> <target>'")
+	}
+	step := FlowStep{Name: parts[0], Kind: FlowStepKindWait, Color: color, Next: next, Note: note}
+	if _, err := strconv.Atoi(strings.TrimRight(parts[1], "smh")); err == nil && len(parts) == 2 {
+		step.Duration = parts[1]
+		return step, nil
+	}
+	step.Receiver = parts[1]
+	for index := 2; index < len(parts); index++ {
+		if parts[index] == KeywordTimeout && index+1 < len(parts) {
+			step.Timeout = parts[index+1]
+			index++
+			continue
+		}
+		return FlowStep{}, fmt.Errorf("wait %s has unsupported option %q", step.Name, parts[index])
+	}
+	return step, nil
+}
+
+func parseChooseFlowStep(body []string, index int) (FlowStep, int, error) {
+	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], "choose "), "{"))
+	header, color := parseFlowColor(header)
+	parts := strings.Fields(header)
+	if len(parts) == 0 {
+		return FlowStep{}, index, fmt.Errorf("choose requires a name")
+	}
+	step := FlowStep{Name: parts[0], Kind: FlowStepKindChoose, Color: color}
+	for i := 1; i < len(parts); i++ {
+		if parts[i] == KeywordMode && i+1 < len(parts) {
+			step.Mode = parts[i+1]
+			i++
+			continue
+		}
+		return FlowStep{}, index, fmt.Errorf("choose %s has unsupported option %q", step.Name, parts[i])
+	}
+	nextIndex, err := traverseNestedBlock(body, index, fmt.Sprintf("choose %s", step.Name), func(line string) error {
+		route, err := parseRouteLine(line)
+		if err != nil {
+			return err
+		}
+		step.Routes = append(step.Routes, route)
+		return nil
+	})
+	return step, nextIndex, err
+}
+
+func parseJoinFlowStep(body []string, index int) (FlowStep, int, error) {
+	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], "join "), "{"))
+	header, color := parseFlowColor(header)
+	header, next, note, err := parseFlowTarget(header)
+	if err != nil {
+		return FlowStep{}, index, err
+	}
+	parts := strings.Fields(header)
+	if len(parts) < 3 || parts[1] != KeywordWait {
+		return FlowStep{}, index, fmt.Errorf("join must use 'join <block> wait <all|any|quorum N> { ... } -> <target>'")
+	}
+	step := FlowStep{Name: parts[0], Kind: FlowStepKindJoin, JoinMode: parts[2], Color: color, Next: next, Note: note}
+	if step.JoinMode == "quorum" {
+		if len(parts) != 4 {
+			return FlowStep{}, index, fmt.Errorf("join quorum must declare a count")
+		}
+		quorum, err := strconv.Atoi(parts[3])
+		if err != nil {
+			return FlowStep{}, index, fmt.Errorf("join quorum count must be numeric: %w", err)
+		}
+		step.JoinQuorum = quorum
+	}
+	nextIndex, err := traverseNestedBlock(body, index, fmt.Sprintf("join %s", step.Name), func(line string) error {
+		parts := strings.Fields(line)
+		if len(parts) == 0 {
+			return nil
+		}
+		route := FlowRoute{Target: parts[0], Role: FlowRouteRoleJoin}
+		if len(parts) == 2 && parts[1] == "optional" {
+			route.Optional = true
+		} else if len(parts) > 1 {
+			return fmt.Errorf("join arrival %q supports only optional", line)
+		}
+		step.Routes = append(step.Routes, route)
+		return nil
+	})
+	if err == nil && step.Next == "" && nextIndex < len(body) {
+		closeLine := strings.TrimSuffix(strings.TrimSpace(body[nextIndex]), ";")
+		if strings.HasPrefix(closeLine, "} -> ") {
+			route, routeErr := parseTargetAndNote(strings.TrimSpace(strings.TrimPrefix(closeLine, "} -> ")))
+			if routeErr != nil {
+				return FlowStep{}, nextIndex, routeErr
+			}
+			step.Next = route.Target
+			step.Note = route.Annotation
+		}
+	}
+	return step, nextIndex, err
+}
+
+func parseRaceFlowStep(body []string, index int) (FlowStep, int, error) {
+	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], "race "), "{"))
+	header, color := parseFlowColor(header)
+	if header == "" {
+		return FlowStep{}, index, fmt.Errorf("race requires a name")
+	}
+	step := FlowStep{Name: header, Kind: FlowStepKindRace, Color: color}
+	nextIndex, err := traverseNestedBlock(body, index, fmt.Sprintf("race %s", step.Name), func(line string) error {
+		route, err := parseRaceRouteLine(line)
+		if err != nil {
+			return err
+		}
+		step.Routes = append(step.Routes, route)
+		return nil
+	})
+	return step, nextIndex, err
+}
+
+func parseRepeatFlowStep(body []string, index int) (FlowStep, int, error) {
+	header := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[index], "repeat "), "{"))
+	header, color := parseFlowColor(header)
+	header, next, note, err := parseFlowTarget(header)
+	if err != nil {
+		return FlowStep{}, index, err
+	}
+	parts := strings.Fields(header)
+	if len(parts) < 3 || parts[1] != KeywordTimeout {
+		return FlowStep{}, index, fmt.Errorf("repeat must use 'repeat <block> timeout <duration> -> <target>'")
+	}
+	step := FlowStep{Name: parts[0], Kind: FlowStepKindRepeat, Timeout: parts[2], Color: color, Next: next, Note: note}
+	nextIndex, err := traverseNestedBlock(body, index, fmt.Sprintf("repeat %s", step.Name), func(line string) error {
+		route, err := parseRepeatRouteLine(line)
+		if err != nil {
+			return err
+		}
+		step.Routes = append(step.Routes, route)
+		return nil
+	})
+	return step, nextIndex, err
+}
+
+func parseEndFlowStep(line string) (FlowStep, error) {
+	raw := strings.TrimSpace(strings.TrimPrefix(line, "end "))
+	parts := strings.Fields(raw)
+	if len(parts) < 2 {
+		return FlowStep{}, fmt.Errorf("end must use 'end <ok|failure|cancel> <block>'")
+	}
+	step := FlowStep{Name: parts[1], Kind: FlowStepKindEnd, Status: parts[0]}
+	for index := 2; index < len(parts); index++ {
+		switch parts[index] {
+		case KeywordReturns:
+			if index+1 >= len(parts) {
+				return FlowStep{}, fmt.Errorf("end %s returns requires a value", step.Name)
+			}
+			step.Next = parts[index+1]
+			index++
+		case "rollback":
+			step.Rollback = true
+		default:
+			return FlowStep{}, fmt.Errorf("end %s has unsupported option %q", step.Name, parts[index])
+		}
+	}
+	return step, nil
 }
 
 func parseExclusiveFlowStep(body []string, index int) (FlowStep, int, error) {
@@ -777,7 +1169,7 @@ func parseRouteGatewayFlowStep(body []string, index int, keyword string, kind Fl
 func traverseNestedBlock(body []string, index int, scope string, visit func(line string) error) (int, error) {
 	for index++; index < len(body); index++ {
 		line := strings.TrimSuffix(strings.TrimSpace(body[index]), ";")
-		if line == "}" {
+		if line == "}" || strings.HasPrefix(line, "} -> ") {
 			return index, nil
 		}
 		if err := visit(line); err != nil {
@@ -843,6 +1235,84 @@ func parseLoopRouteLine(line string) (FlowRoute, error) {
 		}
 	}
 	return FlowRoute{}, statementError("loop route", line, LoopRouteKeywords(), "loop routes use 'repeat when <condition> -> <target>' or 'exit default -> <target>'")
+}
+
+func parseRepeatRouteLine(line string) (FlowRoute, error) {
+	if strings.HasPrefix(line, "again when ") {
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "again when "))
+		parts := strings.SplitN(raw, " -> ", 2)
+		if len(parts) != 2 {
+			return FlowRoute{}, fmt.Errorf("repeat route %q must use 'again when <condition> after <duration> -> <target>'", line)
+		}
+		condition, delay, ok := strings.Cut(parts[0], " after ")
+		if !ok {
+			return FlowRoute{}, fmt.Errorf("repeat again route must declare after duration")
+		}
+		route, err := parseTargetAndNote(parts[1])
+		if err != nil {
+			return FlowRoute{}, err
+		}
+		route.Role = FlowRouteRoleAgain
+		route.Condition = strings.TrimSpace(condition)
+		route.Delay = strings.TrimSpace(delay)
+		return route, nil
+	}
+	if strings.HasPrefix(line, "exit when ") {
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "exit when "))
+		parts := strings.SplitN(raw, " -> ", 2)
+		if len(parts) != 2 {
+			return FlowRoute{}, fmt.Errorf("repeat exit route %q must use 'exit when <condition> -> <target>'", line)
+		}
+		route, err := parseTargetAndNote(parts[1])
+		if err != nil {
+			return FlowRoute{}, err
+		}
+		route.Role = FlowRouteRoleExit
+		route.Condition = strings.TrimSpace(parts[0])
+		return route, nil
+	}
+	if strings.HasPrefix(line, "exit default -> ") {
+		route, err := parseTargetAndNote(strings.TrimSpace(strings.TrimPrefix(line, "exit default -> ")))
+		if err != nil {
+			return FlowRoute{}, err
+		}
+		route.Role = FlowRouteRoleExit
+		route.IsDefault = true
+		return route, nil
+	}
+	return FlowRoute{}, statementError("repeat route", line, LoopRouteKeywords(), "repeat routes use 'again when <condition> after <duration> -> <target>' or 'exit default -> <target>'")
+}
+
+func parseRaceRouteLine(line string) (FlowRoute, error) {
+	if strings.HasPrefix(line, "on wait ") {
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "on wait "))
+		parts := strings.SplitN(raw, " -> ", 2)
+		if len(parts) != 2 {
+			return FlowRoute{}, fmt.Errorf("race wait route %q must use 'on wait <Receiver> -> <target>'", line)
+		}
+		route, err := parseTargetAndNote(parts[1])
+		if err != nil {
+			return FlowRoute{}, err
+		}
+		route.Role = FlowRouteRoleOnWait
+		route.Source = strings.TrimSpace(parts[0])
+		return route, nil
+	}
+	if strings.HasPrefix(line, "on time ") {
+		raw := strings.TrimSpace(strings.TrimPrefix(line, "on time "))
+		parts := strings.SplitN(raw, " -> ", 2)
+		if len(parts) != 2 {
+			return FlowRoute{}, fmt.Errorf("race time route %q must use 'on time <duration> -> <target>'", line)
+		}
+		route, err := parseTargetAndNote(parts[1])
+		if err != nil {
+			return FlowRoute{}, err
+		}
+		route.Role = FlowRouteRoleOnTime
+		route.Source = strings.TrimSpace(parts[0])
+		return route, nil
+	}
+	return FlowRoute{}, statementError("race route", line, []string{"on"}, "race routes use 'on wait <Receiver> -> <target>' or 'on time <duration> -> <target>'")
 }
 
 func parseArrowRoute(line string) (FlowRoute, error) {

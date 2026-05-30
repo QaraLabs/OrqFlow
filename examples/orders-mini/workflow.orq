@@ -138,63 +138,68 @@ cube ValidateOrder {
   on_error ProductNotFound -> skip_notify
 }
 
+// Tasks are OrqFlow-native operator/system work contracts. A flow task creates a
+// pending task that can be completed from the OrqFlow web UI or the generated
+// task completion API.
+task ReviewOrder {
+  input CreateOrder
+  timeout = 24h
+}
+
 // Showcase flow for every workflow feature currently implemented by OrqFlow:
-// service cubes, retry policies, loop gateways, parallel fan-out, inclusive
-// conditional fan-out, timer waits, receive waits, explicit graph edges, task
-// no-op blocks, exclusive and if/default gateways, edge annotations, block colors,
-// kill, finish, deprecated declarations, and modeler layout.
+// service cubes, retry policies, bounded repeat routing, fork fan-out, multi
+// conditional fan-out, timer waits, receiver waits, explicit graph edges, task
+// blocks, choose/default routing, edge annotations, block colors, end statuses,
+// deprecated declarations, and modeler layout.
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
+  start CreateOrderReceiver -> validate_v2
 
-  step validate_v2 = steps.ValidateOrderV2 color blue -> price note "Validate request before pricing"
-  step price = steps.PriceOrder color blue -> reprice_loop note "Pricing result may request a reprice"
+  call validate_v2 steps.ValidateOrderV2 color blue -> price note "Validate request before pricing"
+  call price steps.PriceOrder color blue -> reprice_loop note "Pricing result may request a reprice"
 
-  loop reprice_loop color purple {
-    repeat when status == "retry" -> price note "Re-run pricing while order status requests it"
+  repeat reprice_loop timeout 2m -> pricing_timeout color purple {
+    again when status == "retry" after 1s -> price note "Re-run pricing while order status requests it"
     exit default -> route_order note "Accepted price continues through routing"
   }
 
-  exclusive route_order color purple {
+  choose route_order color purple {
     when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> approval_timer note "Known customer requires approval after a timer"
     when items != null -> auto_approve note "Fallback automated path"
     default -> skip_notify note "No usable order data"
   }
 
-  timer approval_timer = 1s color amber -> approval_v2 note "Short SLA timer before human approval"
-  receive approval_v2 = ApproveOrderReceiverV2 color amber -> review_note note "Operator approved the order"
-  task auto_approve color green -> review_note note "No-op design task for straight-through flow"
-  kill skip_notify color black
+  wait approval_timer 1s color amber -> approval_v2 note "Short SLA timer before human approval"
+  wait approval_v2 ApproveOrderReceiverV2 timeout 24h color amber -> review_note note "Operator approved the order"
+  task auto_approve ReviewOrder mode auto color green -> review_note note "Runtime-completed straight-through task"
 
-  task review_note color amber -> post_review_fanout note "Finished review enters parallel side work"
+  task review_note ReviewOrder mode system color amber -> post_review_fanout note "Finished review enters parallel side work"
 
-  parallel post_review_fanout color purple {
+  fork post_review_fanout color purple {
     -> audit_order note "Always audit reviewed orders"
     -> optional_notify note "Evaluate optional notification branches"
   }
 
-  task audit_order color amber -> finish_route note "Audit branch continues the main request"
+  task audit_order ReviewOrder mode system color amber -> audit_done note "Audit branch reached join"
 
-  inclusive optional_notify color purple {
+  choose optional_notify mode many color purple {
     when items != null -> send_notification note "Notify when order has line items"
     when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> loyalty_note note "Known customer loyalty note"
-    default -> no_optional_notify note "No optional notification work"
+    default -> notifications_skipped note "No optional notification work"
   }
 
-  task send_notification color amber -> notification_done note "Optional notification branch ends locally"
-  task loyalty_note color amber -> loyalty_done note "Optional loyalty branch ends locally"
-  kill no_optional_notify color black
-  kill notification_done color black
-  kill loyalty_done color black
+  task send_notification ReviewOrder mode system color amber -> notification_done note "Optional notification branch reached join"
+  task loyalty_note ReviewOrder mode system color amber -> loyalty_done note "Optional loyalty branch reached join"
 
-  if finish_route when customer_id != "" color purple {
-    -> done note "Valid customer reaches global finish"
-    default -> impossible note "Defensive token-only terminal"
-  }
+  join review_join wait all color purple {
+    audit_done
+    notification_done optional
+    loyalty_done optional
+    notifications_skipped optional
+  } -> done
 
-  returns price.output
-
-  kill impossible color black
-  finish done color green
+  end failure skip_notify
+  end failure pricing_timeout
+  end ok done returns price.output
 }
 
 // Local UI layout. The modeler rewrites only coordinates in this block.
@@ -214,10 +219,6 @@ layout CreateOrderFlow {
   block optional-notify at 4906,506
   block send-notification at 5412,242
   block loyalty-note at 5412,616
-  block no-optional-notify at 5412,1012
-  block notification-done at 5962,506
-  block loyalty-done at 5962,902
-  block finish-route at 5434,-264
-  block impossible at 5962,0
+  block review-join at 5962,264
   block done at 5962,-264
 }

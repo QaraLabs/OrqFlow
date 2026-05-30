@@ -53,6 +53,9 @@ func FormatDocument(doc *Document) ([]byte, error) {
 	for _, item := range doc.Cubes {
 		sections = append(sections, formatCube(item))
 	}
+	for _, item := range doc.Tasks {
+		sections = append(sections, formatTask(item))
+	}
 	for _, item := range doc.Flows {
 		sections = append(sections, formatFlow(item))
 	}
@@ -148,6 +151,9 @@ func formatCube(cube Cube) string {
 	if cube.Backend != "" {
 		lines = append(lines, fmt.Sprintf("  backend = %s;", cube.Backend))
 	}
+	if cube.Undo != "" {
+		lines = append(lines, fmt.Sprintf("  undo %s;", cube.Undo))
+	}
 	for _, item := range cube.Errors {
 		lines = append(lines, fmt.Sprintf("  error %s;", item))
 	}
@@ -171,9 +177,27 @@ func formatCube(cube Cube) string {
 	return wrapNamedBlock("cube", cube.Name, lines)
 }
 
+func formatTask(task Task) string {
+	var lines []string
+	if task.Input != "" {
+		lines = append(lines, fmt.Sprintf("  input %s;", task.Input))
+	}
+	if task.Output != "" {
+		lines = append(lines, fmt.Sprintf("  output %s;", task.Output))
+	}
+	if task.Backend != "" {
+		lines = append(lines, fmt.Sprintf("  backend = %s;", task.Backend))
+	}
+	if task.Timeout != "" {
+		lines = append(lines, fmt.Sprintf("  timeout = %s;", task.Timeout))
+	}
+	appendDeprecatedLine(&lines, task.Deprecated)
+	return wrapNamedBlock("task", task.Name, lines)
+}
+
 func formatFlow(flow Flow) string {
 	var lines []string
-	if flow.Receiver != "" {
+	if flow.Receiver != "" && !flowHasStartStep(flow) {
 		lines = append(lines, fmt.Sprintf("  receive %s;", flow.Receiver))
 	}
 	for _, step := range flow.Steps {
@@ -186,23 +210,68 @@ func formatFlow(flow Flow) string {
 	return wrapNamedBlock("flow", flow.Name, lines)
 }
 
+func flowHasStartStep(flow Flow) bool {
+	for _, step := range flow.Steps {
+		if step.Kind == FlowStepKindStart {
+			return true
+		}
+	}
+	return false
+}
+
 func formatFlowStep(step FlowStep) []string {
 	switch step.Kind {
+	case FlowStepKindStart:
+		return []string{fmt.Sprintf("  start %s%s;", step.Receiver, formatFlowStepSuffix(step))}
 	case FlowStepKindService:
-		return []string{fmt.Sprintf("  step %s = %s%s;", step.Name, step.Cube, formatFlowStepSuffix(step))}
+		lines := []string{fmt.Sprintf("  call %s %s%s%s", step.Name, step.Cube, formatFlowStepSuffix(step), formatInlineDeprecated(step.Deprecated))}
+		if len(step.Routes) == 0 {
+			lines[0] += ";"
+			return lines
+		}
+		lines[0] += " {"
+		for _, route := range step.Routes {
+			lines = append(lines, "    "+formatCallRoute(route)+";")
+		}
+		lines = append(lines, "  }")
+		return lines
 	case FlowStepKindReceive:
 		if step.Name == "" && step.Receiver != "" {
 			return []string{fmt.Sprintf("  receive %s;", step.Receiver)}
 		}
 		return []string{fmt.Sprintf("  receive %s = %s%s;", step.Name, step.Receiver, formatFlowStepSuffix(step))}
 	case FlowStepKindTask:
+		if step.Task != "" {
+			return []string{fmt.Sprintf("  task %s %s%s%s;", step.Name, step.Task, formatTaskMode(step.Mode), formatFlowStepSuffix(step))}
+		}
 		return []string{fmt.Sprintf("  task %s%s;", step.Name, formatFlowStepSuffix(step))}
 	case FlowStepKindTimer:
 		return []string{fmt.Sprintf("  timer %s = %s%s;", step.Name, step.Duration, formatFlowStepSuffix(step))}
+	case FlowStepKindWait:
+		if step.Receiver != "" {
+			timeout := ""
+			if step.Timeout != "" {
+				timeout = " timeout " + step.Timeout
+			}
+			return []string{fmt.Sprintf("  wait %s %s%s%s;", step.Name, step.Receiver, timeout, formatFlowStepSuffix(step))}
+		}
+		return []string{fmt.Sprintf("  wait %s %s%s;", step.Name, step.Duration, formatFlowStepSuffix(step))}
 	case FlowStepKindKill:
 		return []string{fmt.Sprintf("  kill %s%s%s;", step.Name, formatStepColor(step.Color), formatStepDeprecated(step.Deprecated))}
 	case FlowStepKindFinish:
 		return []string{fmt.Sprintf("  finish %s%s%s;", step.Name, formatStepColor(step.Color), formatStepDeprecated(step.Deprecated))}
+	case FlowStepKindEnd:
+		return []string{"  " + formatEndStep(step) + ";"}
+	case FlowStepKindChoose:
+		return formatChoose(step)
+	case FlowStepKindFork:
+		return formatFork(step)
+	case FlowStepKindJoin:
+		return formatJoin(step)
+	case FlowStepKindRace:
+		return formatRace(step)
+	case FlowStepKindRepeat:
+		return formatRepeat(step)
 	case FlowStepKindExclusiveGateway:
 		return formatGateway(step, "exclusive")
 	case FlowStepKindLoopGateway:
@@ -214,6 +283,76 @@ func formatFlowStep(step FlowStep) []string {
 	default:
 		return []string{fmt.Sprintf("  // unsupported step kind %s", step.Kind)}
 	}
+}
+
+func formatChoose(step FlowStep) []string {
+	header := fmt.Sprintf("  choose %s", step.Name)
+	if step.Mode == "many" {
+		header += " mode many"
+	}
+	header += formatStepColor(step.Color)
+	header += formatInlineDeprecated(step.Deprecated)
+	header += " {"
+
+	lines := []string{header}
+	for _, route := range step.Routes {
+		lines = append(lines, "    "+formatRoute(route)+";")
+	}
+	lines = append(lines, "  }")
+	return lines
+}
+
+func formatFork(step FlowStep) []string {
+	header := fmt.Sprintf("  fork %s%s%s {", step.Name, formatStepColor(step.Color), formatInlineDeprecated(step.Deprecated))
+	lines := []string{header}
+	for _, route := range step.Routes {
+		lines = append(lines, "    -> "+route.Target+formatRouteNote(route)+";")
+	}
+	lines = append(lines, "  }")
+	return lines
+}
+
+func formatJoin(step FlowStep) []string {
+	mode := step.JoinMode
+	if mode == "" {
+		mode = "all"
+	}
+	modePart := "wait " + mode
+	if mode == "quorum" && step.JoinQuorum > 0 {
+		modePart = fmt.Sprintf("wait quorum %d", step.JoinQuorum)
+	}
+	header := fmt.Sprintf("  join %s %s%s%s {", step.Name, modePart, formatStepColor(step.Color), formatInlineDeprecated(step.Deprecated))
+	lines := []string{header}
+	for _, route := range step.Routes {
+		line := "    " + route.Target
+		if route.Optional {
+			line += " optional"
+		}
+		line += formatRouteNote(route) + ";"
+		lines = append(lines, line)
+	}
+	lines = append(lines, fmt.Sprintf("  } -> %s;", step.Next))
+	return lines
+}
+
+func formatRace(step FlowStep) []string {
+	header := fmt.Sprintf("  race %s%s%s {", step.Name, formatStepColor(step.Color), formatInlineDeprecated(step.Deprecated))
+	lines := []string{header}
+	for _, route := range step.Routes {
+		lines = append(lines, "    "+formatRaceRoute(route)+";")
+	}
+	lines = append(lines, "  }")
+	return lines
+}
+
+func formatRepeat(step FlowStep) []string {
+	header := fmt.Sprintf("  repeat %s timeout %s -> %s%s%s {", step.Name, step.Timeout, step.Next, formatStepColor(step.Color), formatInlineDeprecated(step.Deprecated))
+	lines := []string{header}
+	for _, route := range step.Routes {
+		lines = append(lines, "    "+formatRepeatRoute(route)+";")
+	}
+	lines = append(lines, "  }")
+	return lines
 }
 
 func formatGateway(step FlowStep, keyword string) []string {
@@ -228,6 +367,48 @@ func formatGateway(step FlowStep, keyword string) []string {
 	}
 	lines = append(lines, "  }")
 	return lines
+}
+
+func formatCallRoute(route FlowRoute) string {
+	switch route.Role {
+	case FlowRouteRole("error"):
+		return fmt.Sprintf("on_error %s -> %s%s", route.Source, route.Target, formatRouteNote(route))
+	case FlowRouteRole("fail"):
+		return fmt.Sprintf("on_fail -> %s%s", route.Target, formatRouteNote(route))
+	default:
+		return formatRoute(route)
+	}
+}
+
+func formatRaceRoute(route FlowRoute) string {
+	switch route.Role {
+	case FlowRouteRoleOnTime:
+		return fmt.Sprintf("on time %s -> %s%s", route.Delay, route.Target, formatRouteNote(route))
+	case FlowRouteRoleOnWait:
+		return fmt.Sprintf("on wait %s -> %s%s", route.Source, route.Target, formatRouteNote(route))
+	default:
+		return formatRoute(route)
+	}
+}
+
+func formatRepeatRoute(route FlowRoute) string {
+	var prefix string
+	if route.Role == FlowRouteRoleAgain {
+		prefix = "again"
+	} else {
+		prefix = "exit"
+	}
+	switch {
+	case route.IsDefault:
+		prefix += " default"
+	case route.Condition != "":
+		prefix += " when " + route.Condition
+	}
+	if route.Role == FlowRouteRoleAgain && route.Delay != "" {
+		prefix += " after " + route.Delay
+	}
+	prefix += " -> " + route.Target
+	return prefix + formatRouteNote(route)
 }
 
 func formatLoopGateway(step FlowStep) []string {
@@ -249,7 +430,7 @@ func formatRoute(route FlowRoute) string {
 		prefix = "when " + route.Condition + " -> " + route.Target
 	}
 	if route.Annotation != "" {
-		prefix += fmt.Sprintf(" note %q", route.Annotation)
+		prefix += formatRouteNote(route)
 	}
 	return prefix
 }
@@ -266,6 +447,48 @@ func formatLoopRoute(route FlowRoute) string {
 		prefix += fmt.Sprintf(" note %q", route.Annotation)
 	}
 	return prefix
+}
+
+func formatEndStep(step FlowStep) string {
+	status := step.Status
+	if status == "" {
+		status = "ok"
+	}
+	line := fmt.Sprintf("end %s %s", status, step.Name)
+	if status == "ok" && step.Next != "" {
+		line += " returns " + step.Next
+	}
+	if step.Rollback {
+		line += " rollback"
+	}
+	if step.Note != "" {
+		line += fmt.Sprintf(" note %q", step.Note)
+	}
+	if step.Deprecated != "" {
+		line += formatInlineDeprecated(step.Deprecated)
+	}
+	return line
+}
+
+func formatTaskMode(mode string) string {
+	if mode == "" || mode == "manual" {
+		return ""
+	}
+	return " mode " + mode
+}
+
+func formatRouteNote(route FlowRoute) string {
+	if route.Annotation == "" {
+		return ""
+	}
+	return fmt.Sprintf(" note %q", route.Annotation)
+}
+
+func formatInlineDeprecated(reason string) string {
+	if reason == "" {
+		return ""
+	}
+	return formatDeprecated(reason)
 }
 
 func formatLayout(layout Layout) string {

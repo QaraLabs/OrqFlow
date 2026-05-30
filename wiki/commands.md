@@ -55,7 +55,7 @@ orqflow validate examples/orders-mini/workflow.orq --payload-json '{"customer_id
 orqflow validate examples/orders-mini/workflow.orq --runtime-env
 ```
 
-Validates a workflow file and optionally validates a JSON payload against the entry schema. `--runtime-env` also checks that runtime environment variables provide URLs for declared logical backends. The legacy `--workflow examples/orders-mini/workflow.orq` form still works.
+Validates a workflow file and optionally validates a JSON payload against the active `start` receiver schema. `--runtime-env` also checks that runtime environment variables provide URLs for declared logical backends. The legacy `--workflow examples/orders-mini/workflow.orq` form still works.
 
 ## Contract CLI
 

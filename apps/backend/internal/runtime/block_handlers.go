@@ -11,16 +11,22 @@ import (
 
 func (step advanceStep) handleExecution(idx int, execution ExecutionState, block BlockSpec) {
 	switch block.Kind {
-	case BlockKindStart, BlockKindTask:
+	case BlockKindStart:
 		step.handleLinearBlock(idx, execution, block)
+	case BlockKindTask:
+		step.handleTaskBlock(idx, execution, block)
+	case BlockKindJoin:
+		step.handleJoinBlock(idx, execution, block)
 	case BlockKindService:
 		step.handleServiceBlock(idx, execution, block)
-	case BlockKindExclusiveGateway, BlockKindLoopGateway:
+	case BlockKindExclusiveGateway, BlockKindLoopGateway, BlockKindChoose:
 		step.handleGatewayBlock(idx, execution, block)
-	case BlockKindParallelGateway:
+	case BlockKindParallelGateway, BlockKindFork:
 		step.handleParallelGatewayBlock(idx, execution, block)
 	case BlockKindInclusiveGateway:
 		step.handleInclusiveGatewayBlock(idx, execution, block)
+	case BlockKindRace:
+		step.handleRaceBlock(idx, execution, block)
 	case BlockKindReceive:
 		step.handleReceiveBlock(idx, execution, block)
 	case BlockKindTimer:
@@ -29,8 +35,83 @@ func (step advanceStep) handleExecution(idx int, execution ExecutionState, block
 		step.handleFinishBlock(execution, block)
 	case BlockKindKill:
 		step.handleKillBlock(idx, execution, block)
+	case BlockKindEnd:
+		step.handleEndBlock(execution, block)
 	default:
 		step.handleUnsupportedBlock(idx, execution, block)
+	}
+}
+
+func (step advanceStep) handleEndBlock(execution ExecutionState, block BlockSpec) {
+	if block.Rollback {
+		if ok := step.runRollback(execution.ExecutionID, block); !ok {
+			return
+		}
+	}
+	step.completeBlock(block.ID)
+	for executionIndex := range step.request.ActiveExecutions {
+		if step.request.ActiveExecutions[executionIndex].ExecutionID == execution.ExecutionID {
+			step.request.ActiveExecutions[executionIndex].Status = ExecutionStatusCompleted
+		} else {
+			step.request.ActiveExecutions[executionIndex].Status = ExecutionStatusCancelled
+			step.addEvent(step.request.ActiveExecutions[executionIndex].ExecutionID, workflow.EventTypeExecutionCancelledByFinish, "execution cancelled because request reached end", workflow.NewEventPayload(workflow.PayloadFinishBlockID(block.ID)))
+		}
+		step.request.ActiveExecutions[executionIndex].UpdatedAt = step.now
+	}
+	switch block.EndStatus {
+	case "failure":
+		step.request.Status = RequestStatusFailed
+	case "cancel":
+		step.request.Status = RequestStatusCancelled
+	default:
+		step.request.Status = RequestStatusCompleted
+	}
+	step.addEvent(execution.ExecutionID, workflow.EventTypeRequestCompleted, "request reached end block", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+}
+
+func (step advanceStep) handleTaskBlock(idx int, execution ExecutionState, block BlockSpec) {
+	if block.Task == "" {
+		step.handleLinearBlock(idx, execution, block)
+		return
+	}
+	if execution.Status == ExecutionStatusWaiting && execution.WakeUpAt != nil && !step.now.Before(*execution.WakeUpAt) {
+		step.markIncident(idx, execution, block, "task timed out", "task timed out", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTaskID(execution.TaskID)))
+		return
+	}
+	switch block.Mode {
+	case "", "manual":
+		taskID := execution.TaskID
+		if taskID == "" {
+			taskID = uuid.NewString()
+		}
+		topic := block.Task
+		if topic == "" {
+			topic = block.Title
+		}
+		topic = kebab(topic)
+		current := step.request.Blocks[block.ID]
+		current.Status = BlockRuntimeStatusWaiting
+		current.TaskID = taskID
+		current.TaskTopic = topic
+		if block.Duration != "" {
+			duration, err := time.ParseDuration(block.Duration)
+			if err != nil {
+				step.markIncident(idx, execution, block, err.Error(), "task timeout is invalid", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+				return
+			}
+			wakeUpAt := step.now.Add(duration)
+			current.WakeUpAt = &wakeUpAt
+			step.request.ActiveExecutions[idx].WakeUpAt = &wakeUpAt
+		}
+		step.request.Blocks[block.ID] = current
+		step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+		step.request.ActiveExecutions[idx].TaskID = taskID
+		step.request.ActiveExecutions[idx].TaskTopic = topic
+		step.request.ActiveExecutions[idx].WaitingTopic = "task:" + topic
+		step.request.ActiveExecutions[idx].UpdatedAt = step.now
+		step.addEvent(execution.ExecutionID, workflow.EventTypeTaskCreated, "task created and waiting for completion", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(topic), workflow.PayloadTaskID(taskID)))
+	default:
+		step.handleLinearBlock(idx, execution, block)
 	}
 }
 
@@ -60,6 +141,9 @@ func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, bl
 			step.markIncident(idx, execution, block, err.Error(), "service mutations failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
 			return
 		}
+	}
+	if block.UndoTopic != "" {
+		step.recordRollback(block, mutations)
 	}
 	current := step.completeBlock(block.ID)
 	current.WakeUpAt = nil
@@ -123,7 +207,11 @@ func (step advanceStep) handleGatewayBlock(idx int, execution ExecutionState, bl
 		step.markIncident(idx, execution, block, err.Error(), "gateway condition failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
 		return
 	}
-	step.activateNextBlock(idx, next.To, execution.ExecutionID)
+	if next.LoopRole == workflow.LoopRoleRepeat && next.Duration != "" {
+		step.scheduleDelayedRoute(idx, execution, block, next)
+		return
+	}
+	step.activateNextBlockFromEdge(idx, next.To, execution.ExecutionID, next.ID, next.ArrivalID)
 	eventType := workflow.EventTypeGatewayRouted
 	fields := []workflow.EventPayloadField{workflow.PayloadBlockID(block.ID), workflow.PayloadEdgeID(next.ID), workflow.PayloadTo(next.To)}
 	if block.Kind == BlockKindLoopGateway {
@@ -166,6 +254,7 @@ func (step advanceStep) fanOutGateway(idx int, execution ExecutionState, block B
 			ParentExecutionID: execution.ExecutionID,
 			BlockID:           next.To,
 			Status:            ExecutionStatusActive,
+			ArrivalID:         next.ArrivalID,
 			StartedAt:         step.now,
 			UpdatedAt:         step.now,
 		})
@@ -176,6 +265,123 @@ func (step advanceStep) fanOutGateway(idx int, execution ExecutionState, block B
 	}
 
 	step.addEvent(execution.ExecutionID, eventType, fmt.Sprintf("%s %s activated %d branch(es)", block.Kind, block.ID, len(outgoing)), workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadEdgeIDs(edgeIDs), workflow.PayloadTargets(targets)))
+}
+
+func (step advanceStep) handleJoinBlock(idx int, execution ExecutionState, block BlockSpec) {
+	arrivalID := execution.ArrivalID
+	if arrivalID == "" {
+		arrivalID = execution.BlockID
+	}
+	groupID := execution.ParentExecutionID
+	if groupID == "" {
+		groupID = execution.ExecutionID
+	}
+	arrived := step.joinArrivals(block.ID, groupID)
+	arrived[arrivalID] = true
+	step.setJoinArrivals(block.ID, groupID, arrived)
+
+	if !step.joinReady(block, arrived) {
+		current := step.request.Blocks[block.ID]
+		current.Status = BlockRuntimeStatusWaiting
+		current.ExecutionID = execution.ExecutionID
+		step.request.Blocks[block.ID] = current
+		step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+		step.request.ActiveExecutions[idx].UpdatedAt = step.now
+		step.addEvent(execution.ExecutionID, workflow.EventTypeJoinWaiting, "join is waiting for more arrivals", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadArrivalID(arrivalID)))
+		return
+	}
+
+	step.completeBlock(block.ID)
+	for executionIndex := range step.request.ActiveExecutions {
+		other := step.request.ActiveExecutions[executionIndex]
+		if executionIndex == idx || other.BlockID != block.ID {
+			continue
+		}
+		otherGroup := other.ParentExecutionID
+		if otherGroup == "" {
+			otherGroup = other.ExecutionID
+		}
+		if otherGroup == groupID {
+			step.request.ActiveExecutions[executionIndex].Status = ExecutionStatusCompleted
+			step.request.ActiveExecutions[executionIndex].UpdatedAt = step.now
+		}
+	}
+	step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, workflow.EventTypeJoinCompleted, "join completed", func(next FlowEdgeSpec) map[string]any {
+		return workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadEdgeID(next.ID), workflow.PayloadTo(next.To))
+	})
+}
+
+func (step advanceStep) handleRaceBlock(idx int, execution ExecutionState, block BlockSpec) {
+	if execution.Status == ExecutionStatusWaiting {
+		step.completeRaceCase(idx, execution, block)
+		return
+	}
+	if len(block.Outgoing) < 2 {
+		step.markIncident(idx, execution, block, "race requires at least two cases", "race has invalid case count", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+		return
+	}
+	step.completeBlock(block.ID)
+	step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+	step.request.ActiveExecutions[idx].UpdatedAt = step.now
+	groupID := execution.ExecutionID
+	for _, next := range block.Outgoing {
+		childExecutionID := uuid.NewString()
+		child := ExecutionState{
+			ExecutionID:       childExecutionID,
+			ParentExecutionID: groupID,
+			BlockID:           block.ID,
+			Status:            ExecutionStatusWaiting,
+			WaitingTopic:      next.WaitTopic,
+			RaceGroupID:       groupID,
+			RaceTarget:        next.To,
+			RaceEdgeID:        next.ID,
+			ArrivalID:         next.ArrivalID,
+			StartedAt:         step.now,
+			UpdatedAt:         step.now,
+		}
+		if next.Duration != "" {
+			duration, err := time.ParseDuration(next.Duration)
+			if err != nil {
+				step.markIncident(idx, execution, block, err.Error(), "race timer duration is invalid", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+				return
+			}
+			wakeUpAt := step.now.Add(duration)
+			child.WakeUpAt = &wakeUpAt
+		}
+		step.request.ActiveExecutions = append(step.request.ActiveExecutions, child)
+	}
+	current := step.request.Blocks[block.ID]
+	current.Status = BlockRuntimeStatusWaiting
+	current.ExecutionID = groupID
+	step.request.Blocks[block.ID] = current
+	step.addEvent(execution.ExecutionID, workflow.EventTypeRaceStarted, "race cases are waiting", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+}
+
+func (step advanceStep) completeRaceCase(idx int, execution ExecutionState, block BlockSpec) {
+	step.completeBlock(block.ID)
+	groupID := execution.RaceGroupID
+	if groupID == "" {
+		groupID = execution.ParentExecutionID
+	}
+	for executionIndex := range step.request.ActiveExecutions {
+		if executionIndex == idx {
+			continue
+		}
+		other := step.request.ActiveExecutions[executionIndex]
+		if other.BlockID == block.ID && other.RaceGroupID == groupID {
+			step.request.ActiveExecutions[executionIndex].Status = ExecutionStatusCancelled
+			step.request.ActiveExecutions[executionIndex].UpdatedAt = step.now
+			step.addEvent(other.ExecutionID, workflow.EventTypeRaceCancelled, "race case cancelled after another case won", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+		}
+	}
+	target := execution.RaceTarget
+	if target == "" {
+		step.markIncident(idx, execution, block, "race case has no target", "race case is invalid", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+		return
+	}
+	step.activateNextBlockFromEdge(idx, target, execution.ExecutionID, execution.RaceEdgeID, execution.ArrivalID)
+	step.addEvent(execution.ExecutionID, workflow.EventTypeRaceWon, "race case won", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTo(target), workflow.PayloadEdgeID(execution.RaceEdgeID)))
+	step.addActivatedEvent(execution.ExecutionID, target, execution.RaceEdgeID)
 }
 
 func (step advanceStep) handleReceiveBlock(idx int, execution ExecutionState, block BlockSpec) {
@@ -257,5 +463,39 @@ func (step advanceStep) completeBlock(blockID string) BlockState {
 }
 
 func (step advanceStep) activateNextBlock(idx int, blockID, executionID string) {
+	step.activateNextBlockFromEdge(idx, blockID, executionID, "", "")
+}
+
+func (step advanceStep) activateNextBlockFromEdge(idx int, blockID, executionID, edgeID, arrivalID string) {
 	activateExecution(step.request, idx, blockID, executionID, step.now)
+	step.request.ActiveExecutions[idx].ArrivalID = arrivalID
+	step.request.ActiveExecutions[idx].DelayedTarget = ""
+	step.request.ActiveExecutions[idx].DelayedEdgeID = ""
+	step.request.ActiveExecutions[idx].RaceGroupID = ""
+	step.request.ActiveExecutions[idx].RaceTarget = ""
+	step.request.ActiveExecutions[idx].RaceEdgeID = ""
+	if block := step.request.Blocks[blockID]; block.BlockID != "" {
+		block.ExecutionID = executionID
+		step.request.Blocks[blockID] = block
+	}
+}
+
+func (step advanceStep) scheduleDelayedRoute(idx int, execution ExecutionState, block BlockSpec, next FlowEdgeSpec) {
+	duration, err := time.ParseDuration(next.Duration)
+	if err != nil {
+		step.markIncident(idx, execution, block, err.Error(), "repeat delay is invalid", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+		return
+	}
+	wakeUpAt := step.now.Add(duration)
+	step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+	step.request.ActiveExecutions[idx].WakeUpAt = &wakeUpAt
+	step.request.ActiveExecutions[idx].DelayedTarget = next.To
+	step.request.ActiveExecutions[idx].DelayedEdgeID = next.ID
+	step.request.ActiveExecutions[idx].ArrivalID = next.ArrivalID
+	step.request.ActiveExecutions[idx].UpdatedAt = step.now
+	current := step.request.Blocks[block.ID]
+	current.Status = BlockRuntimeStatusWaiting
+	current.WakeUpAt = &wakeUpAt
+	step.request.Blocks[block.ID] = current
+	step.addEvent(execution.ExecutionID, workflow.EventTypeTimerScheduled, "repeat route delay scheduled", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadWakeUpAt(wakeUpAt), workflow.PayloadEdgeID(next.ID), workflow.PayloadTo(next.To)))
 }

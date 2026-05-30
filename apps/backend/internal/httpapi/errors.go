@@ -21,7 +21,7 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, appruntime.ErrConflict):
 		status = http.StatusConflict
 		body.Error = ErrorBody{Code: ErrorCodeConflict, Message: err.Error()}
-	case errors.Is(err, appruntime.ErrInvalidOperator), errors.Is(err, appruntime.ErrInvalidReceiveState):
+	case errors.Is(err, appruntime.ErrInvalidOperator), errors.Is(err, appruntime.ErrInvalidReceiveState), errors.Is(err, appruntime.ErrInvalidTaskState):
 		status = http.StatusBadRequest
 		body.Error = ErrorBody{Code: ErrorCodeInvalidRequest, Message: err.Error()}
 	default:

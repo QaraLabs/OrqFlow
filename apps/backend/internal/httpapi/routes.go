@@ -11,6 +11,12 @@ const (
 	routeRequestDetail   = routeRequests + "/{requestId}"
 	routeRequestMessages = routeRequests +
 		"/{requestId}/executions/{executionId}/messages/{topic}"
+	routeTasks              = "/api/v1/tasks"
+	routeTasksByID          = routeTasks + "/"
+	routeTaskComplete       = routeTasks + "/{taskTopic}/complete"
+	routePublicTasks        = "/tasks"
+	routePublicTasksByID    = routePublicTasks + "/"
+	routePublicTaskComplete = routePublicTasks + "/{taskTopic}/complete"
 
 	routeOperatorRequests        = "/api/v1/operator/requests"
 	routeOperatorRequestsByID    = routeOperatorRequests + "/"
@@ -28,6 +34,7 @@ const (
 const (
 	requestPathExecutions = "executions"
 	requestPathMessages   = "messages"
+	taskPathComplete      = "complete"
 	operatorPathActions   = "actions"
 	operatorPathTeleport  = "teleport"
 )

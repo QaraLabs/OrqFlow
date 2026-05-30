@@ -49,16 +49,16 @@ See [Getting Started](./getting-started.md) and [Commands](./commands.md).
 - receivers with timeouts, idempotency, optional returns, emitted events, and deprecation;
 - service cubes with typed input/output, declared business errors, `on_error`, `on_fail`, and retry policy;
 - explicit graph edges with `->`;
-- loop gateway routes with `repeat` and `exit`;
-- exclusive gateways and `if` shorthand with defaults;
-- parallel gateway fan-out into separate execution tokens;
-- inclusive gateway conditional fan-out with a default fallback;
-- timer waits and receive waits;
-- design-only task nodes;
-- `kill` token terminals and `finish` request terminals;
+- `repeat` routes with delayed `again` paths and default `exit` paths;
+- `choose` ordered routes with defaults;
+- `fork` fan-out into separate execution tokens;
+- `choose mode many` conditional fan-out with a default fallback;
+- timer waits and receiver waits;
+- `task` blocks;
+- `end ok|failure|cancel` request terminals;
 - block colors, edge notes, and persisted modeler layout.
 
-The active flow receives `CreateOrderReceiver`, validates the order with `steps.ValidateOrderV2`, prices it with `steps.PriceOrder`, passes through a loop gateway, routes known customers to a timer plus `ApproveOrderReceiverV2`, routes other usable orders through an automatic task, fans reviewed orders into audit and optional-notification tokens, and finishes through `done`. Invalid/no-data paths can kill a token through `skip_notify`; optional fan-out branches use `kill` as local branch terminals.
+The active flow starts from `CreateOrderReceiver`, validates the order with `steps.ValidateOrderV2`, prices it with `steps.PriceOrder`, passes through a `repeat` block, routes known customers to a timer plus `ApproveOrderReceiverV2`, routes other usable orders through an automatic task, fans reviewed orders into audit and optional-notification tokens, and reaches `end ok` through `done`. Invalid or no-data paths reach failure/cancel end blocks as modeled by the workflow.
 
 ## Service Input And Context
 
@@ -66,7 +66,7 @@ Service cube execution posts to the backend service URL selected by the cube's l
 
 Each service request includes `Idempotency-Key: <requestId>:<executionId>:<blockId>`. Example backends should treat that key as the durable deduplication key for side effects.
 
-Receive-message payloads are also merged into context. The runtime rejects top-level reserved system keys beginning with `_`.
+Receiver wait payloads are also merged into context. The runtime rejects top-level reserved system keys beginning with `_`.
 
 ## Demo Coverage
 
@@ -76,7 +76,7 @@ Receive-message payloads are also merged into context. The runtime rejects top-l
 - active workflow read endpoint;
 - active workflow OpenAPI document;
 - invalid payload rejection;
-- manual approval path through a waiting receive topic;
+- manual approval path through a waiting receiver topic;
 - straight-through automatic path;
 - operator cancel action;
 - operator search, runtime, logs, and topics endpoints;

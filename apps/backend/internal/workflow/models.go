@@ -136,6 +136,14 @@ type ExecutionState struct {
 	Status            ExecutionStatus `json:"status"`
 	WaitingTopic      string          `json:"waitingTopic,omitempty"`
 	WakeUpAt          *time.Time      `json:"wakeUpAt,omitempty"`
+	TaskID            string          `json:"taskId,omitempty"`
+	TaskTopic         string          `json:"taskTopic,omitempty"`
+	ArrivalID         string          `json:"arrivalId,omitempty"`
+	DelayedTarget     string          `json:"delayedTarget,omitempty"`
+	DelayedEdgeID     string          `json:"delayedEdgeId,omitempty"`
+	RaceGroupID       string          `json:"raceGroupId,omitempty"`
+	RaceTarget        string          `json:"raceTarget,omitempty"`
+	RaceEdgeID        string          `json:"raceEdgeId,omitempty"`
 	Attempts          int             `json:"attempts,omitempty"`
 	UpdatedAt         time.Time       `json:"updatedAt"`
 	StartedAt         time.Time       `json:"startedAt"`
@@ -150,6 +158,8 @@ type BlockState struct {
 	WakeUpAt     *time.Time         `json:"wakeUpAt,omitempty"`
 	LastError    string             `json:"lastError,omitempty"`
 	WaitingTopic string             `json:"waitingTopic,omitempty"`
+	TaskID       string             `json:"taskId,omitempty"`
+	TaskTopic    string             `json:"taskTopic,omitempty"`
 }
 
 type Incident struct {
@@ -176,6 +186,13 @@ type OperatorAction struct {
 	ExecutionID      string `json:"executionId,omitempty"`
 	BlockID          string `json:"blockId,omitempty"`
 	CorrelationID    string `json:"correlationId,omitempty"`
+}
+
+type TaskCompletionInput struct {
+	RequestID string         `json:"requestId"`
+	TaskID    string         `json:"taskId"`
+	Topic     string         `json:"topic,omitempty"`
+	Output    map[string]any `json:"output,omitempty"`
 }
 
 type TeleportInput struct {

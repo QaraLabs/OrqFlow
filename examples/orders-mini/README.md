@@ -36,7 +36,7 @@ The same generated package can register a gRPC receiver service with reflection 
 
 `workflow.orq` demonstrates the compatibility policy: `ValidateOrder` and `ApproveOrderReceiver` are deprecated but still generated, while the active flow imports `ValidateOrderV2` and `PriceOrder` from `github.com/QaraLabs/OrqFlow/examples/orders-mini/cubes.orq` as `steps` and uses `ApproveOrderReceiverV2`. Because that import points at the same repository, local runs resolve it from this checkout; contracts in the same project can also use a relative path such as `import "cubes.orq" steps`.
 
-It also acts as the OrqFlow feature showcase: imports, typed entities/events/commands, aliases, entity relations, enum stability, logical backends through `backends { orders = order, legacy_order @default; pricing }`, receiver timeouts/idempotency, service cubes, typed cube errors with `on_error` routes, cube `on_fail`, cube retry policy, loop gateway routes, parallel fan-out, inclusive conditional fan-out, timer wait, receive wait, task blocks, exclusive gateways with default routes, `if` shorthand with an explicit `default` route, edge annotations, colors, kill/finish terminals, deprecated declarations, commit-pinned topics, and modeler layout.
+It also acts as the OrqFlow feature showcase: imports, typed entities/events/commands, aliases, entity relations, enum stability, logical backends through `backends { orders = order, legacy_order @default; pricing }`, receiver timeouts/idempotency, service cubes, typed cube errors with `on_error` routes, cube `on_fail`, cube retry policy, `repeat` routes, `fork` fan-out, `choose mode many` conditional fan-out, timer waits, receiver waits, `task` blocks, `choose` routes with defaults, edge annotations, colors, `end ok|failure|cancel` terminals, deprecated declarations, commit-pinned topics, and modeler layout.
 
 ## Drive the Example
 
@@ -52,7 +52,7 @@ Then in another terminal run:
 task demo
 ```
 
-The demo checks runtime health/readiness, validates the OpenAPI endpoint, confirms invalid input is rejected, creates a manual approval request, waits for the `approve-order-receiver-v2` receive topic, sends approval payload, waits for completion, creates a straight-through request, cancels a request through the operator API, checks operator search/runtime/log endpoints, and prints `/api/v1/operator/topics` deprecation/safe-to-remove state.
+The demo checks runtime health/readiness, validates the OpenAPI endpoint, confirms invalid input is rejected, creates a manual approval request, waits for the `approve-order-receiver-v2` receiver topic, sends approval payload, waits for completion, creates a straight-through request, cancels a request through the operator API, checks operator search/runtime/log endpoints, and prints `/api/v1/operator/topics` deprecation/safe-to-remove state.
 
 You can also run only the receiver backend:
 

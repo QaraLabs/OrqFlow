@@ -77,6 +77,21 @@ func (step advanceStep) markIncident(idx int, execution ExecutionState, block Bl
 	}
 }
 
+func (step advanceStep) markIncidentByID(executionID, blockID, reason, eventMessage string, payload map[string]any) {
+	for idx := range step.request.ActiveExecutions {
+		if step.request.ActiveExecutions[idx].ExecutionID == executionID {
+			step.request.ActiveExecutions[idx].Status = ExecutionStatusIncident
+			step.request.ActiveExecutions[idx].UpdatedAt = step.now
+			break
+		}
+	}
+	step.request.Status = RequestStatusIncidentRestartable
+	step.request.Incident = &Incident{ExecutionID: executionID, BlockID: blockID, Reason: reason, CreatedAt: step.now}
+	if eventMessage != "" {
+		step.addEvent(executionID, workflow.EventTypeIncidentCreated, eventMessage, payload)
+	}
+}
+
 func (step advanceStep) failRequest(idx int, executionID string, eventType workflow.EventType, message string, payload map[string]any) {
 	step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
 	step.request.Status = RequestStatusFailed

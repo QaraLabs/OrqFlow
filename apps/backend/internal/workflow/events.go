@@ -33,6 +33,15 @@ const (
 	EventTypeTimerFired                 EventType = "timer_fired"
 	EventTypeTimerScheduled             EventType = "timer_scheduled"
 	EventTypeExecutionCancelledByFinish EventType = "execution_cancelled_by_finish"
+	EventTypeTaskCreated                EventType = "task_created"
+	EventTypeTaskCompleted              EventType = "task_completed"
+	EventTypeJoinWaiting                EventType = "join_waiting"
+	EventTypeJoinCompleted              EventType = "join_completed"
+	EventTypeRaceStarted                EventType = "race_started"
+	EventTypeRaceWon                    EventType = "race_won"
+	EventTypeRaceCancelled              EventType = "race_cancelled"
+	EventTypeRollbackStarted            EventType = "rollback_started"
+	EventTypeRollbackStepCompleted      EventType = "rollback_step_completed"
 )
 
 const (
@@ -53,6 +62,8 @@ const (
 	EventPayloadTargetWorkflowCommitHash = "targetWorkflowCommitHash"
 	EventPayloadTargetBlockID            = "targetBlockId"
 	EventPayloadKind                     = "kind"
+	EventPayloadTaskID                   = "taskId"
+	EventPayloadArrivalID                = "arrivalId"
 )
 
 type EventPayloadField struct {
@@ -140,6 +151,14 @@ func PayloadTargetBlockID(blockID string) EventPayloadField {
 
 func PayloadKind(kind string) EventPayloadField {
 	return EventPayloadField{key: EventPayloadKind, value: kind}
+}
+
+func PayloadTaskID(taskID string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadTaskID, value: taskID}
+}
+
+func PayloadArrivalID(arrivalID string) EventPayloadField {
+	return EventPayloadField{key: EventPayloadArrivalID, value: arrivalID}
 }
 
 func NewEvent(requestID, executionID string, eventType EventType, message string, payload map[string]any, correlationID string) RequestEvent {

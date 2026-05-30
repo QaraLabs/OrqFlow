@@ -24,7 +24,8 @@ export function ModelerImportsPanel(props: {
   const selectedState = selectedImport
     ? props.importStates.find(
         (item) =>
-          item.alias === selectedImport.alias && item.path === selectedImport.path,
+          item.alias === selectedImport.alias &&
+          item.path === selectedImport.path,
       )
     : undefined;
   const derivedKind = selectedImport

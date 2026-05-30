@@ -21,7 +21,7 @@ export type RoutedEdge = {
   condition?: string;
   default?: boolean;
   annotation?: string;
-  loopRole?: "repeat" | "exit";
+  loopRole?: string;
   labelX: number;
   labelY: number;
   annotationX: number;

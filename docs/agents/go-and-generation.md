@@ -22,7 +22,7 @@ This note covers technical Go/generation details. Repository-wide agent behavior
 - `task generate` repairs missing or edited generated artifacts by running SQLC, contract generation, and `go generate ./...`.
 - SQL changes belong in `apps/backend/db/queries/*.sql` and `apps/backend/db/migrations/*.sql`, not SQLC output.
 - SQLC changes require `task generate`.
-- `.orq` parsing, validation, generation, or `examples/orders-mini/workflow.orq` changes require focused tests plus `task generate`.
+- `.orq` parsing, validation, generation, or `examples/orders-mini/workflow.orq` changes require focused parser/contract/generator tests plus `task generate`.
 - The example contract generation guard includes `contract.gateway.yaml`; keep it in expected artifact lists with `contract.proto`, `contract.pb.go`, `contract_grpc.pb.go`, `contract.pb.gw.go`, and `contract.swagger.json`.
 
 ## Contract Generator Details
@@ -38,6 +38,12 @@ This note covers technical Go/generation details. Repository-wide agent behavior
 
 - Prefer focused package-level or single-test runs while iterating.
 - Run project-local formatters after non-trivial Go changes.
-- Run the narrowest meaningful test or build before finishing.
+- Run the narrowest meaningful test or build before handing off.
 - Pair generator changes with parser/contract/generator tests and `task generate`.
 - If a repository lacks documented automation, fall back to `go test ./...` or `go build ./...` inside that repository.
+
+## DSL Ownership
+
+- Use [Final Orq v1 DSL](./orq-v1-dsl.md) when editing `.orq` examples, generated-contract docs, parser validation notes, or agent-facing instructions.
+- Documentation should describe the final v1 flow surface with `start`, `call`, `task`, `wait`, `choose`, `fork`, `join`, `race`, `repeat`, and `end`.
+- Keep legacy syntax references only when they are explicitly labeled as legacy compatibility notes.

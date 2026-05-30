@@ -21,13 +21,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+import type { ContractSection } from "./modeler-document";
 import type {
   OrqCube,
   OrqDocument,
   OrqImportState,
   OrqReceiver,
 } from "./types";
-import type { ContractSection } from "./modeler-document";
 
 import {
   appendDocumentListItem,

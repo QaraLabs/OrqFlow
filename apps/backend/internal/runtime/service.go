@@ -236,7 +236,7 @@ func (s *Service) HandleReceive(ctx context.Context, requestID, executionID, top
 			continue
 		}
 		block := blockByID[execution.BlockID]
-		if execution.Status != ExecutionStatusWaiting || block.Kind != BlockKindReceive || block.Topic != topic {
+		if execution.Status != ExecutionStatusWaiting || !canAcceptMessage(block, execution, topic) {
 			return Request{}, ErrInvalidReceiveState
 		}
 		if err := ValidateUserContextMutations(payload); err != nil {
@@ -255,11 +255,19 @@ func (s *Service) HandleReceive(ctx context.Context, requestID, executionID, top
 		blockState.CompletedAt = ptr(now)
 		blockState.WaitingTopic = ""
 		request.Blocks[execution.BlockID] = blockState
-		next, ok := firstOutgoing(block)
-		if !ok {
-			return Request{}, ErrInvalidReceiveState
+		var next FlowEdgeSpec
+		if block.Kind == BlockKindRace {
+			next = FlowEdgeSpec{ID: execution.RaceEdgeID, From: block.ID, To: execution.RaceTarget, ArrivalID: execution.ArrivalID}
+			cancelRaceSiblings(&request, execution, now)
+		} else {
+			var ok bool
+			next, ok = firstOutgoing(block)
+			if !ok {
+				return Request{}, ErrInvalidReceiveState
+			}
 		}
 		activateExecution(&request, idx, next.To, executionID, now)
+		request.ActiveExecutions[idx].ArrivalID = next.ArrivalID
 		events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeReceiveMessageAccepted, "receive topic accepted", workflow.NewEventPayload(workflow.PayloadTopic(topic)), correlationID))
 		events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", next.To), workflow.NewEventPayload(workflow.PayloadBlockID(next.To), workflow.PayloadEdgeID(next.ID)), correlationID))
 		found = true
@@ -274,6 +282,95 @@ func (s *Service) HandleReceive(ctx context.Context, requestID, executionID, top
 		return Request{}, err
 	}
 	return request, nil
+}
+
+func canAcceptMessage(block BlockSpec, execution ExecutionState, topic string) bool {
+	if block.Kind == BlockKindReceive {
+		return block.Topic == topic
+	}
+	return block.Kind == BlockKindRace && execution.WaitingTopic == topic && execution.RaceTarget != ""
+}
+
+func (s *Service) CompleteTask(ctx context.Context, input TaskCompletionInput, correlationID string) (Request, error) {
+	if input.RequestID == "" || input.TaskID == "" {
+		return Request{}, ErrInvalidTaskState
+	}
+	lock := s.lock(input.RequestID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	request, err := s.repo.GetRequest(ctx, input.RequestID)
+	if err != nil {
+		return Request{}, err
+	}
+	if request.Status != RequestStatusActive {
+		return Request{}, ErrInvalidTaskState
+	}
+	version, err := s.workflowForRequest(ctx, request)
+	if err != nil {
+		return Request{}, err
+	}
+	blockByID := version.Definition.BlockMap()
+	now := time.Now().UTC()
+	events := make([]RequestEvent, 0, 2)
+	for idx, execution := range request.ActiveExecutions {
+		if execution.Status != ExecutionStatusWaiting || execution.TaskID != input.TaskID {
+			continue
+		}
+		block := blockByID[execution.BlockID]
+		if block.Kind != BlockKindTask {
+			return Request{}, ErrInvalidTaskState
+		}
+		if input.Topic != "" && execution.TaskTopic != input.Topic {
+			return Request{}, ErrInvalidTaskState
+		}
+		if err := ValidateUserContextMutations(input.Output); err != nil {
+			return Request{}, ValidationErrors{Issues: []ValidationIssue{issue("invalid_context_mutation", "output", "", err.Error(), "use only non-system top-level keys")}}
+		}
+		for key, value := range input.Output {
+			if err := Set(request.Context, key, value); err != nil {
+				return Request{}, ValidationErrors{Issues: []ValidationIssue{issue("invalid_context_mutation", key, key, err.Error(), "use only non-system top-level keys")}}
+			}
+		}
+		current := request.Blocks[execution.BlockID]
+		current.Status = BlockRuntimeStatusCompleted
+		current.CompletedAt = ptr(now)
+		current.TaskID = ""
+		current.TaskTopic = ""
+		request.Blocks[execution.BlockID] = current
+		next, ok := firstOutgoing(block)
+		if !ok {
+			return Request{}, ErrInvalidTaskState
+		}
+		activateExecution(&request, idx, next.To, execution.ExecutionID, now)
+		request.ActiveExecutions[idx].ArrivalID = next.ArrivalID
+		events = append(events, newTransitionEvent(now, request.RequestID, execution.ExecutionID, workflow.EventTypeTaskCompleted, "task completed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTaskID(input.TaskID), workflow.PayloadTopic(execution.TaskTopic)), correlationID))
+		events = append(events, newTransitionEvent(now, request.RequestID, execution.ExecutionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", next.To), workflow.NewEventPayload(workflow.PayloadBlockID(next.To), workflow.PayloadEdgeID(next.ID)), correlationID))
+		request.Revision++
+		request.UpdatedAt = now
+		if err := s.repo.UpdateRequest(ctx, request, events, request.Revision-1); err != nil {
+			return Request{}, err
+		}
+		return request, nil
+	}
+	return Request{}, ErrInvalidTaskState
+}
+
+func cancelRaceSiblings(request *Request, winner ExecutionState, now time.Time) {
+	groupID := winner.RaceGroupID
+	if groupID == "" {
+		groupID = winner.ParentExecutionID
+	}
+	for idx := range request.ActiveExecutions {
+		execution := request.ActiveExecutions[idx]
+		if execution.ExecutionID == winner.ExecutionID {
+			continue
+		}
+		if execution.BlockID == winner.BlockID && execution.RaceGroupID == groupID {
+			request.ActiveExecutions[idx].Status = ExecutionStatusCancelled
+			request.ActiveExecutions[idx].UpdatedAt = now
+		}
+	}
 }
 
 func (s *Service) ApplyOperatorAction(ctx context.Context, requestID string, action OperatorAction) (Request, error) {
@@ -582,10 +679,19 @@ func filterActiveExecutions(items []ExecutionState) []ExecutionState {
 }
 
 func activateExecution(request *Request, index int, blockID, executionID string, now time.Time) {
+	request.ActiveExecutions[index].ExecutionID = executionID
 	request.ActiveExecutions[index].BlockID = blockID
 	request.ActiveExecutions[index].Status = ExecutionStatusActive
 	request.ActiveExecutions[index].WaitingTopic = ""
 	request.ActiveExecutions[index].WakeUpAt = nil
+	request.ActiveExecutions[index].TaskID = ""
+	request.ActiveExecutions[index].TaskTopic = ""
+	request.ActiveExecutions[index].ArrivalID = ""
+	request.ActiveExecutions[index].DelayedTarget = ""
+	request.ActiveExecutions[index].DelayedEdgeID = ""
+	request.ActiveExecutions[index].RaceGroupID = ""
+	request.ActiveExecutions[index].RaceTarget = ""
+	request.ActiveExecutions[index].RaceEdgeID = ""
 	request.ActiveExecutions[index].Attempts = 0
 	request.ActiveExecutions[index].UpdatedAt = now
 	request.Blocks[blockID] = BlockState{BlockID: blockID, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: ptr(now)}

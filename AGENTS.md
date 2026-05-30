@@ -31,6 +31,7 @@
 
 ## Language Rules
 - Go and generation rules live in [docs/agents/go-and-generation.md](docs/agents/go-and-generation.md).
+- Final `.orq` v1 DSL rules live in [docs/agents/orq-v1-dsl.md](docs/agents/orq-v1-dsl.md). Treat `start`, `call`, `task`, `wait`, `choose`, `fork`, `join`, `race`, `repeat`, and `end` as the primary flow syntax in docs and examples.
 
 ## Generated And Local Files
 - Generated files are committed. If changing `.orq` parsing/validation/generation, SQL queries, migrations, or `examples/orders-mini/workflow.orq`, run `task generate` before build/test commands and include regenerated output.

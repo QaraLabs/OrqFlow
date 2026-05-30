@@ -38,6 +38,8 @@ func BuildOpenAPI(snapshot workflow.WorkflowSnapshot) *openapi3.T {
 	doc.Paths.Set(routeDeployments, &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set(routeRequestDetail, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set(routeRequestMessages, &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routeTaskComplete, &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
+	doc.Paths.Set(routePublicTaskComplete, &openapi3.PathItem{Post: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set(routeOperatorRequests, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set(routeOperatorRequestsSearch, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})
 	doc.Paths.Set(routeOperatorRuntime, &openapi3.PathItem{Get: &openapi3.Operation{Responses: genericResponses}})

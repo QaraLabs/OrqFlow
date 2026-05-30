@@ -14,6 +14,9 @@ func renderGatewayBridge(b *bytes.Buffer, doc *orqcontract.Document) {
 	f("\tmuxOptions := append([]gatewayruntime.ServeMuxOption{gatewayruntime.WithForwardResponseOption(forwardResponseStatus)}, options...)\n")
 	f("\tmux := gatewayruntime.NewServeMux(muxOptions...)\n")
 	f("\tif err := rpc.Register%sHandlerFromEndpoint(ctx, mux, endpoint, []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}); err != nil {\n\t\treturn nil, err\n\t}\n", serviceName)
+	if len(doc.Tasks) > 0 {
+		f("\tif err := rpc.Register%sHandlerFromEndpoint(ctx, mux, endpoint, []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}); err != nil {\n\t\treturn nil, err\n\t}\n", taskServiceName(doc))
+	}
 	f("\troot := http.NewServeMux()\n\troot.HandleFunc(\"/swagger.json\", ServeSwagger)\n\troot.Handle(\"/\", mux)\n\treturn root, nil\n}\n\n")
 }
 
@@ -37,6 +40,14 @@ func renderGatewayConfig(doc *orqcontract.Document) ([]byte, error) {
 		f("    - selector: %s.%s.%s\n", doc.Package, serviceName, receiverMethodName(receiver))
 		f("      post: /receivers/%s\n", orqcontract.KebabName(receiver.Name))
 		f("      body: \"*\"\n")
+	}
+	if len(doc.Tasks) > 0 {
+		taskService := taskServiceName(doc)
+		for _, task := range doc.Tasks {
+			f("    - selector: %s.%s.%s\n", doc.Package, taskService, taskCompletionMethodName(task))
+			f("      post: /tasks/%s/complete\n", orqcontract.KebabName(task.Name))
+			f("      body: \"*\"\n")
+		}
 	}
 	return b.Bytes(), nil
 }

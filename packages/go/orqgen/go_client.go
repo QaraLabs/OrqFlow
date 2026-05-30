@@ -26,6 +26,11 @@ func renderClient(b *bytes.Buffer, doc *orqcontract.Document) {
 		f("\tvar out %s\n", orqcontract.ExportName(receiver.Returns))
 		f("\tif err := c.do(ctx, http.MethodPost, \"/receivers/%s\", input, &out); err != nil {\n\t\treturn out, err\n\t}\n\treturn out, nil\n}\n\n", orqcontract.KebabName(receiver.Name))
 	}
+	for _, task := range doc.Tasks {
+		renderDeprecatedComment(b, task.Deprecated)
+		f("func (c *Client) %s(ctx context.Context, input %s) error {\n", taskCompletionMethodName(task), taskCompletionTypeName(task))
+		f("\treturn c.do(ctx, http.MethodPost, \"/tasks/%s/complete\", input, nil)\n}\n\n", orqcontract.KebabName(task.Name))
+	}
 	for _, st := range doc.Structs {
 		if st.Kind != orqcontract.StructEntity {
 			continue

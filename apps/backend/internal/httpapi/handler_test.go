@@ -43,7 +43,7 @@ func TestHandlerHealthReadyWorkflowAndOpenAPI(t *testing.T) {
 	}
 
 	rec = perform(handler, http.MethodGet, "/api/v1/openapi.json", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openapi":"3.1.0"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openapi":"3.1.0"`) || !strings.Contains(rec.Body.String(), `"/tasks/{taskTopic}/complete"`) {
 		t.Fatalf("unexpected openapi response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
@@ -68,6 +68,11 @@ func TestHandlerRequestsReceiveAndOperatorActions(t *testing.T) {
 	rec = perform(handler, http.MethodPost, "/api/v1/requests/req-1/executions/exec-1/messages/approval", `{"payload":{"approved":true}}`)
 	if rec.Code != http.StatusOK || service.lastReceiveTopic != "approval" {
 		t.Fatalf("unexpected receive response: code=%d topic=%q body=%s", rec.Code, service.lastReceiveTopic, rec.Body.String())
+	}
+
+	rec = perform(handler, http.MethodPost, "/tasks/review-order/complete", `{"requestId":"req-1","taskId":"task-1","output":{"approved":true}}`)
+	if rec.Code != http.StatusOK || service.lastTask.Topic != "review-order" || service.lastTask.TaskID != "task-1" {
+		t.Fatalf("unexpected task completion response: code=%d task=%+v body=%s", rec.Code, service.lastTask, rec.Body.String())
 	}
 
 	rec = perform(handler, http.MethodPost, "/api/v1/operator/requests/req-1/actions", `{"action":"cancel","expectedRevision":1}`)
@@ -348,6 +353,15 @@ func TestHandlerRequestValidationAndServiceErrors(t *testing.T) {
 			code:    `"code":"invalid_request"`,
 		},
 		{
+			name:    "task invalid state",
+			service: withErr(newFakeService(), workflow.ErrInvalidTaskState),
+			method:  http.MethodPost,
+			path:    "/tasks/review-order/complete",
+			body:    `{"requestId":"req-1","taskId":"task-1"}`,
+			want:    http.StatusBadRequest,
+			code:    `"code":"invalid_request"`,
+		},
+		{
 			name:    "operator create invalid json",
 			service: newFakeService(),
 			method:  http.MethodPost,
@@ -547,6 +561,7 @@ type fakeService struct {
 	deployment       workflow.WorkflowDeployment
 	lastCorrelation  string
 	lastReceiveTopic string
+	lastTask         workflow.TaskCompletionInput
 	lastAction       appruntime.OperatorAction
 	lastTeleport     appruntime.TeleportInput
 }
@@ -629,6 +644,12 @@ func (s *fakeService) RecentLogs() []workflow.LogEntry {
 
 func (s *fakeService) HandleReceive(_ context.Context, _, _, topic string, _ map[string]any, correlationID string) (workflow.Request, error) {
 	s.lastReceiveTopic = topic
+	s.lastCorrelation = correlationID
+	return s.requests[0], s.err
+}
+
+func (s *fakeService) CompleteTask(_ context.Context, input workflow.TaskCompletionInput, correlationID string) (workflow.Request, error) {
+	s.lastTask = input
 	s.lastCorrelation = correlationID
 	return s.requests[0], s.err
 }

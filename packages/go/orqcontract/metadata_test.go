@@ -9,7 +9,7 @@ func TestDSLMetadataCoversKeywordsAndFlowKinds(t *testing.T) {
 		KeywordCube,
 		KeywordFlow,
 		KeywordBackends,
-		KeywordStep,
+		KeywordCall,
 		KeywordBackend,
 		KeywordOnError,
 		KeywordDefault,
@@ -65,13 +65,13 @@ func TestMetadataAccessorsReturnCopies(t *testing.T) {
 }
 
 func TestParserKeywordScopesComeFromMetadata(t *testing.T) {
-	if !sameStringSet(FlowFieldKeywords(), []string{KeywordReceive, KeywordStep, KeywordTask, KeywordTimer, KeywordKill, KeywordFinish, KeywordExclusive, KeywordIf, KeywordLoop, KeywordParallel, KeywordInclusive, KeywordReturns}) {
+	if !sameStringSet(FlowFieldKeywords(), []string{KeywordStart, KeywordCall, KeywordWait, KeywordChoose, KeywordFork, KeywordJoin, KeywordRace, KeywordRepeat, KeywordEnd, KeywordTask, KeywordReturns}) {
 		t.Fatalf("unexpected flow field keywords: %+v", FlowFieldKeywords())
 	}
-	if FlowStepKeyword(FlowStepKindService) != KeywordStep {
-		t.Fatalf("service step keyword = %q, want %q", FlowStepKeyword(FlowStepKindService), KeywordStep)
+	if FlowStepKeyword(FlowStepKindService) != KeywordCall {
+		t.Fatalf("service step keyword = %q, want %q", FlowStepKeyword(FlowStepKindService), KeywordCall)
 	}
-	if !sameStringSet(LoopRouteKeywords(), []string{KeywordRepeat, KeywordExit}) {
+	if !sameStringSet(LoopRouteKeywords(), []string{KeywordAgain, KeywordExit}) {
 		t.Fatalf("unexpected loop route keywords: %+v", LoopRouteKeywords())
 	}
 }

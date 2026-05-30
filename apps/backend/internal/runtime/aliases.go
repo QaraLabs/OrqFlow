@@ -28,6 +28,7 @@ type (
 	ServiceCallStatus         = workflow.ServiceCallStatus
 	SourceMetadata            = workflow.SourceMetadata
 	TeleportInput             = workflow.TeleportInput
+	TaskCompletionInput       = workflow.TaskCompletionInput
 	TopicUsage                = workflow.TopicUsage
 	ValidationErrors          = workflow.ValidationErrors
 	ValidationIssue           = workflow.ValidationIssue
@@ -49,6 +50,11 @@ const (
 	BlockKindLoopGateway              = workflow.BlockKindLoopGateway
 	BlockKindParallelGateway          = workflow.BlockKindParallelGateway
 	BlockKindInclusiveGateway         = workflow.BlockKindInclusiveGateway
+	BlockKindChoose                   = workflow.BlockKindChoose
+	BlockKindEnd                      = workflow.BlockKindEnd
+	BlockKindFork                     = workflow.BlockKindFork
+	BlockKindJoin                     = workflow.BlockKindJoin
+	BlockKindRace                     = workflow.BlockKindRace
 	BlockKindReceive                  = workflow.BlockKindReceive
 	BlockKindService                  = workflow.BlockKindService
 	BlockKindStart                    = workflow.BlockKindStart
@@ -87,6 +93,7 @@ var (
 	ErrConflict                    = workflow.ErrConflict
 	ErrInvalidOperator             = workflow.ErrInvalidOperator
 	ErrInvalidReceiveState         = workflow.ErrInvalidReceiveState
+	ErrInvalidTaskState            = workflow.ErrInvalidTaskState
 	ErrNoActiveWorkflow            = workflow.ErrNoActiveWorkflow
 	ErrNotFound                    = workflow.ErrNotFound
 	EvaluateCondition              = workflow.EvaluateCondition

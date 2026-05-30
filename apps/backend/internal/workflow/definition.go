@@ -30,6 +30,11 @@ const (
 	BlockKindLoopGateway      BlockKind = "loop_gateway"
 	BlockKindParallelGateway  BlockKind = "parallel_gateway"
 	BlockKindInclusiveGateway BlockKind = "inclusive_gateway"
+	BlockKindChoose           BlockKind = "choose"
+	BlockKindFork             BlockKind = "fork"
+	BlockKindJoin             BlockKind = "join"
+	BlockKindRace             BlockKind = "race"
+	BlockKindEnd              BlockKind = "end"
 	BlockKindTimer            BlockKind = "timer"
 	BlockKindSubprocess       BlockKind = "subprocess"
 	BlockKindKill             BlockKind = "kill"
@@ -54,6 +59,8 @@ const (
 	GatewayModeLoop      GatewayMode = "loop"
 	GatewayModeParallel  GatewayMode = "parallel"
 	GatewayModeInclusive GatewayMode = "inclusive"
+	GatewayModeJoin      GatewayMode = "join"
+	GatewayModeRace      GatewayMode = "race"
 )
 
 type LoopRole string
@@ -70,22 +77,30 @@ type EntrySpec struct {
 }
 
 type BlockSpec struct {
-	ID          string           `json:"id"`
-	Title       string           `json:"title"`
-	Kind        BlockKind        `json:"kind"`
-	Description string           `json:"description,omitempty"`
-	Outgoing    []FlowEdgeSpec   `json:"outgoing,omitempty"`
-	Topic       string           `json:"topic,omitempty"`
-	Backend     string           `json:"backend,omitempty"`
-	Duration    string           `json:"duration,omitempty"`
-	Retry       *RetryPolicy     `json:"retry,omitempty"`
-	Errors      []CubeErrorSpec  `json:"errors,omitempty"`
-	ErrorRoutes []ErrorRouteSpec `json:"errorRoutes,omitempty"`
-	FailTarget  string           `json:"failTarget,omitempty"`
-	Layout      *BlockLayout     `json:"layout,omitempty"`
-	Color       BlockColor       `json:"color,omitempty"`
-	Gateway     *GatewaySpec     `json:"gateway,omitempty"`
-	Deprecated  string           `json:"deprecated,omitempty"`
+	ID           string            `json:"id"`
+	Title        string            `json:"title"`
+	Kind         BlockKind         `json:"kind"`
+	Description  string            `json:"description,omitempty"`
+	Outgoing     []FlowEdgeSpec    `json:"outgoing,omitempty"`
+	Topic        string            `json:"topic,omitempty"`
+	Backend      string            `json:"backend,omitempty"`
+	Duration     string            `json:"duration,omitempty"`
+	Retry        *RetryPolicy      `json:"retry,omitempty"`
+	Errors       []CubeErrorSpec   `json:"errors,omitempty"`
+	ErrorRoutes  []ErrorRouteSpec  `json:"errorRoutes,omitempty"`
+	FailTarget   string            `json:"failTarget,omitempty"`
+	UndoTopic    string            `json:"undoTopic,omitempty"`
+	EndStatus    string            `json:"endStatus,omitempty"`
+	Rollback     bool              `json:"rollback,omitempty"`
+	Task         string            `json:"task,omitempty"`
+	Mode         string            `json:"mode,omitempty"`
+	JoinMode     string            `json:"joinMode,omitempty"`
+	JoinQuorum   int               `json:"joinQuorum,omitempty"`
+	JoinArrivals []JoinArrivalSpec `json:"joinArrivals,omitempty"`
+	Layout       *BlockLayout      `json:"layout,omitempty"`
+	Color        BlockColor        `json:"color,omitempty"`
+	Gateway      *GatewaySpec      `json:"gateway,omitempty"`
+	Deprecated   string            `json:"deprecated,omitempty"`
 }
 
 type CubeErrorSpec struct {
@@ -95,6 +110,11 @@ type CubeErrorSpec struct {
 type ErrorRouteSpec struct {
 	Error  string `json:"error"`
 	Target string `json:"target"`
+}
+
+type JoinArrivalSpec struct {
+	ID       string `json:"id"`
+	Optional bool   `json:"optional,omitempty"`
 }
 
 type RetryPolicy struct {
@@ -115,6 +135,9 @@ type FlowEdgeSpec struct {
 	IsDefault  bool        `json:"default,omitempty"`
 	Annotation string      `json:"annotation,omitempty"`
 	LoopRole   LoopRole    `json:"loopRole,omitempty"`
+	ArrivalID  string      `json:"arrivalId,omitempty"`
+	WaitTopic  string      `json:"waitTopic,omitempty"`
+	Duration   string      `json:"duration,omitempty"`
 	Layout     *EdgeLayout `json:"layout,omitempty"`
 }
 
@@ -199,12 +222,40 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 		Description: fmt.Sprintf("Runtime flow generated from %s", doc.Package),
 		Entry:       entry,
 	}
+	joinArrivalTargets := map[string]string{}
+	for _, step := range flow.Steps {
+		if step.Kind != orqcontract.FlowStepKindJoin {
+			continue
+		}
+		joinID := orqcontract.KebabName(step.Name)
+		for _, route := range step.Routes {
+			arrivalID := orqcontract.KebabName(route.Target)
+			if arrivalID != "" {
+				joinArrivalTargets[arrivalID] = joinID
+			}
+		}
+	}
+	targetFor := func(name string) (string, string) {
+		target := orqcontract.KebabName(name)
+		if joinID := joinArrivalTargets[target]; joinID != "" {
+			return joinID, target
+		}
+		return target, ""
+	}
 	blocks := []BlockSpec{{ID: "start", Title: titleFromReceiver(flow.Receiver), Kind: BlockKindStart, Description: "Contract receiver entrypoint", Backend: orqcontract.ResolveBackend(doc, entryReceiver.Backend), Color: BlockColorWhite, Deprecated: entryReceiver.Deprecated}}
 	previous := "start"
 	for _, step := range flow.Steps {
 		id := orqcontract.KebabName(step.Name)
 		if id == "" {
 			return WorkflowDefinition{}, fmt.Errorf("flow %s contains empty step name", flow.Name)
+		}
+		if step.Kind == orqcontract.FlowStepKindStart {
+			if step.Next != "" {
+				target, arrival := targetFor(step.Next)
+				blocks[0].Outgoing = append(blocks[0].Outgoing, annotatedArrivalEdge("start", target, step.Note, arrival))
+				previous = ""
+			}
+			continue
 		}
 		if previous != "" {
 			blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, edge(previous, id))
@@ -220,8 +271,26 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 				return WorkflowDefinition{}, err
 			}
 			blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Receive message %s", step.Receiver), Topic: orqcontract.KebabName(step.Receiver), Backend: orqcontract.ResolveBackend(doc, receiver.Backend), Color: color, Deprecated: receiver.Deprecated})
+		case orqcontract.FlowStepKindWait:
+			if step.Receiver != "" {
+				receiver, err := index.receiver(step.Receiver, fmt.Sprintf("flow %s wait %s", flow.Name, step.Name))
+				if err != nil {
+					return WorkflowDefinition{}, err
+				}
+				blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Wait for message %s", step.Receiver), Topic: orqcontract.KebabName(step.Receiver), Backend: orqcontract.ResolveBackend(doc, receiver.Backend), Duration: step.Timeout, Color: color, Deprecated: receiver.Deprecated})
+			} else {
+				blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTimer, Description: fmt.Sprintf("Wait %s", step.Duration), Duration: step.Duration, Color: color})
+			}
 		case orqcontract.FlowStepKindTask:
-			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTask, Description: "Design task", Color: color})
+			title := titleFromID(id)
+			timeout := ""
+			if step.Task != "" {
+				title = step.Task
+				if task, ok := index.tasks[step.Task]; ok {
+					timeout = task.Timeout
+				}
+			}
+			blocks = append(blocks, BlockSpec{ID: id, Title: title, Kind: BlockKindTask, Description: "Task", Task: step.Task, Mode: step.Mode, Duration: timeout, Color: color})
 		case orqcontract.FlowStepKindTimer:
 			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTimer, Description: fmt.Sprintf("Timer %s", step.Duration), Duration: step.Duration, Color: color})
 		case orqcontract.FlowStepKindKill:
@@ -235,7 +304,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 		case orqcontract.FlowStepKindExclusiveGateway:
 			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindExclusiveGateway, Description: "Exclusive gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeExclusive}}
 			for routeIndex, route := range step.Routes {
-				target := orqcontract.KebabName(route.Target)
+				target, arrival := targetFor(route.Target)
 				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
 					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
 					From:       id,
@@ -243,6 +312,29 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 					Condition:  route.Condition,
 					IsDefault:  route.IsDefault,
 					Annotation: route.Annotation,
+					ArrivalID:  arrival,
+				})
+			}
+			blocks = append(blocks, gateway)
+			previous = ""
+			continue
+		case orqcontract.FlowStepKindChoose:
+			kind := BlockKindChoose
+			mode := GatewayModeExclusive
+			if step.Mode == "many" {
+				mode = GatewayModeInclusive
+			}
+			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: kind, Description: "Choose", Color: color, Gateway: &GatewaySpec{Mode: mode}}
+			for routeIndex, route := range step.Routes {
+				target, arrival := targetFor(route.Target)
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
+					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
+					From:       id,
+					To:         target,
+					Condition:  route.Condition,
+					IsDefault:  route.IsDefault,
+					Annotation: route.Annotation,
+					ArrivalID:  arrival,
 				})
 			}
 			blocks = append(blocks, gateway)
@@ -251,7 +343,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 		case orqcontract.FlowStepKindLoopGateway:
 			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindLoopGateway, Description: "Loop gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeLoop}}
 			for routeIndex, route := range step.Routes {
-				target := orqcontract.KebabName(route.Target)
+				target, arrival := targetFor(route.Target)
 				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
 					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
 					From:       id,
@@ -260,6 +352,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 					IsDefault:  route.IsDefault,
 					Annotation: route.Annotation,
 					LoopRole:   loopRoleFromContract(route.Role),
+					ArrivalID:  arrival,
 				})
 			}
 			blocks = append(blocks, gateway)
@@ -268,12 +361,97 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 		case orqcontract.FlowStepKindParallelGateway:
 			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindParallelGateway, Description: "Parallel gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeParallel}}
 			for routeIndex, route := range step.Routes {
-				target := orqcontract.KebabName(route.Target)
+				target, arrival := targetFor(route.Target)
 				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
 					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
 					From:       id,
 					To:         target,
 					Annotation: route.Annotation,
+					ArrivalID:  arrival,
+				})
+			}
+			blocks = append(blocks, gateway)
+			previous = ""
+			continue
+		case orqcontract.FlowStepKindFork:
+			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindFork, Description: "Fork", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeParallel}}
+			for routeIndex, route := range step.Routes {
+				target, arrival := targetFor(route.Target)
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
+					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
+					From:       id,
+					To:         target,
+					Annotation: route.Annotation,
+					ArrivalID:  arrival,
+				})
+			}
+			blocks = append(blocks, gateway)
+			previous = ""
+			continue
+		case orqcontract.FlowStepKindJoin:
+			join := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindJoin, Description: "Join", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeJoin}, JoinMode: step.JoinMode, JoinQuorum: step.JoinQuorum}
+			for _, route := range step.Routes {
+				join.JoinArrivals = append(join.JoinArrivals, JoinArrivalSpec{ID: orqcontract.KebabName(route.Target), Optional: route.Optional})
+			}
+			if step.Next != "" {
+				target, arrival := targetFor(step.Next)
+				join.Outgoing = append(join.Outgoing, annotatedArrivalEdge(id, target, step.Note, arrival))
+			}
+			blocks = append(blocks, join)
+			previous = ""
+			continue
+		case orqcontract.FlowStepKindRace:
+			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindRace, Description: "Race", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeRace}}
+			for routeIndex, route := range step.Routes {
+				target, arrival := targetFor(route.Target)
+				waitTopic := ""
+				duration := ""
+				label := string(route.Role)
+				if route.Role == orqcontract.FlowRouteRoleOnWait {
+					waitTopic = orqcontract.KebabName(route.Source)
+					label += " " + route.Source
+				}
+				if route.Role == orqcontract.FlowRouteRoleOnTime {
+					duration = route.Delay
+					label += " " + route.Delay
+				}
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
+					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
+					From:       id,
+					To:         target,
+					Label:      label,
+					Annotation: route.Annotation,
+					ArrivalID:  arrival,
+					WaitTopic:  waitTopic,
+					Duration:   duration,
+				})
+			}
+			blocks = append(blocks, gateway)
+			previous = ""
+			continue
+		case orqcontract.FlowStepKindRepeat:
+			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindLoopGateway, Description: "Repeat", Duration: step.Timeout, Color: color, Gateway: &GatewaySpec{Mode: GatewayModeLoop}}
+			if step.Next != "" {
+				target, arrival := targetFor(step.Next)
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{ID: fmt.Sprintf("%s->%s-timeout", id, target), From: id, To: target, Label: "timeout " + step.Timeout, IsDefault: true, Duration: step.Timeout, ArrivalID: arrival})
+			}
+			for routeIndex, route := range step.Routes {
+				target, arrival := targetFor(route.Target)
+				loopRole := LoopRoleExit
+				if route.Role == orqcontract.FlowRouteRoleAgain {
+					loopRole = LoopRoleRepeat
+				}
+				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
+					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
+					From:       id,
+					To:         target,
+					Condition:  route.Condition,
+					IsDefault:  route.IsDefault,
+					Annotation: route.Annotation,
+					LoopRole:   loopRole,
+					Label:      route.Delay,
+					Duration:   route.Delay,
+					ArrivalID:  arrival,
 				})
 			}
 			blocks = append(blocks, gateway)
@@ -282,7 +460,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 		case orqcontract.FlowStepKindInclusiveGateway:
 			gateway := BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindInclusiveGateway, Description: "Inclusive gateway", Color: color, Gateway: &GatewaySpec{Mode: GatewayModeInclusive}}
 			for routeIndex, route := range step.Routes {
-				target := orqcontract.KebabName(route.Target)
+				target, arrival := targetFor(route.Target)
 				gateway.Outgoing = append(gateway.Outgoing, FlowEdgeSpec{
 					ID:         fmt.Sprintf("%s->%s-%d", id, target, routeIndex+routeIDIndexBase),
 					From:       id,
@@ -290,6 +468,7 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 					Condition:  route.Condition,
 					IsDefault:  route.IsDefault,
 					Annotation: route.Annotation,
+					ArrivalID:  arrival,
 				})
 			}
 			blocks = append(blocks, gateway)
@@ -300,12 +479,28 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 			if err != nil {
 				return WorkflowDefinition{}, err
 			}
-			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: orqcontract.KebabName(step.Cube), Backend: orqcontract.ResolveBackend(doc, cube.Backend), Retry: retryFromContract(cube.Retry), Errors: errorsFromContract(cube.Errors), ErrorRoutes: errorRoutesFromContract(cube.OnErrors), FailTarget: orqcontract.KebabName(cube.OnFail), Color: color, Deprecated: cube.Deprecated})
+			errorRoutes := errorRoutesFromContract(cube.OnErrors)
+			failTarget := orqcontract.KebabName(cube.OnFail)
+			for _, route := range step.Routes {
+				switch route.Role {
+				case orqcontract.FlowRouteRole("error"):
+					errorRoutes = append(errorRoutes, ErrorRouteSpec{Error: route.Source, Target: orqcontract.KebabName(route.Target)})
+				case orqcontract.FlowRouteRole("fail"):
+					failTarget = orqcontract.KebabName(route.Target)
+				}
+			}
+			blocks = append(blocks, BlockSpec{ID: id, Title: step.Cube, Kind: BlockKindService, Description: fmt.Sprintf("Cube %s", step.Cube), Topic: orqcontract.KebabName(step.Cube), Backend: orqcontract.ResolveBackend(doc, cube.Backend), Retry: retryFromContract(cube.Retry), Errors: errorsFromContract(cube.Errors), ErrorRoutes: errorRoutes, FailTarget: failTarget, UndoTopic: orqcontract.KebabName(cube.Undo), Color: color, Deprecated: cube.Deprecated})
+		case orqcontract.FlowStepKindEnd:
+			kind := BlockKindEnd
+			blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: kind, Description: "End " + step.Status, EndStatus: step.Status, Rollback: step.Rollback, Color: color})
+			previous = ""
+			continue
 		default:
 			return WorkflowDefinition{}, fmt.Errorf("flow %s step %s has unsupported kind %s", flow.Name, step.Name, step.Kind)
 		}
 		if step.Next != "" {
-			blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, annotatedEdge(id, orqcontract.KebabName(step.Next), step.Note))
+			target, arrival := targetFor(step.Next)
+			blocks[len(blocks)-1].Outgoing = append(blocks[len(blocks)-1].Outgoing, annotatedArrivalEdge(id, target, step.Note, arrival))
 			previous = ""
 			continue
 		}
@@ -360,6 +555,12 @@ func annotatedEdge(from, to, annotation string) FlowEdgeSpec {
 	return edge
 }
 
+func annotatedArrivalEdge(from, to, annotation, arrivalID string) FlowEdgeSpec {
+	edge := annotatedEdge(from, to, annotation)
+	edge.ArrivalID = arrivalID
+	return edge
+}
+
 func applyLayout(doc *orqcontract.Document, flowName string, blocks []BlockSpec) error {
 	blockIndexes := make(map[string]int, len(blocks))
 	for index, block := range blocks {
@@ -385,6 +586,7 @@ type contractIndex struct {
 	structs   map[string]orqcontract.Struct
 	receivers map[string]orqcontract.Receiver
 	cubes     map[string]orqcontract.Cube
+	tasks     map[string]orqcontract.Task
 }
 
 func newContractIndex(doc *orqcontract.Document) contractIndex {
@@ -393,6 +595,7 @@ func newContractIndex(doc *orqcontract.Document) contractIndex {
 		structs:   make(map[string]orqcontract.Struct, len(doc.Structs)),
 		receivers: make(map[string]orqcontract.Receiver, len(doc.Receivers)),
 		cubes:     make(map[string]orqcontract.Cube, len(doc.Cubes)),
+		tasks:     make(map[string]orqcontract.Task, len(doc.Tasks)),
 	}
 	for _, alias := range doc.Aliases {
 		index.aliases[alias.Name] = alias
@@ -405,6 +608,9 @@ func newContractIndex(doc *orqcontract.Document) contractIndex {
 	}
 	for _, cube := range doc.Cubes {
 		index.cubes[cube.Name] = cube
+	}
+	for _, task := range doc.Tasks {
+		index.tasks[task.Name] = task
 	}
 	return index
 }
@@ -579,7 +785,7 @@ func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
 			if block.Topic == "" {
 				issues = append(issues, issue("missing_topic", path+".topic", block.ID, fmt.Sprintf("block %q requires topic for kind %q", block.ID, block.Kind), "set topic on the block"))
 			}
-		case BlockKindTask, BlockKindExclusiveGateway, BlockKindLoopGateway, BlockKindParallelGateway, BlockKindInclusiveGateway, BlockKindTimer, BlockKindSubprocess, BlockKindDefault:
+		case BlockKindTask, BlockKindExclusiveGateway, BlockKindLoopGateway, BlockKindParallelGateway, BlockKindInclusiveGateway, BlockKindChoose, BlockKindFork, BlockKindJoin, BlockKindRace, BlockKindTimer, BlockKindSubprocess, BlockKindDefault, BlockKindEnd:
 		default:
 			issues = append(issues, issue("invalid_kind", path+".kind", string(block.Kind), fmt.Sprintf("block %q uses unsupported kind %q", block.ID, block.Kind), "use one of start, service, receive, task, gateways, loop, timer, subprocess, kill, finish"))
 		}
@@ -618,7 +824,7 @@ func ValidateRuntimeGraph(definition WorkflowDefinition) []ValidationIssue {
 	startIDs := make([]string, 0)
 	finishIDs := make([]string, 0)
 	terminalIDs := make([]string, 0)
-	terminalKinds := map[BlockKind]bool{BlockKindFinish: true, BlockKindKill: true}
+	terminalKinds := map[BlockKind]bool{BlockKindFinish: true, BlockKindKill: true, BlockKindEnd: true}
 	for index, block := range definition.Blocks {
 		if block.ID == "" {
 			continue
@@ -630,7 +836,7 @@ func ValidateRuntimeGraph(definition WorkflowDefinition) []ValidationIssue {
 		switch block.Kind {
 		case BlockKindStart:
 			startIDs = append(startIDs, block.ID)
-		case BlockKindFinish:
+		case BlockKindFinish, BlockKindEnd:
 			finishIDs = append(finishIDs, block.ID)
 			terminalIDs = append(terminalIDs, block.ID)
 		case BlockKindKill:

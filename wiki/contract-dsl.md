@@ -62,8 +62,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  finish done
+  start CreateOrderReceiver -> done
+  end ok done
 }
 ```
 
@@ -88,9 +88,9 @@ Imports require an alias, and references use the alias as a qualifier:
 import "github.com/QaraLabs/OrqFlow/examples/orders-mini/cubes.orq" steps
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  step validate = steps.ValidateOrderV2 -> done
-  finish done
+  start CreateOrderReceiver -> validate
+  call validate steps.ValidateOrderV2 -> done
+  end ok done
 }
 ```
 
@@ -120,10 +120,10 @@ backends {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  step validate = steps.ValidateOrderV2 -> price
-  step price = steps.PriceOrder -> done
-  finish done
+  start CreateOrderReceiver -> validate
+  call validate steps.ValidateOrderV2 -> price
+  call price steps.PriceOrder -> done
+  end ok done
 }
 ```
 
@@ -255,16 +255,16 @@ Receiver fields:
 - `returns Type`: optional response type.
 - `emits Event`: event metadata for runtime/operator visibility.
 - `idempotency_key = path`: input field path used for receiver idempotency.
-- `timeout = 24h`: receive wait timeout metadata.
+- `timeout = 24h`: receiver-message wait timeout metadata.
 - `@deprecated(reason="...")`: compatibility metadata.
 
-The first `receive ReceiverName` in a flow declares the workflow entry receiver. A named receive step waits for a later message on that receiver topic:
+`start ReceiverName` declares the workflow entry receiver. `wait name ReceiverName timeout duration` waits for a later message on that receiver topic:
 
 ```orq
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  receive approval = ApproveOrderReceiverV2 -> done
-  finish done
+  start CreateOrderReceiver -> approval
+  wait approval ApproveOrderReceiverV2 timeout 24h -> done
+  end ok done
 }
 ```
 
@@ -323,95 +323,85 @@ Flows define the executable graph:
 
 ```orq
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  step validate = ValidateOrderV2 -> price
-  step price = PriceOrder -> route_order
-  finish done
+  start CreateOrderReceiver -> validate
+  call validate ValidateOrderV2 -> price
+  call price PriceOrder -> route_order
+  end ok done
 }
 ```
 
 Supported blocks:
 
-- `receive Receiver`: workflow entry receiver.
-- `receive name = Receiver`: wait for a receive message after the request has started.
-- `step name = Cube`: execute a service cube topic.
-- `timer name = duration`: wait for a duration such as `1s`, `5m`, or `24h`.
-- `task name`: design-only no-op runtime block.
-- `kill name`: terminate the current token.
-- `finish name`: complete the whole request and cancel other active tokens.
-- `exclusive name { ... }`: ordered conditional gateway with one `default`.
-- `if name when condition { ... }`: shorthand exclusive gateway.
-- `loop name { ... }`: explicit cycle gateway with `repeat` and `exit` routes.
-- `parallel name { ... }`: split into one execution token per outgoing route.
-- `inclusive name { ... }`: split into every matching conditional route, with one `default` fallback.
-- `returns step.output`: flow return metadata.
+- `start Receiver`: workflow entry receiver. Each flow must declare exactly one.
+- `call name Cube`: execute a cube service topic.
+- `task name TaskContract`: create a pending OrqFlow task that can be completed from the web UI or task completion API.
+- `wait name Receiver timeout duration`: wait for a receiver message after the request has started.
+- `wait name duration`: wait for a duration such as `1s`, `5m`, or `24h`.
+- `choose name { ... }`: ordered conditional route with one `default`.
+- `choose name mode many { ... }`: start every matching conditional route, with `default` only if none match.
+- `fork name { ... }`: split into one execution token per outgoing route.
+- `join name wait all|any|quorum N { ... }`: wait for branch arrivals.
+- `race name { ... }`: route to the first completed wait or timer case.
+- `repeat name timeout duration -> target { ... }`: bounded loop with delayed `again` routes and exit routes.
+- `end ok|failure|cancel name`: terminal request outcome.
 
 Linear blocks can define color, target, and edge note inline:
 
 ```orq
-step validate_v2 = ValidateOrderV2 color blue -> price note "Validate request before pricing"
-timer approval_timer = 1s color amber -> approval_v2 note "Short SLA timer"
-task auto_approve color green -> review_note note "Straight-through path"
-kill skip_notify color black
-finish done color green
+call validate_v2 ValidateOrderV2 color blue -> price note "Validate request before pricing"
+wait approval_timer 1s color amber -> approval_v2 note "Short SLA timer"
+task auto_approve ReviewOrder mode auto color green -> review_note note "Straight-through path"
+end failure skip_notify
+end ok done returns price.output
 ```
 
 Supported block colors are `white`, `black`, `blue`, `green`, `amber`, and `purple`.
 
-## Gateways And Conditions
+## Routing And Conditions
 
-Exclusive gateways evaluate non-default routes in declaration order. The first true condition wins; otherwise the default route is used:
+`choose` evaluates non-default routes in declaration order. The first true condition wins; otherwise the default route is used:
 
 ```orq
-exclusive route_order color purple {
+choose route_order color purple {
   when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> approval_timer
   when items != null -> auto_approve
   default -> skip_notify
 }
 ```
 
-`if` is shorthand for a one-condition exclusive gateway. Include a `default` route so the graph always has a deterministic fallback:
+`repeat` is the only supported way to create cycles. It must declare a timeout target, and every repeat edge must include an `after` delay so the runtime cannot hot-spin:
 
 ```orq
-if finish_route when customer_id != "" color purple {
-  -> done note "Valid customer reaches global finish"
-  default -> impossible note "Defensive token-only terminal"
-}
-```
-
-Loops are the supported way to create cycles:
-
-```orq
-loop reprice_loop color purple {
-  repeat when status == "retry" -> price note "Re-run pricing"
+repeat reprice_loop timeout 2m -> pricing_timeout color purple {
+  again when status == "retry" after 1s -> price note "Re-run pricing"
   exit default -> route_order note "Accepted price continues"
 }
 ```
 
-Loop validation requires at least one `repeat`, at least one `exit`, and exactly one default route.
+Repeat validation requires at least one `again`, at least one `exit`, exactly one default exit, a timeout, and an `after` delay on every `again` route.
 
-Parallel gateways create independent execution tokens for every outgoing route. Routes are unconditional arrow routes; conditions and defaults are rejected because all branches always start:
+`fork` creates independent execution tokens for every outgoing route. Routes are unconditional arrow routes; conditions and defaults are rejected because all branches always start:
 
 ```orq
-parallel post_review_fanout color purple {
+fork post_review_fanout color purple {
   -> audit_order note "Always audit reviewed orders"
   -> optional_notify note "Evaluate optional notification branches"
 }
 ```
 
-Parallel validation requires at least two routes and each target may appear only once.
+Fork validation requires at least two routes.
 
-Inclusive gateways evaluate all non-default routes. Every true route starts a separate execution token. If none match, the single default route is used:
+`choose mode many` evaluates all non-default routes. Every true route starts a separate execution token. If none match, the single default route is used:
 
 ```orq
-inclusive optional_notify color purple {
+choose optional_notify mode many color purple {
   when items != null -> send_notification note "Notify when order has line items"
   when customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" -> loyalty_note
   default -> no_optional_notify note "No optional notification work"
 }
 ```
 
-Inclusive validation requires at least one conditional route, exactly one default route, and unique targets. Inclusive gateways are split-only: they do not imply a join or wait for sibling branches.
+`choose mode many` validation requires at least one conditional route and exactly one default route.
 
 Conditions are small, side-effect-free expressions:
 
@@ -422,34 +412,42 @@ Conditions are small, side-effect-free expressions:
 
 Functions and scripts are not supported in conditions.
 
-## Timers, Receive Waits, Tasks, Kill, Finish
+## Waits, Tasks, And End Statuses
 
-Use timers for delayed continuation:
-
-```orq
-timer approval_timer = 24h -> approval
-```
-
-Use named receive waits when the workflow pauses for an external callback:
+Use time waits for delayed continuation:
 
 ```orq
-receive approval = ApproveOrderReceiverV2 -> done
+wait approval_timer 24h -> approval
 ```
 
-Use `task` when the flow needs a visible design or operator step that does not call a service:
+Use named receiver waits when the workflow pauses for an external callback:
 
 ```orq
-task review_note color amber -> finish_route
+wait approval ApproveOrderReceiverV2 timeout 24h -> done
 ```
 
-Use `kill` to stop one token and `finish` to complete the full request:
+Use top-level `task` declarations plus flow `task` blocks for work completed through OrqFlow web UI or generated task completion endpoints:
 
 ```orq
-kill impossible
-finish done
+task ReviewOrder {
+  input CreateOrder
+  timeout = 24h
+}
+
+flow CreateOrderFlow {
+  task review ReviewOrder -> complete_route
+}
 ```
 
-`finish` cancels other active tokens for the request, including tokens created by parallel or inclusive gateways. `kill` is token-local and is useful for dead branches, optional notifications, or defensive fallbacks.
+Use `end` for terminal request statuses:
+
+```orq
+end ok done
+end failure invalid_order
+end cancel approval_expired
+```
+
+`end ok` marks the request successful, `end failure` marks it failed, and `end cancel` marks it cancelled. `end failure ... rollback` and `end cancel ... rollback` run configured cube `undo` compensation in reverse order once rollback execution is implemented.
 
 ## Layout
 
@@ -489,7 +487,7 @@ Deprecated receivers and cubes are still generated and can still serve old pinne
 Validation is intentionally split:
 
 - `packages/go/orqcontract` validates DSL shape: syntax/package, duplicate declarations, field tags, imports, named types, backends, receiver/cube type references, route shape, loops, layouts, and compatibility checks.
-- `apps/backend/internal/workflow` converts the contract into runtime graph metadata and validates runtime graph behavior: start/finish shape, reachable blocks, executable block semantics, graph cycles, payload schemas, context mutation, timers, gateways, and runtime validation issues.
+- `apps/backend/internal/workflow` converts the contract into runtime graph metadata and validates runtime graph behavior: start/end shape, reachable blocks, executable block semantics, graph cycles, payload schemas, context mutation, timers, routing blocks, and runtime validation issues.
 
 `.orq` parsing/validation/generation changes should include focused tests and then `task generate`.
 
@@ -534,6 +532,6 @@ Breaking changes that require a new V2 declaration:
 
 - Change cube `input` or `output`.
 - Change receiver `accepts` or `returns`.
-- Delete or rename a cube, receiver, topic, flow, or flow step that may be used by published snapshots.
+- Delete or rename a cube, receiver, topic, flow, or flow block that may be used by published snapshots.
 - Delete or change a field tag, field type, repeated marker, or enum number.
 - Rename or remove a backend used by published snapshots.

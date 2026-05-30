@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 type UUID = uuid.UUID
@@ -143,11 +144,26 @@ type StepsPriceOrderCube interface {
 	Run(ctx context.Context, input CreateOrder) (Order, error)
 }
 
+type ReviewOrderTaskCompletion struct {
+	RequestID string `json:"requestId,omitempty"`
+	TaskID    string `json:"taskId,omitempty"`
+	Output    any    `json:"output,omitempty"`
+}
+
+type ReviewOrderTaskCompleter interface {
+	CompleteReviewOrderTask(ctx context.Context, input ReviewOrderTaskCompletion) error
+}
+
+type ReviewOrderTaskCompleterFunc func(ctx context.Context, input ReviewOrderTaskCompletion) error
+
+func (fn ReviewOrderTaskCompleterFunc) CompleteReviewOrderTask(ctx context.Context, input ReviewOrderTaskCompletion) error {
+	return fn(ctx, input)
+}
+
 type CreateOrderFlow struct {
 	Receiver   CreateOrderReceiver
 	ValidateV2 StepsValidateOrderV2Cube
 	Price      StepsPriceOrderCube
-	ApprovalV2 ApproveOrderReceiverV2
 }
 
 type ClientConfig struct {
@@ -189,6 +205,10 @@ func (c *Client) ApproveOrder(ctx context.Context, input ApproveOrder) (OrderCre
 
 func (c *Client) ApproveOrderReceiverV2(ctx context.Context, input ApproveOrderV2) error {
 	return c.do(ctx, http.MethodPost, "/receivers/approve-order-receiver-v2", input, nil)
+}
+
+func (c *Client) CompleteReviewOrderTask(ctx context.Context, input ReviewOrderTaskCompletion) error {
+	return c.do(ctx, http.MethodPost, "/tasks/review-order/complete", input, nil)
 }
 
 func (c *Client) GetCustomer(ctx context.Context, id string) (Customer, error) {
@@ -276,6 +296,7 @@ type Server struct {
 	createOrderReceiver    CreateOrderReceiver
 	approveOrderReceiver   ApproveOrderReceiver
 	approveOrderReceiverV2 ApproveOrderReceiverV2
+	reviewOrderTask        ReviewOrderTaskCompleter
 }
 
 func NewServer() *Server { return &Server{} }
@@ -306,6 +327,14 @@ func (s *Server) RegisterApproveOrderReceiverV2Func(handler ApproveOrderReceiver
 	s.approveOrderReceiverV2 = handler
 }
 
+func (s *Server) RegisterReviewOrderTaskCompleter(handler ReviewOrderTaskCompleter) {
+	s.reviewOrderTask = handler
+}
+
+func (s *Server) RegisterReviewOrderTaskCompleterFunc(handler ReviewOrderTaskCompleterFunc) {
+	s.reviewOrderTask = handler
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -318,6 +347,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleApproveOrderReceiver(w, r)
 	case "receivers/approve-order-receiver-v2":
 		s.handleApproveOrderReceiverV2(w, r)
+	case "tasks/review-order/complete":
+		s.handleCompleteReviewOrderTask(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -378,6 +409,23 @@ func (s *Server) handleApproveOrderReceiverV2(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) handleCompleteReviewOrderTask(w http.ResponseWriter, r *http.Request) {
+	if s.reviewOrderTask == nil {
+		http.Error(w, "task completer is not registered", http.StatusNotImplemented)
+		return
+	}
+	var input ReviewOrderTaskCompletion
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := s.reviewOrderTask.CompleteReviewOrderTask(r.Context(), input); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 //go:embed rpc/contract.swagger.json
 var swaggerJSON []byte
 
@@ -405,6 +453,7 @@ func (s *Server) NewGRPCServer(configs ...GRPCServerConfig) *grpc.Server {
 
 func (s *Server) RegisterGRPC(registrar grpc.ServiceRegistrar) {
 	rpc.RegisterOrdersReceiverServiceServer(registrar, grpcReceiverServer{server: s})
+	rpc.RegisterOrdersTaskServiceServer(registrar, grpcTaskServer{server: s})
 }
 
 type grpcReceiverServer struct {
@@ -447,10 +496,32 @@ func (s grpcReceiverServer) ApproveOrderReceiverV2(ctx context.Context, input *r
 	return &emptypb.Empty{}, nil
 }
 
+type grpcTaskServer struct {
+	rpc.UnimplementedOrdersTaskServiceServer
+	server *Server
+}
+
+func (s grpcTaskServer) CompleteReviewOrderTask(ctx context.Context, input *rpc.ReviewOrderTaskCompletion) (*emptypb.Empty, error) {
+	if s.server.reviewOrderTask == nil {
+		return nil, fmt.Errorf("task completer is not registered")
+	}
+	completion := ReviewOrderTaskCompletion{RequestID: input.GetRequestId(), TaskID: input.GetTaskId(), Output: fromRPCTaskCompletionOutput(input.GetOutput())}
+	if err := s.server.reviewOrderTask.CompleteReviewOrderTask(ctx, completion); err != nil {
+		return nil, err
+	}
+	if err := grpc.SetHeader(ctx, metadata.Pairs("x-http-code", "204")); err != nil {
+		return nil, err
+	}
+	return &emptypb.Empty{}, nil
+}
+
 func NewGateway(ctx context.Context, endpoint string, options ...gatewayruntime.ServeMuxOption) (http.Handler, error) {
 	muxOptions := append([]gatewayruntime.ServeMuxOption{gatewayruntime.WithForwardResponseOption(forwardResponseStatus)}, options...)
 	mux := gatewayruntime.NewServeMux(muxOptions...)
 	if err := rpc.RegisterOrdersReceiverServiceHandlerFromEndpoint(ctx, mux, endpoint, []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}); err != nil {
+		return nil, err
+	}
+	if err := rpc.RegisterOrdersTaskServiceHandlerFromEndpoint(ctx, mux, endpoint, []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}); err != nil {
 		return nil, err
 	}
 	root := http.NewServeMux()
@@ -481,6 +552,13 @@ func forwardResponseStatus(ctx context.Context, w http.ResponseWriter, _ proto.M
 	delete(w.Header(), "Grpc-Metadata-X-Http-Code")
 	w.WriteHeader(code)
 	return nil
+}
+
+func fromRPCTaskCompletionOutput(value *structpb.Value) any {
+	if value == nil {
+		return nil
+	}
+	return value.AsInterface()
 }
 
 func toRPCCreateOrderItemsSlice(values []CreateOrderItem) []*rpc.CreateOrderItem {

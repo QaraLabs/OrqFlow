@@ -253,6 +253,10 @@
           "named": true
         },
         {
+          "type": "choose_gateway",
+          "named": true
+        },
+        {
           "type": "declaration",
           "named": true
         },
@@ -273,7 +277,19 @@
           "named": true
         },
         {
+          "type": "flow_call",
+          "named": true
+        },
+        {
+          "type": "flow_end",
+          "named": true
+        },
+        {
           "type": "flow_receive",
+          "named": true
+        },
+        {
+          "type": "flow_start",
           "named": true
         },
         {
@@ -293,6 +309,14 @@
           "named": true
         },
         {
+          "type": "flow_wait",
+          "named": true
+        },
+        {
+          "type": "fork_gateway",
+          "named": true
+        },
+        {
           "type": "if_gateway",
           "named": true
         },
@@ -302,6 +326,10 @@
         },
         {
           "type": "inclusive_gateway",
+          "named": true
+        },
+        {
+          "type": "join_gateway",
           "named": true
         },
         {
@@ -329,11 +357,19 @@
           "named": true
         },
         {
+          "type": "race_gateway",
+          "named": true
+        },
+        {
           "type": "reference_statement",
           "named": true
         },
         {
           "type": "relation_declaration",
+          "named": true
+        },
+        {
+          "type": "repeat_gateway",
           "named": true
         },
         {
@@ -372,6 +408,40 @@
     "type": "builtin_type",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "choose_gateway",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "comparison_operator",
@@ -597,6 +667,88 @@
     }
   },
   {
+    "type": "flow_call",
+    "named": true,
+    "fields": {
+      "cube": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qualified_identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "edge",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "flow_end",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "qualified_identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "flow_receive",
     "named": true,
     "fields": {
@@ -624,6 +776,40 @@
     "children": {
       "multiple": true,
       "required": false,
+      "types": [
+        {
+          "type": "edge",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "flow_start",
+    "named": true,
+    "fields": {
+      "receiver": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qualified_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
       "types": [
         {
           "type": "edge",
@@ -688,6 +874,16 @@
     "type": "flow_task",
     "named": true,
     "fields": {
+      "contract": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qualified_identifier",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": false,
         "required": true,
@@ -773,6 +969,88 @@
         },
         {
           "type": "edge",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "flow_wait",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "receiver": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "qualified_identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "duration",
+          "named": true
+        },
+        {
+          "type": "edge",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "fork_gateway",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "block",
           "named": true
         },
         {
@@ -875,6 +1153,48 @@
         },
         {
           "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "join_gateway",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "edge",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "number",
           "named": true
         },
         {
@@ -1103,6 +1423,40 @@
     }
   },
   {
+    "type": "race_gateway",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "reference_statement",
     "named": true,
     "fields": {
@@ -1167,6 +1521,40 @@
     }
   },
   {
+    "type": "repeat_gateway",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "block",
+          "named": true
+        },
+        {
+          "type": "duration",
+          "named": true
+        },
+        {
+          "type": "edge",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "retry_block",
     "named": true,
     "fields": {},
@@ -1209,7 +1597,19 @@
           "named": true
         },
         {
+          "type": "duration",
+          "named": true
+        },
+        {
           "type": "edge",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "qualified_identifier",
           "named": true
         }
       ]
@@ -1237,6 +1637,10 @@
           "named": true
         },
         {
+          "type": "choose_gateway",
+          "named": true
+        },
+        {
           "type": "declaration",
           "named": true
         },
@@ -1257,7 +1661,19 @@
           "named": true
         },
         {
+          "type": "flow_call",
+          "named": true
+        },
+        {
+          "type": "flow_end",
+          "named": true
+        },
+        {
           "type": "flow_receive",
+          "named": true
+        },
+        {
+          "type": "flow_start",
           "named": true
         },
         {
@@ -1277,6 +1693,14 @@
           "named": true
         },
         {
+          "type": "flow_wait",
+          "named": true
+        },
+        {
+          "type": "fork_gateway",
+          "named": true
+        },
+        {
           "type": "if_gateway",
           "named": true
         },
@@ -1286,6 +1710,10 @@
         },
         {
           "type": "inclusive_gateway",
+          "named": true
+        },
+        {
+          "type": "join_gateway",
           "named": true
         },
         {
@@ -1313,11 +1741,19 @@
           "named": true
         },
         {
+          "type": "race_gateway",
+          "named": true
+        },
+        {
           "type": "reference_statement",
           "named": true
         },
         {
           "type": "relation_declaration",
+          "named": true
+        },
+        {
+          "type": "repeat_gateway",
           "named": true
         },
         {
@@ -1477,6 +1913,22 @@
     "named": false
   },
   {
+    "type": "after",
+    "named": false
+  },
+  {
+    "type": "again",
+    "named": false
+  },
+  {
+    "type": "all",
+    "named": false
+  },
+  {
+    "type": "any",
+    "named": false
+  },
+  {
     "type": "at",
     "named": false
   },
@@ -1502,6 +1954,22 @@
   },
   {
     "type": "by",
+    "named": false
+  },
+  {
+    "type": "bytes",
+    "named": false
+  },
+  {
+    "type": "call",
+    "named": false
+  },
+  {
+    "type": "cancel",
+    "named": false
+  },
+  {
+    "type": "choose",
     "named": false
   },
   {
@@ -1538,6 +2006,10 @@
     "named": false
   },
   {
+    "type": "end",
+    "named": false
+  },
+  {
     "type": "entity",
     "named": false
   },
@@ -1562,6 +2034,10 @@
     "named": false
   },
   {
+    "type": "failure",
+    "named": false
+  },
+  {
     "type": "false",
     "named": false
   },
@@ -1570,7 +2046,19 @@
     "named": false
   },
   {
+    "type": "float32",
+    "named": false
+  },
+  {
+    "type": "float64",
+    "named": false
+  },
+  {
     "type": "flow",
+    "named": false
+  },
+  {
+    "type": "fork",
     "named": false
   },
   {
@@ -1598,11 +2086,19 @@
     "named": false
   },
   {
+    "type": "int",
+    "named": false
+  },
+  {
     "type": "int32",
     "named": false
   },
   {
     "type": "int64",
+    "named": false
+  },
+  {
+    "type": "join",
     "named": false
   },
   {
@@ -1622,6 +2118,10 @@
     "named": false
   },
   {
+    "type": "mode",
+    "named": false
+  },
+  {
     "type": "note",
     "named": false
   },
@@ -1632,6 +2132,14 @@
   {
     "type": "number",
     "named": true
+  },
+  {
+    "type": "ok",
+    "named": false
+  },
+  {
+    "type": "on",
+    "named": false
   },
   {
     "type": "on_error",
@@ -1646,6 +2154,10 @@
     "named": false
   },
   {
+    "type": "optional",
+    "named": false
+  },
+  {
     "type": "output",
     "named": false
   },
@@ -1655,6 +2167,14 @@
   },
   {
     "type": "parallel",
+    "named": false
+  },
+  {
+    "type": "quorum",
+    "named": false
+  },
+  {
+    "type": "race",
     "named": false
   },
   {
@@ -1682,6 +2202,14 @@
     "named": false
   },
   {
+    "type": "rollback",
+    "named": false
+  },
+  {
+    "type": "start",
+    "named": false
+  },
+  {
     "type": "step",
     "named": false
   },
@@ -1706,6 +2234,10 @@
     "named": true
   },
   {
+    "type": "time",
+    "named": false
+  },
+  {
     "type": "timeout",
     "named": false
   },
@@ -1722,7 +2254,27 @@
     "named": false
   },
   {
+    "type": "uint",
+    "named": false
+  },
+  {
+    "type": "uint32",
+    "named": false
+  },
+  {
+    "type": "uint64",
+    "named": false
+  },
+  {
+    "type": "undo",
+    "named": false
+  },
+  {
     "type": "uuid",
+    "named": false
+  },
+  {
+    "type": "wait",
     "named": false
   },
   {

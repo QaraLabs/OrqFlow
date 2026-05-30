@@ -47,7 +47,7 @@ Both editor extensions use `orqlsp` for parser/validator diagnostics, document s
 - `apps/backend/internal/config`: runtime env config, process roles, worker lease tuning, and DB pool caps.
 - `apps/backend/internal/database`: Postgres store, migrations, SQLC adapters, execution queue, idempotency registry, advisory locks, encode/decode.
 - `apps/backend/internal/httpapi`: HTTP routes, request/response/error models, OpenAPI.
-- `apps/backend/internal/runtime`: execution claiming/advancement, service dispatch, receive handling, operator actions, teleport, deployment publication.
+- `apps/backend/internal/runtime`: execution claiming/advancement, service dispatch, receiver-message handling, operator actions, teleport, deployment publication.
 - `apps/backend/internal/workflow`: contract-to-runtime graph conversion, source metadata, deployment source loading, payload/context/schema validation, events.
 - `apps/backend/internal/modeler`: local-only layout editing server.
 

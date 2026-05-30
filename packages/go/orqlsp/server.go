@@ -373,6 +373,7 @@ var (
 
 type flowBlockDeclarationPattern struct {
 	Pattern    *regexp.Regexp
+	FixedName  string
 	SymbolKind orqcontract.DSLSymbolKind
 }
 
@@ -428,6 +429,9 @@ func newDocumentIndex(text string) documentIndex {
 					if !ok {
 						continue
 					}
+					if pattern.FixedName != "" {
+						declaration.Name = pattern.FixedName
+					}
 					declaration.SymbolKind = pattern.SymbolKind
 					flow.Blocks[declaration.Name] = declaration
 					flow.Declarations = append(flow.Declarations, declaration)
@@ -463,11 +467,19 @@ func compileFlowBlockPatterns() []flowBlockDeclarationPattern {
 	patterns := make([]flowBlockDeclarationPattern, 0, len(metadata))
 	for _, construct := range metadata {
 		pattern := `^\s*` + regexp.QuoteMeta(construct.Keyword) + `\s+([A-Za-z_][A-Za-z0-9_]*)\b`
-		if construct.Keyword == orqcontract.KeywordReceive {
+		fixedName := ""
+		switch construct.Keyword {
+		case orqcontract.KeywordStart:
+			pattern = `^\s*(` + regexp.QuoteMeta(construct.Keyword) + `)\s+`
+			fixedName = orqcontract.KeywordStart
+		case orqcontract.KeywordReceive:
 			pattern = `^\s*` + regexp.QuoteMeta(construct.Keyword) + `\s+([A-Za-z_][A-Za-z0-9_]*)\s*=`
+		case orqcontract.KeywordEnd:
+			pattern = `^\s*` + regexp.QuoteMeta(construct.Keyword) + `\s+[A-Za-z_][A-Za-z0-9_]*\s+([A-Za-z_][A-Za-z0-9_]*)\b`
 		}
 		patterns = append(patterns, flowBlockDeclarationPattern{
 			Pattern:    regexp.MustCompile(pattern),
+			FixedName:  fixedName,
 			SymbolKind: construct.LSPSymbolKind,
 		})
 	}

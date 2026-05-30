@@ -55,10 +55,12 @@ When `ORQFLOW_DEPLOY_TOKEN` is set, deployment requires `Authorization: Bearer <
 
 ## Request Routes
 
-- `POST /api/v1/requests`: create a request from the active workflow entry payload.
+- `POST /api/v1/requests`: create a request from the active workflow `start` receiver payload.
 - `GET /api/v1/requests`: list requests.
 - `GET /api/v1/requests/{requestId}`: request detail with recent events.
-- `POST /api/v1/requests/{requestId}/executions/{executionId}/messages/{topic}`: deliver a receive-message payload to a waiting execution.
+- `POST /api/v1/requests/{requestId}/executions/{executionId}/messages/{topic}`: deliver a `wait Receiver` payload to a waiting execution.
+- `POST /tasks/{taskTopic}/complete`: complete a v1 `task` block from a generated or external UI.
+- `POST /api/v1/tasks/{taskTopic}/complete`: runtime API alias for the same task completion operation.
 
 Requests include `workflowSnapshotId`, `workflowCommitHash`, `workflowShortCommitHash`, `workflowSourceRef`, `status`, `revision`, `context`, `blocks`, `activeExecutions`, optional `incident`, optional `events`, and timestamps.
 
@@ -70,6 +72,18 @@ Receive messages accept:
     "approved_by": "22222222-2222-2222-2222-222222222222",
     "approved": true,
     "comment": "approved"
+  }
+}
+```
+
+Task completion accepts:
+
+```json
+{
+  "requestId": "req_...",
+  "taskId": "task_...",
+  "output": {
+    "approved": true
   }
 }
 ```
@@ -202,7 +216,9 @@ Known codes:
 }
 ```
 
-Runtime-implemented block kinds are `start`, `service`, `receive`, `task`, `exclusive_gateway`, `loop_gateway`, `parallel_gateway`, `inclusive_gateway`, `timer`, `kill`, and `finish`. `subprocess` and `default` are renderable metadata but create restartable incidents if reached.
+Final v1 DSL blocks are authored as `start`, `call`, `task`, `wait`, `choose`, `fork`, `join`, `race`, `repeat`, and `end`. API clients should prefer the graph `kind`, `outgoing[]`, terminal status, and route metadata rather than deriving behavior from source syntax names.
+
+Legacy compatibility: older persisted block-kind values may still appear for already published snapshots and generated compatibility payloads. Treat those values as runtime representation details, not as the primary `.orq` v1 authoring syntax.
 
 ## Service Task Dispatch
 

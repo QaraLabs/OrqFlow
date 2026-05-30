@@ -29,11 +29,20 @@ module.exports = grammar({
         $.retry_block,
         $.error_route,
         $.fail_route,
+        $.flow_start,
+        $.flow_call,
         $.flow_receive,
         $.flow_step,
         $.flow_task,
+        $.flow_wait,
         $.flow_timer,
         $.flow_terminal,
+        $.flow_end,
+        $.choose_gateway,
+        $.fork_gateway,
+        $.join_gateway,
+        $.race_gateway,
+        $.repeat_gateway,
         $.exclusive_gateway,
         $.if_gateway,
         $.loop_gateway,
@@ -46,7 +55,8 @@ module.exports = grammar({
 
     terminator: () => ";",
 
-    comment: () => token(seq("//", /.*/)),
+    comment: () =>
+      token(choice(seq("//", /.*/), seq("/*", /[^*]*\*+([^/*][^*]*\*+)*/, "/"))),
 
     syntax_declaration: ($) => seq("syntax", "=", $.string),
 
@@ -80,7 +90,7 @@ module.exports = grammar({
 
     declaration: ($) =>
       seq(
-        choice("entity", "event", "command", "enum", "receiver", "cube", "flow", "layout"),
+        choice("entity", "event", "command", "enum", "receiver", "cube", "task", "flow", "layout"),
         field("name", $.identifier),
         $.block,
       ),
@@ -114,7 +124,7 @@ module.exports = grammar({
 
     reference_statement: ($) =>
       seq(
-        choice("accepts", "emits", "input", "output", "error"),
+        choice("accepts", "emits", "input", "output", "error", "undo"),
         field("target", $.qualified_identifier),
       ),
 
@@ -134,6 +144,19 @@ module.exports = grammar({
     fail_route: ($) => seq("on_fail", $.edge),
 
     returns_statement: ($) => seq("returns", $.qualified_identifier),
+
+    flow_start: ($) =>
+      prec.right(seq("start", field("receiver", $.qualified_identifier), repeat($._flow_modifier), $.edge)),
+
+    flow_call: ($) =>
+      prec.right(seq(
+        "call",
+        field("name", $.identifier),
+        field("cube", $.qualified_identifier),
+        repeat($._flow_modifier),
+        optional($.edge),
+        optional($.block),
+      )),
 
     flow_receive: ($) =>
       prec.right(seq(
@@ -155,7 +178,24 @@ module.exports = grammar({
       )),
 
     flow_task: ($) =>
-      prec.right(seq("task", field("name", $.identifier), repeat($._flow_modifier), optional($.edge))),
+      prec.right(seq(
+        "task",
+        field("name", $.identifier),
+        optional(field("contract", $.qualified_identifier)),
+        optional(seq("mode", $.identifier)),
+        repeat($._flow_modifier),
+        optional($.edge),
+      )),
+
+    flow_wait: ($) =>
+      prec.right(seq(
+        "wait",
+        field("name", $.identifier),
+        choice(field("receiver", $.qualified_identifier), $.duration),
+        optional(seq("timeout", $.duration)),
+        repeat($._flow_modifier),
+        optional($.edge),
+      )),
 
     flow_timer: ($) =>
       prec.right(seq(
@@ -169,6 +209,46 @@ module.exports = grammar({
 
     flow_terminal: ($) =>
       seq(choice("kill", "finish"), field("name", $.identifier), repeat($._flow_modifier)),
+
+    flow_end: ($) =>
+      prec.right(seq(
+        "end",
+        choice("ok", "failure", "cancel"),
+        field("name", $.identifier),
+        optional(seq("returns", $.qualified_identifier)),
+        optional("rollback"),
+        repeat($._flow_modifier),
+      )),
+
+    choose_gateway: ($) =>
+      seq("choose", field("name", $.identifier), optional(seq("mode", $.identifier)), repeat($._flow_modifier), $.block),
+
+    fork_gateway: ($) =>
+      seq("fork", field("name", $.identifier), repeat($._flow_modifier), $.block),
+
+    join_gateway: ($) =>
+      prec.right(seq(
+        "join",
+        field("name", $.identifier),
+        "wait",
+        choice("all", "any", seq("quorum", $.number)),
+        repeat($._flow_modifier),
+        $.block,
+        optional($.edge),
+      )),
+
+    race_gateway: ($) =>
+      seq("race", field("name", $.identifier), repeat($._flow_modifier), $.block),
+
+    repeat_gateway: ($) =>
+      seq(
+        "repeat",
+        field("name", $.identifier),
+        "timeout",
+        $.duration,
+        $.edge,
+        $.block,
+      ),
 
     exclusive_gateway: ($) =>
       seq("exclusive", field("name", $.identifier), repeat($._flow_modifier), $.block),
@@ -196,8 +276,11 @@ module.exports = grammar({
       choice(
         seq("when", $.condition, $.edge),
         seq("default", $.edge),
+        seq("on", choice(seq("wait", $.qualified_identifier), seq("time", $.duration)), $.edge),
+        seq("again", optional(seq("when", $.condition)), "after", $.duration, $.edge),
         seq("repeat", optional(seq("when", $.condition)), $.edge),
-        seq("exit", optional("default"), $.edge),
+        seq("exit", optional(choice("default", seq("when", $.condition))), $.edge),
+        seq($.identifier, optional("optional")),
         $.edge,
       ),
 
@@ -228,7 +311,22 @@ module.exports = grammar({
 
     array_type: ($) => seq(field("type", choice($.builtin_type, $.qualified_identifier)), "[", "]"),
 
-    builtin_type: () => choice("uuid", "string", "decimal", "int32", "int64", "bool"),
+    builtin_type: () =>
+      choice(
+        "uuid",
+        "string",
+        "bool",
+        "int",
+        "int32",
+        "int64",
+        "uint",
+        "uint32",
+        "uint64",
+        "float32",
+        "float64",
+        "decimal",
+        "bytes",
+      ),
 
     _value: ($) =>
       choice(

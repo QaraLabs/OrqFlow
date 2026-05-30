@@ -118,8 +118,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = steps.ValidateOrderV2;
+  start CreateOrderReceiver -> validate;
+  call validate steps.ValidateOrderV2;
 }
 `
 	if err := os.WriteFile(filepath.Join(dir, "workflow.orq"), []byte(workflowText), 0o644); err != nil {
@@ -161,8 +161,8 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder;
 }
 `
 	location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, "on_error CustomerNotFound", "CustomerNotFound"))
@@ -194,9 +194,9 @@ cube ValidateOrderV2 {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrderV2 -> done;
-  finish done;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrderV2 -> done;
+  end ok done;
 }
 `
 	for _, tt := range []struct {
@@ -206,7 +206,7 @@ flow CreateOrderFlow {
 		wantLine    int
 	}{
 		{name: "cube", linePattern: "ValidateOrderV2 ->", word: "ValidateOrderV2", wantLine: 13},
-		{name: "receiver", linePattern: "receive CreateOrderReceiver", word: "CreateOrderReceiver", wantLine: 9},
+		{name: "receiver", linePattern: "start CreateOrderReceiver", word: "CreateOrderReceiver", wantLine: 9},
 		{name: "command", linePattern: "input CreateOrder", word: "CreateOrder", wantLine: 5},
 		{name: "type", linePattern: "id: UUID", word: "UUID", wantLine: 3},
 		{name: "block", linePattern: "-> done", word: "done", wantLine: 21},
@@ -357,26 +357,38 @@ cube ValidateOrder {
   output CreateOrder;
 }
 
+task ReviewOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  task start -> validate;
-  step validate = ValidateOrder -> approval;
-  receive approval = ApproveOrderReceiver -> wait;
-  timer wait = 1s -> review;
-  task review -> route_order;
-  exclusive route_order {
-    default -> reprice;
-  }
-  loop reprice {
-    repeat when status == "retry" -> validate;
-    exit default -> finish_route;
-  }
-  if finish_route when status != "" {
-    -> done;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder -> approval;
+  wait approval ApproveOrderReceiver timeout 24h -> review;
+  task review ReviewOrder -> route_order;
+  choose route_order {
+    when status == "retry" -> fan_out;
     default -> reject;
   }
-  kill reject;
-  finish done;
+  fork fan_out {
+    -> audit;
+    -> race_approval;
+  }
+  join joined wait all {
+    audit;
+    race_approval;
+  } -> poll;
+  race race_approval {
+    on wait ApproveOrderReceiver -> joined;
+    on time 24h -> reject;
+  }
+  repeat poll timeout 10m -> reject {
+    again when status == "pending" after 1m -> validate;
+    exit default -> done;
+  }
+  end failure reject rollback;
+  end ok done;
 }
 
 layout CreateOrderFlow {
@@ -394,19 +406,21 @@ layout CreateOrderFlow {
 		{name: "enum", linePattern: "status: OrderStatus", word: "OrderStatus", wantLine: 9},
 		{name: "event", linePattern: "emits OrderCreated", word: "OrderCreated", wantLine: 13},
 		{name: "command", linePattern: "accepts CreateOrder", word: "CreateOrder", wantLine: 17},
-		{name: "receiver entry", linePattern: "receive CreateOrderReceiver", word: "CreateOrderReceiver", wantLine: 23},
-		{name: "receiver wait", linePattern: "ApproveOrderReceiver ->", word: "ApproveOrderReceiver", wantLine: 28},
+		{name: "receiver entry", linePattern: "start CreateOrderReceiver", word: "CreateOrderReceiver", wantLine: 23},
+		{name: "receiver wait", linePattern: "ApproveOrderReceiver timeout", word: "ApproveOrderReceiver", wantLine: 28},
 		{name: "cube", linePattern: "ValidateOrder ->", word: "ValidateOrder", wantLine: 32},
-		{name: "flow from layout", linePattern: "layout CreateOrderFlow", word: "CreateOrderFlow", wantLine: 37},
-		{name: "step block", linePattern: "-> validate", word: "validate", wantLine: 40},
-		{name: "receive block", linePattern: "-> approval", word: "approval", wantLine: 41},
-		{name: "timer block", linePattern: "-> wait", word: "wait", wantLine: 42},
-		{name: "task block", linePattern: "-> review", word: "review", wantLine: 43},
-		{name: "exclusive block", linePattern: "-> route_order", word: "route_order", wantLine: 44},
-		{name: "loop block", linePattern: "-> reprice", word: "reprice", wantLine: 47},
-		{name: "if block", linePattern: "-> finish_route", word: "finish_route", wantLine: 51},
-		{name: "kill block", linePattern: "-> reject", word: "reject", wantLine: 55},
-		{name: "finish block", linePattern: "-> done", word: "done", wantLine: 56},
+		{name: "flow from layout", linePattern: "layout CreateOrderFlow", word: "CreateOrderFlow", wantLine: 42},
+		{name: "start block", linePattern: "block start", word: "start", wantLine: 43},
+		{name: "call block", linePattern: "-> validate", word: "validate", wantLine: 44},
+		{name: "wait block", linePattern: "-> approval", word: "approval", wantLine: 45},
+		{name: "task block", linePattern: "-> review", word: "review", wantLine: 46},
+		{name: "choose block", linePattern: "-> route_order", word: "route_order", wantLine: 47},
+		{name: "fork block", linePattern: "-> fan_out", word: "fan_out", wantLine: 51},
+		{name: "join block", linePattern: "-> joined", word: "joined", wantLine: 55},
+		{name: "race block", linePattern: "-> race_approval", word: "race_approval", wantLine: 59},
+		{name: "repeat block", linePattern: "-> poll", word: "poll", wantLine: 63},
+		{name: "end failure block", linePattern: "-> reject", word: "reject", wantLine: 67},
+		{name: "end ok block", linePattern: "-> done", word: "done", wantLine: 68},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, tt.linePattern, tt.word))
@@ -420,7 +434,7 @@ layout CreateOrderFlow {
 	}
 }
 
-func TestDefinitionResolvesIfGatewayBlock(t *testing.T) {
+func TestDefinitionResolvesChooseGatewayBlock(t *testing.T) {
 	text := `syntax = "orq/v1"
 package demo.orders.v1
 
@@ -433,22 +447,22 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  if finish_route when customer_id != "" {
-    -> done
-    default -> reject
-  }
+  start CreateOrderReceiver -> review
   task review -> finish_route
-  finish done
-  kill reject
+  choose finish_route {
+    when customer_id != "" -> done
+    default -> failed
+  }
+  end ok done
+  end failure failed
 }
 `
 	location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, "-> finish_route", "finish_route"))
 	if location == nil {
 		t.Fatal("expected definition location")
 	}
-	if location.Range.Start.Line != 13 {
-		t.Fatalf("expected if gateway definition, got %+v", location.Range)
+	if location.Range.Start.Line != 14 {
+		t.Fatalf("expected choose gateway definition, got %+v", location.Range)
 	}
 }
 
@@ -475,9 +489,9 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder -> done;
-  finish done;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder -> done;
+  end ok done;
 }
 `
 	symbols := DocumentSymbols(text)
@@ -547,13 +561,13 @@ command CreateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  exclusive finish_route {
+  start CreateOrderReceiver -> finish_route
+  choose finish_route {
     when label == "Заказ принят" -> done
-    default -> reject
+    default -> failed
   }
-  finish done
-  kill reject
+  end ok done
+  end failure failed
 }
 `
 	location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, `label == "Заказ принят"`, "done"))
@@ -561,7 +575,7 @@ flow CreateOrderFlow {
 		t.Fatal("expected definition location")
 	}
 	if location.Range.Start.Line != 17 || location.Range.Start.Character != 9 {
-		t.Fatalf("expected finish block range in UTF-16 coordinates, got %+v", location.Range)
+		t.Fatalf("expected end block range in UTF-16 coordinates, got %+v", location.Range)
 	}
 }
 

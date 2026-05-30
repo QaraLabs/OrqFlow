@@ -65,9 +65,9 @@ Invalid modified workflow source returns `422 Unprocessable Entity`.
 - Edges are BPMN-like orthogonal paths with arrowheads and perpendicular stubs at node ports.
 - Edge annotations are callouts near the line. Hovering/clicking highlights the line and connected blocks.
 - Conditional lines expose route conditions. Default routes use a slash marker instead of visible `default` text.
-- Start, finish, kill, and timer nodes render as compact event circles.
-- Exclusive, loop, parallel, and inclusive gateways render as compact diamonds.
-- Service, receive, and task nodes render as task cards.
+- `start`, `end`, and timer `wait` blocks render as compact event circles.
+- `choose`, `fork`, `join`, `race`, and `repeat` routing blocks render as compact diamonds.
+- `call`, receiver `wait`, and `task` blocks render as task cards.
 - Timer nodes show configured duration. Runtime tokens can show wake-up time for timers and retries.
 
 ## Operator Relation

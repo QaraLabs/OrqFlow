@@ -116,6 +116,33 @@ func local_request_OrdersReceiverService_ApproveOrderReceiverV2_0(ctx context.Co
 	return msg, metadata, err
 }
 
+func request_OrdersTaskService_CompleteReviewOrderTask_0(ctx context.Context, marshaler runtime.Marshaler, client OrdersTaskServiceClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var (
+		protoReq ReviewOrderTaskCompletion
+		metadata runtime.ServerMetadata
+	)
+	if err := marshaler.NewDecoder(req.Body).Decode(&protoReq); err != nil && !errors.Is(err, io.EOF) {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	if req.Body != nil {
+		_, _ = io.Copy(io.Discard, req.Body)
+	}
+	msg, err := client.CompleteReviewOrderTask(ctx, &protoReq, grpc.Header(&metadata.HeaderMD), grpc.Trailer(&metadata.TrailerMD))
+	return msg, metadata, err
+}
+
+func local_request_OrdersTaskService_CompleteReviewOrderTask_0(ctx context.Context, marshaler runtime.Marshaler, server OrdersTaskServiceServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
+	var (
+		protoReq ReviewOrderTaskCompletion
+		metadata runtime.ServerMetadata
+	)
+	if err := marshaler.NewDecoder(req.Body).Decode(&protoReq); err != nil && !errors.Is(err, io.EOF) {
+		return nil, metadata, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	msg, err := server.CompleteReviewOrderTask(ctx, &protoReq)
+	return msg, metadata, err
+}
+
 // RegisterOrdersReceiverServiceHandlerServer registers the http handlers for service OrdersReceiverService to "mux".
 // UnaryRPC     :call OrdersReceiverServiceServer directly.
 // StreamingRPC :currently unsupported pending https://github.com/grpc/grpc-go/issues/906.
@@ -181,6 +208,36 @@ func RegisterOrdersReceiverServiceHandlerServer(ctx context.Context, mux *runtim
 			return
 		}
 		forward_OrdersReceiverService_ApproveOrderReceiverV2_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+	})
+
+	return nil
+}
+
+// RegisterOrdersTaskServiceHandlerServer registers the http handlers for service OrdersTaskService to "mux".
+// UnaryRPC     :call OrdersTaskServiceServer directly.
+// StreamingRPC :currently unsupported pending https://github.com/grpc/grpc-go/issues/906.
+// Note that using this registration option will cause many gRPC library features to stop working. Consider using RegisterOrdersTaskServiceHandlerFromEndpoint instead.
+// GRPC interceptors will not work for this type of registration. To use interceptors, you must use the "runtime.WithMiddlewares" option in the "runtime.NewServeMux" call.
+func RegisterOrdersTaskServiceHandlerServer(ctx context.Context, mux *runtime.ServeMux, server OrdersTaskServiceServer) error {
+	mux.Handle(http.MethodPost, pattern_OrdersTaskService_CompleteReviewOrderTask_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		var stream runtime.ServerTransportStream
+		ctx = grpc.NewContextWithServerTransportStream(ctx, &stream)
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		annotatedContext, err := runtime.AnnotateIncomingContext(ctx, mux, req, "/commerce.orders.v1.OrdersTaskService/CompleteReviewOrderTask", runtime.WithHTTPPathPattern("/tasks/review-order/complete"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := local_request_OrdersTaskService_CompleteReviewOrderTask_0(annotatedContext, inboundMarshaler, server, req, pathParams)
+		md.HeaderMD, md.TrailerMD = metadata.Join(md.HeaderMD, stream.Header()), metadata.Join(md.TrailerMD, stream.Trailer())
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		forward_OrdersTaskService_CompleteReviewOrderTask_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
 	})
 
 	return nil
@@ -286,4 +343,68 @@ var (
 	forward_OrdersReceiverService_CreateOrder_0            = runtime.ForwardResponseMessage
 	forward_OrdersReceiverService_ApproveOrder_0           = runtime.ForwardResponseMessage
 	forward_OrdersReceiverService_ApproveOrderReceiverV2_0 = runtime.ForwardResponseMessage
+)
+
+// RegisterOrdersTaskServiceHandlerFromEndpoint is same as RegisterOrdersTaskServiceHandler but
+// automatically dials to "endpoint" and closes the connection when "ctx" gets done.
+func RegisterOrdersTaskServiceHandlerFromEndpoint(ctx context.Context, mux *runtime.ServeMux, endpoint string, opts []grpc.DialOption) (err error) {
+	conn, err := grpc.NewClient(endpoint, opts...)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			if cerr := conn.Close(); cerr != nil {
+				grpclog.Errorf("Failed to close conn to %s: %v", endpoint, cerr)
+			}
+			return
+		}
+		go func() {
+			<-ctx.Done()
+			if cerr := conn.Close(); cerr != nil {
+				grpclog.Errorf("Failed to close conn to %s: %v", endpoint, cerr)
+			}
+		}()
+	}()
+	return RegisterOrdersTaskServiceHandler(ctx, mux, conn)
+}
+
+// RegisterOrdersTaskServiceHandler registers the http handlers for service OrdersTaskService to "mux".
+// The handlers forward requests to the grpc endpoint over "conn".
+func RegisterOrdersTaskServiceHandler(ctx context.Context, mux *runtime.ServeMux, conn *grpc.ClientConn) error {
+	return RegisterOrdersTaskServiceHandlerClient(ctx, mux, NewOrdersTaskServiceClient(conn))
+}
+
+// RegisterOrdersTaskServiceHandlerClient registers the http handlers for service OrdersTaskService
+// to "mux". The handlers forward requests to the grpc endpoint over the given implementation of "OrdersTaskServiceClient".
+// Note: the gRPC framework executes interceptors within the gRPC handler. If the passed in "OrdersTaskServiceClient"
+// doesn't go through the normal gRPC flow (creating a gRPC client etc.) then it will be up to the passed in
+// "OrdersTaskServiceClient" to call the correct interceptors. This client ignores the HTTP middlewares.
+func RegisterOrdersTaskServiceHandlerClient(ctx context.Context, mux *runtime.ServeMux, client OrdersTaskServiceClient) error {
+	mux.Handle(http.MethodPost, pattern_OrdersTaskService_CompleteReviewOrderTask_0, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		inboundMarshaler, outboundMarshaler := runtime.MarshalerForRequest(mux, req)
+		annotatedContext, err := runtime.AnnotateContext(ctx, mux, req, "/commerce.orders.v1.OrdersTaskService/CompleteReviewOrderTask", runtime.WithHTTPPathPattern("/tasks/review-order/complete"))
+		if err != nil {
+			runtime.HTTPError(ctx, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		resp, md, err := request_OrdersTaskService_CompleteReviewOrderTask_0(annotatedContext, inboundMarshaler, client, req, pathParams)
+		annotatedContext = runtime.NewServerMetadataContext(annotatedContext, md)
+		if err != nil {
+			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
+			return
+		}
+		forward_OrdersTaskService_CompleteReviewOrderTask_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+	})
+	return nil
+}
+
+var (
+	pattern_OrdersTaskService_CompleteReviewOrderTask_0 = runtime.MustPattern(runtime.NewPattern(1, []int{2, 0, 2, 1, 2, 2}, []string{"tasks", "review-order", "complete"}, ""))
+)
+
+var (
+	forward_OrdersTaskService_CompleteReviewOrderTask_0 = runtime.ForwardResponseMessage
 )

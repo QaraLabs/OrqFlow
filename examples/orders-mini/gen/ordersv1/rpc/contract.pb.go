@@ -10,6 +10,7 @@ import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	emptypb "google.golang.org/protobuf/types/known/emptypb"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -611,11 +612,71 @@ func (x *CreateOrderItem) GetQuantity() int32 {
 	return 0
 }
 
+type ReviewOrderTaskCompletion struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Output        *structpb.Value        `protobuf:"bytes,3,opt,name=output,proto3" json:"output,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReviewOrderTaskCompletion) Reset() {
+	*x = ReviewOrderTaskCompletion{}
+	mi := &file_contract_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviewOrderTaskCompletion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviewOrderTaskCompletion) ProtoMessage() {}
+
+func (x *ReviewOrderTaskCompletion) ProtoReflect() protoreflect.Message {
+	mi := &file_contract_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviewOrderTaskCompletion.ProtoReflect.Descriptor instead.
+func (*ReviewOrderTaskCompletion) Descriptor() ([]byte, []int) {
+	return file_contract_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ReviewOrderTaskCompletion) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *ReviewOrderTaskCompletion) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ReviewOrderTaskCompletion) GetOutput() *structpb.Value {
+	if x != nil {
+		return x.Output
+	}
+	return nil
+}
+
 var File_contract_proto protoreflect.FileDescriptor
 
 const file_contract_proto_rawDesc = "" +
 	"\n" +
-	"\x0econtract.proto\x12\x12commerce.orders.v1\x1a\x1bgoogle/protobuf/empty.proto\"D\n" +
+	"\x0econtract.proto\x12\x12commerce.orders.v1\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1cgoogle/protobuf/struct.proto\"D\n" +
 	"\bCustomer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x12\n" +
@@ -655,7 +716,12 @@ const file_contract_proto_rawDesc = "" +
 	"\n" +
 	"product_id\x18\x01 \x01(\tR\n" +
 	"product_id\x12\x1a\n" +
-	"\bquantity\x18\x02 \x01(\x05R\bquantity*Z\n" +
+	"\bquantity\x18\x02 \x01(\x05R\bquantity\"\x83\x01\n" +
+	"\x19ReviewOrderTaskCompletion\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x17\n" +
+	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12.\n" +
+	"\x06output\x18\x03 \x01(\v2\x16.google.protobuf.ValueR\x06output*Z\n" +
 	"\vOrderStatus\x12\x18\n" +
 	"\x14ORDER_STATUS_PENDING\x10\x00\x12\x15\n" +
 	"\x11ORDER_STATUS_PAID\x10\x01\x12\x1a\n" +
@@ -663,7 +729,9 @@ const file_contract_proto_rawDesc = "" +
 	"\x15OrdersReceiverService\x12P\n" +
 	"\vCreateOrder\x12\x1f.commerce.orders.v1.CreateOrder\x1a .commerce.orders.v1.OrderCreated\x12W\n" +
 	"\fApproveOrder\x12 .commerce.orders.v1.ApproveOrder\x1a .commerce.orders.v1.OrderCreated\"\x03\x88\x02\x01\x12T\n" +
-	"\x16ApproveOrderReceiverV2\x12\".commerce.orders.v1.ApproveOrderV2\x1a\x16.google.protobuf.EmptyBOZMgithub.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1/rpc;ordersv1rpcb\x06proto3"
+	"\x16ApproveOrderReceiverV2\x12\".commerce.orders.v1.ApproveOrderV2\x1a\x16.google.protobuf.Empty2u\n" +
+	"\x11OrdersTaskService\x12`\n" +
+	"\x17CompleteReviewOrderTask\x12-.commerce.orders.v1.ReviewOrderTaskCompletion\x1a\x16.google.protobuf.EmptyBOZMgithub.com/QaraLabs/OrqFlow/examples/orders-mini/gen/ordersv1/rpc;ordersv1rpcb\x06proto3"
 
 var (
 	file_contract_proto_rawDescOnce sync.Once
@@ -678,34 +746,39 @@ func file_contract_proto_rawDescGZIP() []byte {
 }
 
 var file_contract_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_contract_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_contract_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_contract_proto_goTypes = []any{
-	(OrderStatus)(0),        // 0: commerce.orders.v1.OrderStatus
-	(*Customer)(nil),        // 1: commerce.orders.v1.Customer
-	(*Product)(nil),         // 2: commerce.orders.v1.Product
-	(*Order)(nil),           // 3: commerce.orders.v1.Order
-	(*OrderItem)(nil),       // 4: commerce.orders.v1.OrderItem
-	(*OrderCreated)(nil),    // 5: commerce.orders.v1.OrderCreated
-	(*CreateOrder)(nil),     // 6: commerce.orders.v1.CreateOrder
-	(*ApproveOrder)(nil),    // 7: commerce.orders.v1.ApproveOrder
-	(*ApproveOrderV2)(nil),  // 8: commerce.orders.v1.ApproveOrderV2
-	(*CreateOrderItem)(nil), // 9: commerce.orders.v1.CreateOrderItem
-	(*emptypb.Empty)(nil),   // 10: google.protobuf.Empty
+	(OrderStatus)(0),                  // 0: commerce.orders.v1.OrderStatus
+	(*Customer)(nil),                  // 1: commerce.orders.v1.Customer
+	(*Product)(nil),                   // 2: commerce.orders.v1.Product
+	(*Order)(nil),                     // 3: commerce.orders.v1.Order
+	(*OrderItem)(nil),                 // 4: commerce.orders.v1.OrderItem
+	(*OrderCreated)(nil),              // 5: commerce.orders.v1.OrderCreated
+	(*CreateOrder)(nil),               // 6: commerce.orders.v1.CreateOrder
+	(*ApproveOrder)(nil),              // 7: commerce.orders.v1.ApproveOrder
+	(*ApproveOrderV2)(nil),            // 8: commerce.orders.v1.ApproveOrderV2
+	(*CreateOrderItem)(nil),           // 9: commerce.orders.v1.CreateOrderItem
+	(*ReviewOrderTaskCompletion)(nil), // 10: commerce.orders.v1.ReviewOrderTaskCompletion
+	(*structpb.Value)(nil),            // 11: google.protobuf.Value
+	(*emptypb.Empty)(nil),             // 12: google.protobuf.Empty
 }
 var file_contract_proto_depIdxs = []int32{
 	0,  // 0: commerce.orders.v1.Order.status:type_name -> commerce.orders.v1.OrderStatus
 	9,  // 1: commerce.orders.v1.CreateOrder.items:type_name -> commerce.orders.v1.CreateOrderItem
-	6,  // 2: commerce.orders.v1.OrdersReceiverService.CreateOrder:input_type -> commerce.orders.v1.CreateOrder
-	7,  // 3: commerce.orders.v1.OrdersReceiverService.ApproveOrder:input_type -> commerce.orders.v1.ApproveOrder
-	8,  // 4: commerce.orders.v1.OrdersReceiverService.ApproveOrderReceiverV2:input_type -> commerce.orders.v1.ApproveOrderV2
-	5,  // 5: commerce.orders.v1.OrdersReceiverService.CreateOrder:output_type -> commerce.orders.v1.OrderCreated
-	5,  // 6: commerce.orders.v1.OrdersReceiverService.ApproveOrder:output_type -> commerce.orders.v1.OrderCreated
-	10, // 7: commerce.orders.v1.OrdersReceiverService.ApproveOrderReceiverV2:output_type -> google.protobuf.Empty
-	5,  // [5:8] is the sub-list for method output_type
-	2,  // [2:5] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	11, // 2: commerce.orders.v1.ReviewOrderTaskCompletion.output:type_name -> google.protobuf.Value
+	6,  // 3: commerce.orders.v1.OrdersReceiverService.CreateOrder:input_type -> commerce.orders.v1.CreateOrder
+	7,  // 4: commerce.orders.v1.OrdersReceiverService.ApproveOrder:input_type -> commerce.orders.v1.ApproveOrder
+	8,  // 5: commerce.orders.v1.OrdersReceiverService.ApproveOrderReceiverV2:input_type -> commerce.orders.v1.ApproveOrderV2
+	10, // 6: commerce.orders.v1.OrdersTaskService.CompleteReviewOrderTask:input_type -> commerce.orders.v1.ReviewOrderTaskCompletion
+	5,  // 7: commerce.orders.v1.OrdersReceiverService.CreateOrder:output_type -> commerce.orders.v1.OrderCreated
+	5,  // 8: commerce.orders.v1.OrdersReceiverService.ApproveOrder:output_type -> commerce.orders.v1.OrderCreated
+	12, // 9: commerce.orders.v1.OrdersReceiverService.ApproveOrderReceiverV2:output_type -> google.protobuf.Empty
+	12, // 10: commerce.orders.v1.OrdersTaskService.CompleteReviewOrderTask:output_type -> google.protobuf.Empty
+	7,  // [7:11] is the sub-list for method output_type
+	3,  // [3:7] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_contract_proto_init() }
@@ -719,9 +792,9 @@ func file_contract_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_contract_proto_rawDesc), len(file_contract_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_contract_proto_goTypes,
 		DependencyIndexes: file_contract_proto_depIdxs,

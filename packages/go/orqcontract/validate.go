@@ -137,6 +137,38 @@ func Validate(doc *Document) error {
 			return fmt.Errorf("cube %s retry max_attempts must be at least 1", cube.Name)
 		}
 	}
+	cubesByName := map[string]Cube{}
+	for _, cube := range doc.Cubes {
+		cubesByName[cube.Name] = cube
+	}
+	for _, cube := range doc.Cubes {
+		if cube.Undo == "" {
+			continue
+		}
+		undo, ok := cubesByName[cube.Undo]
+		if !ok {
+			return fmt.Errorf("cube %s undo references unknown cube %s", cube.Name, cube.Undo)
+		}
+		if undo.Input != cube.Output {
+			return fmt.Errorf("cube %s undo %s input %s does not match output %s", cube.Name, cube.Undo, undo.Input, cube.Output)
+		}
+	}
+	for _, task := range doc.Tasks {
+		if task.Input == "" {
+			return fmt.Errorf("task %s must declare input", task.Name)
+		}
+		if err := validateBackendReference(task.Backend, backends, hasBackends); err != nil {
+			return fmt.Errorf("task %s backend: %w", task.Name, err)
+		}
+		if err := validateNamedType(task.Input, types, imports); err != nil {
+			return fmt.Errorf("task %s input: %w", task.Name, err)
+		}
+		if task.Output != "" {
+			if err := validateNamedType(task.Output, types, imports); err != nil {
+				return fmt.Errorf("task %s output: %w", task.Name, err)
+			}
+		}
+	}
 	if err := validateFlows(doc, imports); err != nil {
 		return err
 	}
@@ -325,24 +357,64 @@ func validateFlows(doc *Document, imports map[string]struct{}) error {
 	for _, cube := range doc.Cubes {
 		cubes[cube.Name] = cube
 	}
+	tasks := map[string]Task{}
+	for _, task := range doc.Tasks {
+		tasks[task.Name] = task
+	}
 	for _, flow := range doc.Flows {
+		starts := 0
 		entry, ok := receivers[flow.Receiver]
-		if !ok {
-			return fmt.Errorf("flow %s references unknown entry receiver %s", flow.Name, flow.Receiver)
+		if flow.Receiver != "" && !ok {
+			return fmt.Errorf("flow %s references unknown start receiver %s", flow.Name, flow.Receiver)
 		}
-		current := entry.Accepts
+		current := ""
+		if ok {
+			current = entry.Accepts
+		}
 		for _, step := range flow.Steps {
 			switch step.Kind {
+			case FlowStepKindStart:
+				starts++
+				receiver, ok := receivers[step.Receiver]
+				if !ok && !isQualifiedWithKnownImport(step.Receiver, imports) {
+					return fmt.Errorf("flow %s start references unknown receiver %s", flow.Name, step.Receiver)
+				}
+				if ok {
+					current = receiver.Accepts
+				}
 			case FlowStepKindService:
 				cube, ok := cubes[step.Cube]
 				if !ok && !isQualifiedWithKnownImport(step.Cube, imports) {
 					return fmt.Errorf("flow %s step %s references unknown cube %s", flow.Name, step.Name, step.Cube)
 				}
-				if ok {
+				if ok && current != "" {
 					if cube.Input != current {
 						return fmt.Errorf("flow %s step %s input %s does not match current type %s", flow.Name, step.Name, cube.Input, current)
 					}
 					current = cube.Output
+				}
+				if err := validateCallRoutes(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindTask:
+				if step.Task != "" {
+					_, ok := tasks[step.Task]
+					if !ok && !isQualifiedWithKnownImport(step.Task, imports) {
+						return fmt.Errorf("flow %s task %s references unknown task %s", flow.Name, step.Name, step.Task)
+					}
+				}
+			case FlowStepKindWait:
+				if step.Receiver != "" {
+					receiver, ok := receivers[step.Receiver]
+					if !ok && !isQualifiedWithKnownImport(step.Receiver, imports) {
+						return fmt.Errorf("flow %s wait %s references unknown receiver %s", flow.Name, step.Name, step.Receiver)
+					}
+					if strings.TrimSpace(step.Timeout) == "" {
+						return fmt.Errorf("flow %s wait %s must declare timeout", flow.Name, step.Name)
+					}
+					if ok {
+						current = receiver.Accepts
+					}
 				}
 			case FlowStepKindReceive:
 				receiver, ok := receivers[step.Receiver]
@@ -368,10 +440,40 @@ func validateFlows(doc *Document, imports map[string]struct{}) error {
 				if err := validateInclusiveRoutes(flow.Name, step); err != nil {
 					return err
 				}
-			case FlowStepKindTask, FlowStepKindTimer, FlowStepKindKill, FlowStepKindFinish:
+			case FlowStepKindChoose:
+				if err := validateChooseRoutes(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindFork:
+				if err := validateForkRoutes(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindJoin:
+				if err := validateJoinRoutes(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindRace:
+				if err := validateRaceRoutes(flow.Name, step, receivers); err != nil {
+					return err
+				}
+			case FlowStepKindRepeat:
+				if err := validateRepeatRoutes(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindEnd:
+				if err := validateEndStep(flow.Name, step); err != nil {
+					return err
+				}
+			case FlowStepKindTimer, FlowStepKindKill, FlowStepKindFinish:
 			default:
 				return fmt.Errorf("flow %s step %s has unsupported kind %s", flow.Name, step.Name, step.Kind)
 			}
+		}
+		if starts == 0 && flow.Receiver == "" {
+			return fmt.Errorf("flow %s must declare start", flow.Name)
+		}
+		if starts > 1 {
+			return fmt.Errorf("flow %s must declare exactly one start", flow.Name)
 		}
 	}
 	return nil
@@ -390,6 +492,163 @@ func validateExclusiveRoutes(flowName string, step FlowStep) error {
 	}
 	if defaults != 1 {
 		return fmt.Errorf("flow %s gateway %s must define exactly one default route", flowName, step.Name)
+	}
+	return nil
+}
+
+func validateCallRoutes(flowName string, step FlowStep) error {
+	seenErrors := map[string]struct{}{}
+	for _, route := range step.Routes {
+		switch route.Role {
+		case FlowRouteRole("error"):
+			if strings.TrimSpace(route.Source) == "" {
+				return fmt.Errorf("flow %s call %s has on_error without error name", flowName, step.Name)
+			}
+			if _, ok := seenErrors[route.Source]; ok {
+				return fmt.Errorf("flow %s call %s repeats on_error %s", flowName, step.Name, route.Source)
+			}
+			seenErrors[route.Source] = struct{}{}
+		case FlowRouteRole("fail"):
+		default:
+			return fmt.Errorf("flow %s call %s has unsupported route role %s", flowName, step.Name, route.Role)
+		}
+		if strings.TrimSpace(route.Target) == "" {
+			return fmt.Errorf("flow %s call %s has empty route target", flowName, step.Name)
+		}
+	}
+	return nil
+}
+
+func validateChooseRoutes(flowName string, step FlowStep) error {
+	return validateInclusiveOrExclusive(flowName, step, step.Mode == "many")
+}
+
+func validateInclusiveOrExclusive(flowName string, step FlowStep, many bool) error {
+	defaults := 0
+	conditionals := 0
+	for _, route := range step.Routes {
+		if route.IsDefault {
+			if strings.TrimSpace(route.Condition) != "" {
+				return fmt.Errorf("flow %s choose %s default route to %s must not define a condition", flowName, step.Name, route.Target)
+			}
+			defaults++
+			continue
+		}
+		if strings.TrimSpace(route.Condition) == "" {
+			return fmt.Errorf("flow %s choose %s has a non-default route to %s without condition", flowName, step.Name, route.Target)
+		}
+		conditionals++
+	}
+	if defaults != 1 {
+		return fmt.Errorf("flow %s choose %s must define exactly one default route", flowName, step.Name)
+	}
+	if many && conditionals == 0 {
+		return fmt.Errorf("flow %s choose %s mode many must define at least one conditional route", flowName, step.Name)
+	}
+	return nil
+}
+
+func validateForkRoutes(flowName string, step FlowStep) error {
+	if len(step.Routes) < 2 {
+		return fmt.Errorf("flow %s fork %s must define at least two routes", flowName, step.Name)
+	}
+	for _, route := range step.Routes {
+		if route.IsDefault || strings.TrimSpace(route.Condition) != "" {
+			return fmt.Errorf("flow %s fork %s route to %s must use an unconditional arrow route", flowName, step.Name, route.Target)
+		}
+	}
+	return nil
+}
+
+func validateJoinRoutes(flowName string, step FlowStep) error {
+	if len(step.Routes) == 0 {
+		return fmt.Errorf("flow %s join %s must list at least one arrival", flowName, step.Name)
+	}
+	switch step.JoinMode {
+	case "all", "any":
+	case "quorum":
+		if step.JoinQuorum < 1 || step.JoinQuorum > len(step.Routes) {
+			return fmt.Errorf("flow %s join %s has invalid quorum %d", flowName, step.Name, step.JoinQuorum)
+		}
+	default:
+		return fmt.Errorf("flow %s join %s has unsupported mode %s", flowName, step.Name, step.JoinMode)
+	}
+	return nil
+}
+
+func validateRaceRoutes(flowName string, step FlowStep, receivers map[string]Receiver) error {
+	if len(step.Routes) < 2 {
+		return fmt.Errorf("flow %s race %s must define at least two cases", flowName, step.Name)
+	}
+	for _, route := range step.Routes {
+		switch route.Role {
+		case FlowRouteRoleOnWait:
+			if _, ok := receivers[route.Source]; !ok {
+				return fmt.Errorf("flow %s race %s references unknown receiver %s", flowName, step.Name, route.Source)
+			}
+		case FlowRouteRoleOnTime:
+			if strings.TrimSpace(route.Source) == "" {
+				return fmt.Errorf("flow %s race %s has empty time duration", flowName, step.Name)
+			}
+		default:
+			return fmt.Errorf("flow %s race %s has unsupported case %s", flowName, step.Name, route.Role)
+		}
+	}
+	return nil
+}
+
+func validateRepeatRoutes(flowName string, step FlowStep) error {
+	if strings.TrimSpace(step.Timeout) == "" || strings.TrimSpace(step.Next) == "" {
+		return fmt.Errorf("flow %s repeat %s must declare timeout and timeout target", flowName, step.Name)
+	}
+	again := 0
+	exits := 0
+	defaults := 0
+	for _, route := range step.Routes {
+		switch route.Role {
+		case FlowRouteRoleAgain:
+			again++
+			if strings.TrimSpace(route.Condition) == "" {
+				return fmt.Errorf("flow %s repeat %s again route to %s must define condition", flowName, step.Name, route.Target)
+			}
+			if strings.TrimSpace(route.Delay) == "" {
+				return fmt.Errorf("flow %s repeat %s again route to %s must define after duration", flowName, step.Name, route.Target)
+			}
+		case FlowRouteRoleExit:
+			exits++
+			if route.IsDefault {
+				defaults++
+			} else if strings.TrimSpace(route.Condition) == "" {
+				return fmt.Errorf("flow %s repeat %s exit route to %s must define condition or default", flowName, step.Name, route.Target)
+			}
+		default:
+			return fmt.Errorf("flow %s repeat %s route to %s must be again or exit", flowName, step.Name, route.Target)
+		}
+	}
+	if again == 0 {
+		return fmt.Errorf("flow %s repeat %s must define at least one again route", flowName, step.Name)
+	}
+	if exits == 0 {
+		return fmt.Errorf("flow %s repeat %s must define at least one exit route", flowName, step.Name)
+	}
+	if defaults != 1 {
+		return fmt.Errorf("flow %s repeat %s must define exactly one default exit", flowName, step.Name)
+	}
+	return nil
+}
+
+func validateEndStep(flowName string, step FlowStep) error {
+	switch step.Status {
+	case "ok":
+		if step.Rollback {
+			return fmt.Errorf("flow %s end %s ok must not rollback", flowName, step.Name)
+		}
+	case "failure", "cancel":
+		if step.Next != "" {
+			return fmt.Errorf("flow %s end %s %s must not return value", flowName, step.Name, step.Status)
+		}
+	default:
+		return fmt.Errorf("flow %s end %s has unsupported status %s", flowName, step.Name, step.Status)
 	}
 	return nil
 }

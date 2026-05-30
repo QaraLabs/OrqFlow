@@ -55,6 +55,30 @@ func receiverServiceName(doc *orqcontract.Document) string {
 	return "OrqReceiverService"
 }
 
+func taskServiceName(doc *orqcontract.Document) string {
+	parts := strings.Split(doc.Package, ".")
+	for i := len(parts) - 1; i >= 0; i-- {
+		part := strings.TrimSpace(parts[i])
+		if part == "" || isVersionSegment(part) {
+			continue
+		}
+		return orqcontract.ExportName(part) + "TaskService"
+	}
+	return "OrqTaskService"
+}
+
+func taskCompletionTypeName(task orqcontract.Task) string {
+	return orqcontract.ExportName(task.Name) + "TaskCompletion"
+}
+
+func taskCompletionMethodName(task orqcontract.Task) string {
+	return "Complete" + orqcontract.ExportName(task.Name) + "Task"
+}
+
+func taskCompletionHandlerName(task orqcontract.Task) string {
+	return orqcontract.ExportName(task.Name) + "TaskCompleter"
+}
+
 func isVersionSegment(value string) bool {
 	if len(value) < 2 || value[0] != 'v' {
 		return false

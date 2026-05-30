@@ -12,6 +12,7 @@ type Document struct {
 	Enums     []Enum            `json:"enums,omitempty"`
 	Receivers []Receiver        `json:"receivers,omitempty"`
 	Cubes     []Cube            `json:"cubes,omitempty"`
+	Tasks     []Task            `json:"tasks,omitempty"`
 	Flows     []Flow            `json:"flows,omitempty"`
 	Layouts   []Layout          `json:"layouts,omitempty"`
 }
@@ -103,11 +104,21 @@ type Cube struct {
 	Input      string       `json:"input"`
 	Output     string       `json:"output"`
 	Backend    string       `json:"backend,omitempty"`
+	Undo       string       `json:"undo,omitempty"`
 	Errors     []string     `json:"errors,omitempty"`
 	OnErrors   []ErrorRoute `json:"onErrors,omitempty"`
 	Retry      *RetryPolicy `json:"retry,omitempty"`
 	OnFail     string       `json:"onFail,omitempty"`
 	Deprecated string       `json:"deprecated,omitempty"`
+}
+
+type Task struct {
+	Name       string `json:"name"`
+	Input      string `json:"input"`
+	Output     string `json:"output,omitempty"`
+	Backend    string `json:"backend,omitempty"`
+	Timeout    string `json:"timeout,omitempty"`
+	Deprecated string `json:"deprecated,omitempty"`
 }
 
 type ErrorRoute struct {
@@ -132,8 +143,15 @@ type FlowStep struct {
 	Name       string       `json:"name"`
 	Kind       FlowStepKind `json:"kind"`
 	Cube       string       `json:"cube,omitempty"`
+	Task       string       `json:"task,omitempty"`
 	Receiver   string       `json:"receiver,omitempty"`
 	Duration   string       `json:"duration,omitempty"`
+	Timeout    string       `json:"timeout,omitempty"`
+	Mode       string       `json:"mode,omitempty"`
+	Status     string       `json:"status,omitempty"`
+	Rollback   bool         `json:"rollback,omitempty"`
+	JoinMode   string       `json:"joinMode,omitempty"`
+	JoinQuorum int          `json:"joinQuorum,omitempty"`
 	Color      string       `json:"color,omitempty"`
 	Next       string       `json:"next,omitempty"`
 	Note       string       `json:"note,omitempty"`
@@ -147,6 +165,9 @@ type FlowRoute struct {
 	IsDefault  bool          `json:"default,omitempty"`
 	Annotation string        `json:"annotation,omitempty"`
 	Role       FlowRouteRole `json:"role,omitempty"`
+	Source     string        `json:"source,omitempty"`
+	Delay      string        `json:"delay,omitempty"`
+	Optional   bool          `json:"optional,omitempty"`
 }
 
 type Layout struct {

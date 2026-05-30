@@ -12,6 +12,7 @@ var (
 	ErrValidation           = errors.New("validation failed")
 	ErrInvalidOperator      = errors.New("invalid operator action")
 	ErrInvalidReceiveState  = errors.New("request is not waiting for this receive topic")
+	ErrInvalidTaskState     = errors.New("request is not waiting for this task")
 	ErrBackendNotConfigured = errors.New("backend is not configured")
 )
 

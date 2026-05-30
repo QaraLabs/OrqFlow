@@ -103,7 +103,7 @@ func TestCheckCompatibilityRejectsBreakingChanges(t *testing.T) {
 		{
 			name: "syntax",
 			mutate: func(doc *Document) {
-				doc.Syntax = "orq/v2"
+				doc.Syntax = "orq/experimental"
 			},
 			message: "syntax changed",
 		},
