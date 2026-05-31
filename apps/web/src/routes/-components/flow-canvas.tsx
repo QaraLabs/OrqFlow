@@ -4,6 +4,7 @@ import type {
   EdgeProps,
   EdgeTypes,
   Node,
+  NodeChange,
   NodeProps,
   NodeTypes,
   ReactFlowInstance,
@@ -70,6 +71,7 @@ const CONDITION_POPOVER_WITH_ANNOTATION_Y_OFFSET = 76;
 const FIT_VIEW_PADDING = 0.2;
 const FIT_VIEW_DURATION_MS = 220;
 const FLOW_TYPES_REGISTRY = "__orqflowWorkflowFlowTypes";
+const HANDLE_SIZE = 12;
 
 export type FlowToken = {
   requestId: string;
@@ -221,33 +223,48 @@ export function FlowCanvas(props: {
   }, [routedEdges]);
   const nodes = useMemo<WorkflowNode[]>(
     () =>
-      canvasNodes.map(({ block, x, y, width, height }) => ({
-        id: block.id,
-        type: "workflow",
-        position: { x, y },
-        data: {
-          block,
-          sourceHandles: mergeNodeHandles(
-            handlesByNode.get(block.id)?.sourceHandles,
-            defaultSourceHandles(block, mode),
-          ),
-          targetHandles:
-            block.id === "start"
-              ? []
-              : mergeNodeHandles(
-                  handlesByNode.get(block.id)?.targetHandles,
-                  defaultTargetHandles(block, mode),
-                ),
-          tokens: tokensByBlock.get(block.id) ?? [],
-          mode,
-          now: props.now,
-        },
-        draggable: mode === "modeler",
-        selectable: true,
-        focusable: true,
-        style: { width, height },
-        ariaLabel: `${block.title} ${blockKindLabel(block.kind)} block`,
-      })),
+      canvasNodes.map(({ block, x, y, width, height }) => {
+        const sourceHandles = mergeNodeHandles(
+          handlesByNode.get(block.id)?.sourceHandles,
+          defaultSourceHandles(block, mode),
+        );
+        const targetHandles =
+          block.id === "start"
+            ? []
+            : mergeNodeHandles(
+                handlesByNode.get(block.id)?.targetHandles,
+                defaultTargetHandles(block, mode),
+              );
+        return {
+          id: block.id,
+          type: "workflow",
+          position: { x, y },
+          data: {
+            block,
+            sourceHandles,
+            targetHandles,
+            tokens: tokensByBlock.get(block.id) ?? [],
+            mode,
+            now: props.now,
+          },
+          draggable: mode === "modeler",
+          selectable: true,
+          focusable: true,
+          measured: { width, height },
+          handles: nodeHandles(width, height, isGatewayBlockKind(block.kind), [
+            ...targetHandles.map((handle) => ({
+              ...handle,
+              type: "target" as const,
+            })),
+            ...sourceHandles.map((handle) => ({
+              ...handle,
+              type: "source" as const,
+            })),
+          ]),
+          style: { width, height },
+          ariaLabel: `${block.title} ${blockKindLabel(block.kind)} block`,
+        };
+      }),
     [canvasNodes, handlesByNode, mode, props.now, tokensByBlock],
   );
   const edges = useMemo<WorkflowEdge[]>(
@@ -259,8 +276,6 @@ export function FlowCanvas(props: {
           type: "workflow",
           source: edge.from,
           target: edge.to,
-          sourceHandle: edge.sourceHandle.id,
-          targetHandle: edge.targetHandle.id,
           selectable: true,
           data: {
             label: edge.label,
@@ -411,6 +426,15 @@ export function FlowCanvas(props: {
     event.dataTransfer.dropEffect = "copy";
   }
 
+  function handleNodesChange(changes: NodeChange<WorkflowNode>[]) {
+    if (mode !== "modeler") {
+      return;
+    }
+    for (const change of nodeDragPositionChanges(changes)) {
+      updateDragPosition(change.blockId, change.position);
+    }
+  }
+
   useEffect(() => {
     setDragPositions({});
   }, [baseCanvasNodes]);
@@ -472,6 +496,7 @@ export function FlowCanvas(props: {
         elementsSelectable
         proOptions={{ hideAttribution: true }}
         onInit={setInstance}
+        onNodesChange={handleNodesChange}
         onMove={
           mode === "readonly"
             ? (_, viewport) => updateZoom(viewport)
@@ -490,9 +515,6 @@ export function FlowCanvas(props: {
         }
         onNodeDragStart={() => {
           props.onBeginBlockMove?.();
-        }}
-        onNodeDrag={(_, node) => {
-          updateDragPosition(node.id, node.position);
         }}
         onNodeDragStop={(_, node) => {
           commitDragPosition(node.id, node.position);
@@ -560,6 +582,78 @@ export function mergeNodeHandles(
   defaultHandles: RoutedHandle[],
 ) {
   return routedHandles?.length ? routedHandles : defaultHandles;
+}
+
+export function nodeDragPositionChanges(
+  changes: Array<{
+    id?: string;
+    type: string;
+    position?: DragPosition;
+  }>,
+) {
+  return changes.flatMap((change) =>
+    change.type === "position" && change.id && change.position
+      ? [{ blockId: change.id, position: change.position }]
+      : [],
+  );
+}
+
+export function nodeHandles(
+  nodeWidth: number,
+  nodeHeight: number,
+  corner: boolean,
+  handles: Array<RoutedHandle & { type: "source" | "target" }>,
+): NonNullable<WorkflowNode["handles"]> {
+  return handles.map((handle) => ({
+    id: handle.id,
+    type: handle.type,
+    position: handlePosition(handle.side),
+    width: HANDLE_SIZE,
+    height: HANDLE_SIZE,
+    ...handleBounds(handle, nodeWidth, nodeHeight, corner),
+  }));
+}
+
+function handleBounds(
+  handle: RoutedHandle,
+  nodeWidth: number,
+  nodeHeight: number,
+  corner: boolean,
+) {
+  if (corner) {
+    switch (handle.side) {
+      case "top":
+        return { x: 0, y: -HANDLE_SIZE / 2 };
+      case "right":
+        return { x: nodeWidth - HANDLE_SIZE / 2, y: 0 };
+      case "bottom":
+        return { x: nodeWidth, y: nodeHeight - HANDLE_SIZE / 2 };
+      case "left":
+        return { x: -HANDLE_SIZE / 2, y: nodeHeight };
+    }
+  }
+  switch (handle.side) {
+    case "left":
+      return {
+        x: -HANDLE_SIZE / 2,
+        y: nodeHeight / 2 + handle.offset - HANDLE_SIZE / 2,
+      };
+    case "right":
+      return {
+        x: nodeWidth - HANDLE_SIZE / 2,
+        y: nodeHeight / 2 + handle.offset - HANDLE_SIZE / 2,
+      };
+    case "top":
+      return {
+        x: nodeWidth / 2 + handle.offset - HANDLE_SIZE / 2,
+        y: -HANDLE_SIZE / 2,
+      };
+    case "bottom":
+      return {
+        x: nodeWidth / 2 + handle.offset - HANDLE_SIZE / 2,
+        y: nodeHeight - HANDLE_SIZE / 2,
+      };
+  }
 }
 
 const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
