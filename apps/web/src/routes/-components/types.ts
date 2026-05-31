@@ -108,6 +108,7 @@ export type WorkflowEdge = {
   default?: boolean;
   annotation?: string;
   loopRole?: OrqFlowRouteRole;
+  delay?: string;
   layout?: {
     annotationX?: number;
     annotationY?: number;

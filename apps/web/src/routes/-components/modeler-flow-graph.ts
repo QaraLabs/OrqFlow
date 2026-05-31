@@ -11,20 +11,30 @@ import { blockKindLabel } from "./block-metadata";
 
 export type PaletteBlockKind =
   | "service"
-  | "receive"
   | "task"
-  | "timer"
+  | "wait"
   | "choose"
   | "fork"
   | "join"
   | "race"
-  | "end"
-  | "exclusive_gateway"
-  | "loop_gateway"
-  | "parallel_gateway"
-  | "inclusive_gateway"
-  | "kill"
-  | "finish";
+  | "repeat"
+  | "end";
+
+export const MODELER_BLOCK_DRAG_MIME = "application/x-orqflow-modeler-block";
+
+let activePaletteDragKind: PaletteBlockKind | null = null;
+
+export function beginModelerBlockDrag(kind: PaletteBlockKind) {
+  activePaletteDragKind = kind;
+}
+
+export function clearModelerBlockDrag() {
+  activePaletteDragKind = null;
+}
+
+export function currentModelerBlockDrag() {
+  return activePaletteDragKind;
+}
 
 export const MODELER_PALETTE: Array<{
   kind: PaletteBlockKind;
@@ -37,19 +47,14 @@ export const MODELER_PALETTE: Array<{
     description: "Run a cube step",
   },
   {
-    kind: "receive",
-    label: "Receiver",
-    description: "Wait for a named receiver",
-  },
-  {
     kind: "task",
     label: "Task",
-    description: "Human or design task",
+    description: "Create a pending task",
   },
   {
-    kind: "timer",
-    label: "Timer",
-    description: "Wait for a duration",
+    kind: "wait",
+    label: "Wait",
+    description: "Wait for a receiver or duration",
   },
   {
     kind: "choose",
@@ -72,38 +77,13 @@ export const MODELER_PALETTE: Array<{
     description: "First event wins",
   },
   {
+    kind: "repeat",
+    label: "Repeat",
+    description: "Bounded delayed loop",
+  },
+  {
     kind: "end",
     label: "End",
-    description: "Finish with a status",
-  },
-  {
-    kind: "exclusive_gateway",
-    label: "Exclusive",
-    description: "Choose one route",
-  },
-  {
-    kind: "loop_gateway",
-    label: "Loop",
-    description: "Repeat or exit",
-  },
-  {
-    kind: "parallel_gateway",
-    label: "Parallel",
-    description: "Fan out all branches",
-  },
-  {
-    kind: "inclusive_gateway",
-    label: "Inclusive",
-    description: "Fan out matching branches",
-  },
-  {
-    kind: "kill",
-    label: "Kill",
-    description: "Terminate unsuccessfully",
-  },
-  {
-    kind: "finish",
-    label: "Finish",
     description: "Complete the flow",
   },
 ];
@@ -123,12 +103,29 @@ export function buildFlowBlocksFromDocument(
 
   const blocks: WorkflowBlock[] = [];
   const stepIndexByID = new Map<string, number>();
+  const joinArrivalByID = new Map<
+    string,
+    { joinID: string; label: string; optional?: boolean }
+  >();
   const layoutByID = new Map(
     layoutForFlow(document, flowName).blocks?.map((block) => [
       block.blockId,
       { x: block.x, y: block.y },
     ]) ?? [],
   );
+  for (const step of flow.steps ?? []) {
+    if (step.kind !== "join") {
+      continue;
+    }
+    const joinID = stepID(step.name);
+    for (const route of step.routes ?? []) {
+      joinArrivalByID.set(stepID(route.target), {
+        joinID,
+        label: route.optional ? `${route.target} optional` : route.target,
+        optional: route.optional,
+      });
+    }
+  }
 
   const startStep = flow.steps?.find((step) => step.kind === "start");
   const firstStep = startStep
@@ -188,11 +185,30 @@ export function buildFlowBlocksFromDocument(
     block.outgoing = (block.outgoing ?? []).map((edge) => ({
       ...edge,
       from: block.id,
-      to: stepID(edge.to),
+      ...resolveVisualEdgeTarget(edge, joinArrivalByID, block.id),
     }));
   }
 
   return blocks;
+}
+
+function resolveVisualEdgeTarget(
+  edge: WorkflowEdge,
+  joinArrivalByID: Map<
+    string,
+    { joinID: string; label: string; optional?: boolean }
+  >,
+  from: string,
+) {
+  const to = stepID(edge.to);
+  const joinArrival = joinArrivalByID.get(to);
+  if (!joinArrival || joinArrival.joinID === from) {
+    return { to };
+  }
+  return {
+    to: joinArrival.joinID,
+    label: edge.label ?? joinArrival.label,
+  };
 }
 
 export function applyBlocksToDocumentFlow(
@@ -231,15 +247,16 @@ export function applyBlocksToDocumentFlow(
 
 export function createPaletteBlock(
   document: OrqDocument | null,
-  flowName: string,
+  _flowName: string,
   kind: PaletteBlockKind,
   blocks: WorkflowBlock[],
+  position?: { x: number; y: number },
 ) {
   const index = nextKindIndex(blocks, kind);
   const sourceName = uniqueStepName(kind, index, blocks);
   const id = stepID(sourceName);
   const title = humanizeName(sourceName);
-  const layout = suggestedPosition(blocks);
+  const layout = position ?? suggestedPosition(blocks);
 
   switch (kind) {
     case "service":
@@ -254,19 +271,7 @@ export function createPaletteBlock(
         layout,
         outgoing: [],
       } satisfies WorkflowBlock;
-    case "receive":
-      return {
-        id,
-        title,
-        sourceName,
-        kind,
-        receiver: firstReceiverReference(document, flowName),
-        topic: firstReceiverReference(document, flowName),
-        color: "amber" as const,
-        layout,
-        outgoing: [],
-      } satisfies WorkflowBlock;
-    case "timer":
+    case "wait":
       return {
         id,
         title,
@@ -277,36 +282,13 @@ export function createPaletteBlock(
         layout,
         outgoing: [],
       } satisfies WorkflowBlock;
-    case "exclusive_gateway":
-    case "loop_gateway":
-    case "parallel_gateway":
-    case "inclusive_gateway":
+    case "repeat":
       return {
         id,
         title: blockKindLabel(kind),
         sourceName,
         kind,
         color: "purple" as const,
-        layout,
-        outgoing: [],
-      } satisfies WorkflowBlock;
-    case "kill":
-      return {
-        id,
-        title,
-        sourceName,
-        kind,
-        color: "black" as const,
-        layout,
-        outgoing: [],
-      } satisfies WorkflowBlock;
-    case "finish":
-      return {
-        id,
-        title,
-        sourceName,
-        kind,
-        color: "green" as const,
         layout,
         outgoing: [],
       } satisfies WorkflowBlock;
@@ -328,6 +310,10 @@ export function connectFlowBlocks(
   from: string,
   to: string,
 ) {
+  if (to === "start") {
+    return blocks;
+  }
+
   return blocks.map((block) => {
     if (block.id !== from) {
       return block;
@@ -449,7 +435,10 @@ export function updateFlowEdgeDetails(
         loopRole: updates.loopRole ?? edge.loopRole,
       };
 
-      if (block.kind === "loop_gateway" && nextEdge.loopRole) {
+      if (
+        (block.kind === "loop_gateway" || block.kind === "repeat") &&
+        nextEdge.loopRole
+      ) {
         nextEdge.default = nextEdge.loopRole === "exit";
       }
 
@@ -489,11 +478,37 @@ function blockToStep(
     mode: block.mode ?? existing?.mode,
     status: block.endStatus ?? existing?.status,
     rollback: block.rollback ?? existing?.rollback,
+    joinMode: existing?.joinMode,
+    joinQuorum: existing?.joinQuorum,
     color: block.color ?? existing?.color,
     deprecated: block.deprecated ?? existing?.deprecated,
   };
 
   if (isGatewayKind(block.kind)) {
+    if (block.kind === "join") {
+      if (nextEdge && nextEdge.to !== "start" && blocksByID.has(nextEdge.to)) {
+        step.next = targetIdentifier(nextEdge.to);
+      }
+      if (nextEdge?.annotation) {
+        step.note = nextEdge.annotation;
+      }
+      step.routes = existing?.routes ?? [];
+      return step;
+    }
+    if (block.kind === "repeat") {
+      const timeoutEdge = outgoing.find((edge) => edge.loopRole === "time");
+      if (timeoutEdge) {
+        step.next = targetIdentifier(timeoutEdge.to);
+        if (timeoutEdge.annotation) {
+          step.note = timeoutEdge.annotation;
+        }
+      }
+      const routeEdges = outgoing.filter((edge) => edge.loopRole !== "time");
+      step.routes = routeEdges.map((edge, index) =>
+        blockKindRoute(block.kind, edge, index, existing?.routes?.[index]),
+      );
+      return step;
+    }
     step.routes = outgoing.map((edge, index) =>
       blockKindRoute(block.kind, edge, index, existing?.routes?.[index]),
     );
@@ -520,14 +535,17 @@ function blockKindRoute(
   index: number,
   existing?: OrqFlowRoute,
 ): OrqFlowRoute {
-  if (kind === "loop_gateway") {
+  if (kind === "loop_gateway" || kind === "repeat") {
     const role =
-      edge.loopRole ?? existing?.role ?? (index === 0 ? "repeat" : "exit");
+      edge.loopRole ??
+      existing?.role ??
+      (index === 0 ? (kind === "repeat" ? "again" : "repeat") : "exit");
     return {
       target: targetIdentifier(edge.to),
       condition: edge.condition ?? existing?.condition,
       default: edge.default ?? existing?.default ?? role === "exit",
       annotation: edge.annotation ?? existing?.annotation,
+      delay: edge.delay ?? existing?.delay,
       role,
     };
   }
@@ -558,6 +576,46 @@ function buildStepEdges(step: OrqFlowStep) {
   if (step.kind === "end") {
     return [] satisfies WorkflowEdge[];
   }
+  if (step.kind === "join") {
+    if (!step.next) {
+      return [] satisfies WorkflowEdge[];
+    }
+    return [
+      {
+        id: edgeID(stepID(step.name), stepID(step.next), 0, false),
+        from: stepID(step.name),
+        to: stepID(step.next),
+        annotation: step.note,
+      },
+    ] satisfies WorkflowEdge[];
+  }
+  if (step.kind === "repeat") {
+    const routes = (step.routes ?? []).map((route, index) => ({
+      id: edgeID(stepID(step.name), stepID(route.target), index, true),
+      from: stepID(step.name),
+      to: stepID(route.target),
+      label: routeLabel(step.kind, route),
+      condition: route.condition,
+      default: route.default,
+      annotation: route.annotation,
+      loopRole: route.role,
+      delay: route.delay,
+    }));
+    if (!step.next) {
+      return routes satisfies WorkflowEdge[];
+    }
+    return [
+      ...routes,
+      {
+        id: edgeID(stepID(step.name), stepID(step.next), routes.length, true),
+        from: stepID(step.name),
+        to: stepID(step.next),
+        label: "timeout",
+        annotation: step.note,
+        loopRole: "time",
+      },
+    ] satisfies WorkflowEdge[];
+  }
   if (isGatewayKind(step.kind)) {
     return (step.routes ?? []).map((route) => ({
       from: stepID(step.name),
@@ -567,6 +625,7 @@ function buildStepEdges(step: OrqFlowStep) {
       default: route.default,
       annotation: route.annotation,
       loopRole: route.role,
+      delay: route.delay,
     }));
   }
   if (!step.next) {
@@ -583,7 +642,7 @@ function buildStepEdges(step: OrqFlowStep) {
 }
 
 function routeLabel(kind: WorkflowBlock["kind"], route: OrqFlowRoute) {
-  if (kind === "loop_gateway" && route.role) {
+  if ((kind === "loop_gateway" || kind === "repeat") && route.role) {
     return route.role;
   }
   if (route.default) {
@@ -643,15 +702,16 @@ function defaultGatewayEdge(
   to: string,
   current: WorkflowEdge[],
 ) {
-  if (kind === "loop_gateway") {
-    const hasRepeat = current.some((edge) => edge.loopRole === "repeat");
+  if (kind === "loop_gateway" || kind === "repeat") {
+    const repeatRole = kind === "repeat" ? "again" : "repeat";
+    const hasRepeat = current.some((edge) => edge.loopRole === repeatRole);
     return {
       id: edgeID(from, to, current.length, true),
       from,
       to,
       default: !hasRepeat,
-      loopRole: hasRepeat ? "exit" : "repeat",
-      label: hasRepeat ? "exit" : "repeat",
+      loopRole: hasRepeat ? "exit" : repeatRole,
+      label: hasRepeat ? "exit" : repeatRole,
     } satisfies WorkflowEdge;
   }
 
@@ -686,17 +746,6 @@ function firstCubeReference(document: OrqDocument | null) {
   return document?.cubes?.[0]?.name ?? "";
 }
 
-function firstReceiverReference(
-  document: OrqDocument | null,
-  flowName: string,
-) {
-  return (
-    document?.flows?.find((flow) => flow.name === flowName)?.receiver ??
-    document?.receivers?.[0]?.name ??
-    ""
-  );
-}
-
 function nextKindIndex(blocks: WorkflowBlock[], kind: PaletteBlockKind) {
   return (
     blocks.filter(
@@ -728,14 +777,6 @@ function kindToName(kind: PaletteBlockKind) {
   switch (kind) {
     case "service":
       return "cube";
-    case "exclusive_gateway":
-      return "exclusive";
-    case "loop_gateway":
-      return "loop";
-    case "parallel_gateway":
-      return "parallel";
-    case "inclusive_gateway":
-      return "inclusive";
     case "choose":
       return "choose";
     case "fork":
@@ -744,6 +785,8 @@ function kindToName(kind: PaletteBlockKind) {
       return "join";
     case "race":
       return "race";
+    case "repeat":
+      return "repeat";
     case "end":
       return "end";
     default:
@@ -798,6 +841,8 @@ function isGatewayKind(kind: WorkflowBlock["kind"]) {
     kind === "inclusive_gateway" ||
     kind === "choose" ||
     kind === "fork" ||
-    kind === "race"
+    kind === "join" ||
+    kind === "race" ||
+    kind === "repeat"
   );
 }

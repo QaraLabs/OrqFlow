@@ -1,3 +1,6 @@
+import { PanelRightClose } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -43,20 +46,38 @@ export function ModelerWorkbench(props: {
       Pick<WorkflowEdge, "annotation" | "condition" | "default" | "loopRole">
     >,
   ) => void;
+  onToggleWorkbench: () => void;
 }) {
   return (
-    <Card className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border-border/70 bg-card/70 text-sm shadow-sm">
-      <div className="border-b border-border px-4 pt-4">
-        <Tabs value={props.tab} onValueChange={props.onTabChange}>
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="selection">Selection</TabsTrigger>
-            <TabsTrigger value="imports">Imports</TabsTrigger>
-            <TabsTrigger value="contract">Contract</TabsTrigger>
-          </TabsList>
-        </Tabs>
+    <Card className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg border-border/70 bg-card/70 text-sm shadow-sm">
+      <div className="border-b border-border px-4 pt-4 pb-3">
+        <div className="flex items-center gap-2">
+          <Tabs
+            value={props.tab}
+            onValueChange={props.onTabChange}
+            className="min-w-0 flex-1"
+          >
+            <TabsList className="grid w-full grid-cols-3">
+              <TabsTrigger value="selection">Selection</TabsTrigger>
+              <TabsTrigger value="imports">Imports</TabsTrigger>
+              <TabsTrigger value="contract">Contract</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="size-9 shrink-0"
+            aria-label="Hide right panel"
+            title="Hide right panel"
+            onClick={props.onToggleWorkbench}
+          >
+            <PanelRightClose />
+          </Button>
+        </div>
       </div>
       <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-4 p-4">
+        <div className="flex flex-col gap-4 p-4">
           {props.tab === "selection" ? (
             <ModelerSelectionPanel
               selectedBlock={props.selectedBlock}

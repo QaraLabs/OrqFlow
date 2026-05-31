@@ -98,6 +98,21 @@ tasks:
       - task: _build-web
       - '{{.BIN}}/orqflow modeler {{.CLI_ARGS}}'
 
+  modeler:dev:
+    desc: Run the visual OrqFlow modeler with web hot reload
+    vars:
+      MODELER_API_ADDR: '{{.MODELER_API_ADDR | default ":17403"}}'
+      MODELER_API_URL: '{{.MODELER_API_URL | default "http://127.0.0.1:17403"}}'
+      MODELER_WEB_PORT: '{{.MODELER_WEB_PORT | default "17402"}}'
+    env:
+      MODELER_API_ADDR: '{{.MODELER_API_ADDR}}'
+      MODELER_API_URL: '{{.MODELER_API_URL}}'
+      MODELER_WEB_PORT: '{{.MODELER_WEB_PORT}}'
+    cmds:
+      - sqlc generate
+      - task: _build-orqflow
+      - bash -uc 'scripts/open-url-when-ready.sh "http://localhost:${MODELER_WEB_PORT}/modeler" 90 & open_pid=$!; api_addr="${MODELER_API_ADDR}"; api_url="${MODELER_API_URL}"; web_port="${MODELER_WEB_PORT}"; {{.BIN}}/orqflow modeler --addr "${api_addr}" --no-open "$@" & api_pid=$!; trap "kill ${api_pid} ${open_pid} 2>/dev/null || true; wait ${api_pid} ${open_pid} 2>/dev/null || true" EXIT INT TERM; ORQFLOW_MODELER_PROXY_TARGET="${api_url}" pnpm --filter @orqflow/web exec vite dev --port "${web_port}"' -- {{.CLI_ARGS}}
+
   validate:
     vars:
       WORKFLOW: '{{.WORKFLOW | default "./examples/orders-mini/workflow.orq"}}'

@@ -29,9 +29,15 @@ export function ModelerSelectionPanel(props: {
     const gatewayRoute =
       sourceKind === "exclusive_gateway" ||
       sourceKind === "inclusive_gateway" ||
-      sourceKind === "loop_gateway";
+      sourceKind === "loop_gateway" ||
+      sourceKind === "choose" ||
+      sourceKind === "fork" ||
+      sourceKind === "race" ||
+      sourceKind === "repeat";
     const defaultCapable =
-      sourceKind === "exclusive_gateway" || sourceKind === "inclusive_gateway";
+      sourceKind === "exclusive_gateway" ||
+      sourceKind === "inclusive_gateway" ||
+      sourceKind === "choose";
     return (
       <div className="space-y-3">
         <div className="flex items-center gap-2 text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
@@ -52,17 +58,20 @@ export function ModelerSelectionPanel(props: {
               <Route className="h-3.5 w-3.5" />
               Route
             </div>
-            {sourceKind === "loop_gateway" ? (
+            {sourceKind === "loop_gateway" || sourceKind === "repeat" ? (
               <label className="space-y-1 text-xs text-muted-foreground">
                 <span className="flex items-center gap-2 font-medium text-foreground">
                   <GitBranch className="h-3.5 w-3.5" />
                   Loop role
                 </span>
                 <Select
-                  value={props.selectedEdge.loopRole ?? "repeat"}
+                  value={
+                    props.selectedEdge.loopRole ??
+                    (sourceKind === "repeat" ? "again" : "repeat")
+                  }
                   onValueChange={(value) =>
                     props.onChangeEdge({
-                      loopRole: value as "repeat" | "exit",
+                      loopRole: value as "again" | "repeat" | "exit",
                     })
                   }
                 >
@@ -70,7 +79,11 @@ export function ModelerSelectionPanel(props: {
                     <SelectValue placeholder="Select route role" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="repeat">repeat</SelectItem>
+                    {sourceKind === "repeat" ? (
+                      <SelectItem value="again">again</SelectItem>
+                    ) : (
+                      <SelectItem value="repeat">repeat</SelectItem>
+                    )}
                     <SelectItem value="exit">exit</SelectItem>
                   </SelectContent>
                 </Select>

@@ -253,7 +253,16 @@ describe("flow layout", () => {
       ["route-to-skip", "left"],
     ]);
     expect(edges.map((edge) => edge.sourceHandle.offset)).toEqual([0, 0, 0]);
-    expect(edges.map((edge) => edge.annotationY)).toEqual([58, 156, 254]);
+    const routeNode = layoutBlocks(blocks).find(
+      (node) => node.block.id === "route",
+    );
+    expect(edges[0]?.annotationY).toBeLessThan(routeNode?.y ?? 0);
+    expect(edges[1]?.annotationY).toBeGreaterThan(
+      (routeNode?.y ?? 0) + (routeNode?.height ?? 0),
+    );
+    expect(edges[2]?.annotationY).toBeGreaterThan(
+      (routeNode?.y ?? 0) + (routeNode?.height ?? 0),
+    );
   });
 
   it("routes middle gateway branches from the horizontal side to avoid overlap", () => {
@@ -308,6 +317,70 @@ describe("flow layout", () => {
       ["optional-notify-to-loyalty-note", "right"],
       ["optional-notify-to-no-optional-notify", "bottom"],
     ]);
+  });
+
+  it("moves gateway route labels out of sibling nodes", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "optional-notify",
+        title: "Optional Notify",
+        kind: "choose",
+        layout: { x: 4906, y: 506 },
+        outgoing: [
+          {
+            id: "optional-notify-to-send-notification",
+            from: "optional-notify",
+            to: "send-notification",
+            condition: "items != null",
+          },
+          {
+            id: "optional-notify-to-loyalty-note",
+            from: "optional-notify",
+            to: "loyalty-note",
+            condition: 'customer_id == "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"',
+          },
+          {
+            id: "optional-notify-to-review-join",
+            from: "optional-notify",
+            to: "review-join",
+            default: true,
+          },
+        ],
+      },
+      {
+        id: "send-notification",
+        title: "Send Notification",
+        kind: "task",
+        layout: { x: 5412, y: 242 },
+      },
+      {
+        id: "loyalty-note",
+        title: "Loyalty Note",
+        kind: "task",
+        layout: { x: 5412, y: 616 },
+      },
+      {
+        id: "review-join",
+        title: "Review Join",
+        kind: "join",
+        layout: { x: 5962, y: 264 },
+      },
+    ];
+
+    const nodes = layoutBlocks(blocks);
+    const edges = routeEdges(nodes);
+
+    for (const edge of edges) {
+      for (const node of nodes) {
+        expect(labelOverlapsNode(edge, node)).toBe(false);
+      }
+    }
+    const annotated = edges.filter((edge) => edge.annotation);
+    for (const edge of edges) {
+      for (const annotatedEdge of annotated) {
+        expect(labelOverlapsAnnotation(edge, annotatedEdge)).toBe(false);
+      }
+    }
   });
 
   it("keeps final branch annotations out of compact source and target nodes", () => {
@@ -581,6 +654,141 @@ describe("flow layout", () => {
       positions.get("no-optional-notify")?.y ?? 0,
     );
   });
+
+  it("auto layout places v1 joins after every incoming branch", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "start",
+        title: "Start",
+        kind: "start",
+        outgoing: [{ id: "start-to-price", from: "start", to: "price" }],
+      },
+      {
+        id: "price",
+        title: "Price",
+        kind: "service",
+        outgoing: [{ id: "price-to-repeat", from: "price", to: "reprice" }],
+      },
+      {
+        id: "reprice",
+        title: "Reprice",
+        kind: "repeat",
+        outgoing: [
+          {
+            id: "reprice-again",
+            from: "reprice",
+            to: "price",
+            loopRole: "again",
+          },
+          { id: "reprice-exit", from: "reprice", to: "route" },
+          { id: "reprice-timeout", from: "reprice", to: "pricing-timeout" },
+        ],
+      },
+      {
+        id: "route",
+        title: "Route",
+        kind: "choose",
+        outgoing: [
+          { id: "route-to-auto", from: "route", to: "auto-approve" },
+          { id: "route-to-skip", from: "route", to: "skip-notify" },
+        ],
+      },
+      {
+        id: "auto-approve",
+        title: "Auto Approve",
+        kind: "task",
+        outgoing: [
+          { id: "auto-to-review", from: "auto-approve", to: "review-note" },
+        ],
+      },
+      {
+        id: "review-note",
+        title: "Review Note",
+        kind: "task",
+        outgoing: [{ id: "review-to-fork", from: "review-note", to: "fanout" }],
+      },
+      {
+        id: "fanout",
+        title: "Fanout",
+        kind: "fork",
+        outgoing: [
+          { id: "fanout-to-audit", from: "fanout", to: "audit-order" },
+          { id: "fanout-to-notify", from: "fanout", to: "optional-notify" },
+        ],
+      },
+      {
+        id: "audit-order",
+        title: "Audit Order",
+        kind: "task",
+        outgoing: [
+          { id: "audit-to-join", from: "audit-order", to: "review-join" },
+        ],
+      },
+      {
+        id: "optional-notify",
+        title: "Optional Notify",
+        kind: "choose",
+        outgoing: [
+          {
+            id: "notify-to-send",
+            from: "optional-notify",
+            to: "send-notification",
+          },
+          {
+            id: "notify-to-loyalty",
+            from: "optional-notify",
+            to: "loyalty-note",
+          },
+          {
+            id: "notify-to-join",
+            from: "optional-notify",
+            to: "review-join",
+          },
+        ],
+      },
+      {
+        id: "send-notification",
+        title: "Send Notification",
+        kind: "task",
+        outgoing: [
+          {
+            id: "send-to-join",
+            from: "send-notification",
+            to: "review-join",
+          },
+        ],
+      },
+      {
+        id: "loyalty-note",
+        title: "Loyalty Note",
+        kind: "task",
+        outgoing: [
+          { id: "loyalty-to-join", from: "loyalty-note", to: "review-join" },
+        ],
+      },
+      {
+        id: "review-join",
+        title: "Review Join",
+        kind: "join",
+        outgoing: [{ id: "join-to-done", from: "review-join", to: "done" }],
+      },
+      { id: "skip-notify", title: "Skip Notify", kind: "end" },
+      { id: "pricing-timeout", title: "Pricing Timeout", kind: "end" },
+      { id: "done", title: "Done", kind: "end" },
+    ];
+
+    const positions = autoLayout(blocks);
+
+    expect(positions.get("review-join")?.x).toBeGreaterThan(
+      positions.get("send-notification")?.x ?? 0,
+    );
+    expect(positions.get("review-join")?.x).toBeGreaterThan(
+      positions.get("loyalty-note")?.x ?? 0,
+    );
+    expect(positions.get("done")?.x).toBeGreaterThan(
+      positions.get("review-join")?.x ?? 0,
+    );
+  });
 });
 
 function annotationBoxesOverlap(
@@ -592,5 +800,70 @@ function annotationBoxesOverlap(
     a.annotationX + 192 > b.annotationX &&
     a.annotationY < b.annotationY + 72 &&
     a.annotationY + 72 > b.annotationY
+  );
+}
+
+function labelOverlapsNode(
+  edge: {
+    label?: string;
+    condition?: string;
+    default?: boolean;
+    labelX: number;
+    labelY: number;
+  },
+  node: { x: number; y: number; width: number; height: number },
+) {
+  const text = edge.label ?? edge.condition ?? (edge.default ? "default" : "");
+  const width = Math.min(320, Math.max(48, text.length * 7 + 16));
+  const box = {
+    x: edge.labelX - width / 2,
+    y: edge.labelY - 11,
+    width,
+    height: 22,
+  };
+  return (
+    box.x < node.x + node.width &&
+    box.x + box.width > node.x &&
+    box.y < node.y + node.height &&
+    box.y + box.height > node.y
+  );
+}
+
+function labelOverlapsAnnotation(
+  edge: {
+    label?: string;
+    condition?: string;
+    default?: boolean;
+    labelX: number;
+    labelY: number;
+  },
+  annotatedEdge: {
+    annotation?: string;
+    annotationX: number;
+    annotationY: number;
+  },
+) {
+  if (!annotatedEdge.annotation) {
+    return false;
+  }
+  const text = edge.label ?? edge.condition ?? (edge.default ? "default" : "");
+  const width = Math.min(320, Math.max(48, text.length * 7 + 16));
+  const box = {
+    x: edge.labelX - width / 2,
+    y: edge.labelY - 11,
+    width,
+    height: 22,
+  };
+  const annotation = {
+    x: annotatedEdge.annotationX,
+    y: annotatedEdge.annotationY,
+    width: 192,
+    height: 72,
+  };
+  return (
+    box.x < annotation.x + annotation.width &&
+    box.x + box.width > annotation.x &&
+    box.y < annotation.y + annotation.height &&
+    box.y + box.height > annotation.y
   );
 }

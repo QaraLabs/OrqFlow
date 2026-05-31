@@ -63,6 +63,11 @@ type MockApiState = {
   document: ModelerStateResponse;
   openedPaths: string[];
   openedContents: OpenWorkflowContentPayload[];
+  savedLayouts: Array<{
+    flow?: string;
+    sourceHash: string;
+    blocks: Array<{ blockId: string; x: number; y: number }>;
+  }>;
   savedDocuments: Array<{ sourceHash: string; document: OrqDocument }>;
 };
 
@@ -79,11 +84,34 @@ const mockApiState: MockApiState = {
   document: buildDocumentState(),
   openedPaths: [],
   openedContents: [],
+  savedLayouts: [],
   savedDocuments: [],
 };
 
 vi.mock("./flow-canvas", () => ({
-  FlowCanvas: () => <div data-testid="flow-canvas">flow canvas</div>,
+  FlowCanvas: ({
+    onMoveBlock,
+    onDropBlock,
+  }: {
+    onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
+    onDropBlock?: (kind: "task", position: { x: number; y: number }) => void;
+  }) => (
+    <div data-testid="flow-canvas">
+      flow canvas
+      <button
+        type="button"
+        onClick={() => onMoveBlock?.("start", { x: 320, y: 128 })}
+      >
+        Move start
+      </button>
+      <button
+        type="button"
+        onClick={() => onDropBlock?.("task", { x: 512, y: 384 })}
+      >
+        Drop task
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock("@/components/theme-toggle", () => ({
@@ -247,11 +275,27 @@ vi.mock("@/lib/api/modeler", () => ({
     },
   }),
   useSaveModelerLayoutMutation: (
-    options?: MutationOptions<ModelerStateResponse, unknown>,
+    options?: MutationOptions<
+      ModelerStateResponse,
+      {
+        flow?: string;
+        sourceHash: string;
+        blocks: Array<{ blockId: string; x: number; y: number }>;
+      }
+    >,
   ) => ({
     isPending: false,
-    mutate: () => {
-      options?.onSuccess?.(mockApiState.workflow, undefined);
+    mutate: (payload: {
+      flow?: string;
+      sourceHash: string;
+      blocks: Array<{ blockId: string; x: number; y: number }>;
+    }) => {
+      mockApiState.savedLayouts.push(payload);
+      mockApiState.document = {
+        ...mockApiState.document,
+        sourceHash: "hash_layout",
+      };
+      options?.onSuccess?.(mockApiState.document, payload);
     },
   }),
   useSaveModelerDocumentMutation: (
@@ -317,7 +361,9 @@ describe("ModelerPage document workbench", () => {
     await openRecentWorkflow(container);
     await clickButton(container, "Imports");
 
-    expect(findButton(container, "Save contract").disabled).toBe(true);
+    expect(findButton(container, "Save").disabled).toBe(true);
+    expect(container.textContent).not.toContain("Save contract");
+    expect(container.textContent).not.toContain("Save layout");
 
     const aliasInput = findInputByValue(container, "shared");
     const pathInput = findInputByValue(container, "./shared.orq");
@@ -325,9 +371,9 @@ describe("ModelerPage document workbench", () => {
     await setInputValue(pathInput, "./imports/shared-v2.orq");
 
     expect(container.textContent).toContain("Unsaved contract");
-    expect(findButton(container, "Save contract").disabled).toBe(false);
+    expect(findButton(container, "Save").disabled).toBe(false);
 
-    await clickButton(container, "Save contract");
+    await clickButton(container, "Save");
 
     expect(mockApiState.savedDocuments).toHaveLength(1);
     expect(mockApiState.savedDocuments[0].sourceHash).toBe("hash_a");
@@ -336,7 +382,60 @@ describe("ModelerPage document workbench", () => {
       path: "./imports/shared-v2.orq",
     });
     expect(container.textContent).toContain("Contract synced");
-    expect(findButton(container, "Save contract").disabled).toBe(true);
+    expect(findButton(container, "Save").disabled).toBe(true);
+  });
+
+  it("uses the single save button for layout-only edits", async () => {
+    await openRecentWorkflow(container);
+
+    await clickButton(container, "Move start");
+
+    expect(container.textContent).toContain("Unsaved contract");
+    expect(findButton(container, "Save").disabled).toBe(false);
+
+    await clickButton(container, "Save");
+
+    expect(mockApiState.savedDocuments).toHaveLength(0);
+    expect(mockApiState.savedLayouts).toHaveLength(1);
+    expect(mockApiState.savedLayouts[0]).toMatchObject({
+      flow: "orders",
+      sourceHash: "hash_a",
+    });
+    expect(mockApiState.savedLayouts[0].blocks).toContainEqual({
+      blockId: "start",
+      x: 320,
+      y: 128,
+    });
+    expect(container.textContent).toContain("Contract synced");
+  });
+
+  it("creates dropped blocks as contract edits so save persists them", async () => {
+    await openRecentWorkflow(container);
+
+    await clickButton(container, "Drop task");
+
+    expect(container.textContent).toContain("Task 1");
+    expect(container.textContent).toContain("Unsaved contract");
+
+    await clickButton(container, "Save");
+
+    expect(mockApiState.savedLayouts).toHaveLength(0);
+    expect(mockApiState.savedDocuments).toHaveLength(1);
+    expect(
+      mockApiState.savedDocuments[0].document.flows?.[0]?.steps,
+    ).toContainEqual(
+      expect.objectContaining({
+        name: "task_1",
+        kind: "task",
+      }),
+    );
+    expect(
+      mockApiState.savedDocuments[0].document.layouts?.[0]?.blocks,
+    ).toContainEqual({
+      blockId: "task-1",
+      x: 512,
+      y: 384,
+    });
   });
 
   it("tracks contract summary edits through save and resets the dirty badge", async () => {
@@ -350,7 +449,7 @@ describe("ModelerPage document workbench", () => {
 
     expect(container.textContent).toContain("Unsaved contract");
 
-    await clickButton(container, "Save contract");
+    await clickButton(container, "Save");
 
     expect(mockApiState.savedDocuments.at(-1)?.document).toMatchObject({
       syntax: "orq/v1",
@@ -439,6 +538,7 @@ function resetMockApiState() {
   mockApiState.document = buildDocumentState();
   mockApiState.openedPaths = [];
   mockApiState.openedContents = [];
+  mockApiState.savedLayouts = [];
   mockApiState.savedDocuments = [];
 }
 

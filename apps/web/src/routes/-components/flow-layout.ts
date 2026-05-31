@@ -22,6 +22,7 @@ export type RoutedEdge = {
   default?: boolean;
   annotation?: string;
   loopRole?: string;
+  delay?: string;
   labelX: number;
   labelY: number;
   annotationX: number;
@@ -46,10 +47,10 @@ const CARD_EXTRA_DETAIL_ROW_HEIGHT = 38;
 const CARD_BASE_DETAIL_ROWS = 3;
 const EVENT_SIZE = 78;
 const GATEWAY_SIZE = 88;
-const X_GAP = 520;
-const Y_GAP = 260;
+const X_GAP = 740;
+const Y_GAP = 420;
 const MIN_EDGE_GAP = 132;
-const MIN_TEXT_EDGE_GAP = 286;
+const MIN_TEXT_EDGE_GAP = 420;
 const NODE_PADDING = 38;
 const PORT_STUB = 36;
 const AUTO_LAYOUT_ORIGIN = { x: 130, y: 132 };
@@ -57,17 +58,23 @@ const HALF = 2;
 const LAYER_INCREMENT = 1;
 const COUNT_INCREMENT = 1;
 const LABEL_Y_OFFSET = 10;
-const ANNOTATION_FROM_SOURCE_X = 24;
-const ANNOTATION_FROM_MID_X = 18;
-const ANNOTATION_TARGET_PADDING = 210;
+const LABEL_BOX_MIN_WIDTH = 48;
+const LABEL_BOX_MAX_WIDTH = 320;
+const LABEL_BOX_HORIZONTAL_PADDING = 16;
+const LABEL_BOX_CHAR_WIDTH = 7;
+const LABEL_BOX_HEIGHT = 22;
+const LABEL_NODE_GAP = 12;
+const ANNOTATION_FROM_SOURCE_X = 76;
+const ANNOTATION_FROM_MID_X = 48;
+const ANNOTATION_TARGET_PADDING = 260;
 const LOOP_BACK_LANE_GAP = 72;
 const LOOP_BACK_LABEL_OFFSET = 10;
 const LOOP_BACK_ANNOTATION_WIDTH = 192;
 const LOOP_BACK_ANNOTATION_X_PADDING = 24;
 const LOOP_BACK_ANNOTATION_Y_OFFSET = 12;
-const GATEWAY_ANNOTATION_LANE_OFFSET = 12;
+const GATEWAY_ANNOTATION_LANE_OFFSET = 48;
 const ANNOTATION_Y_OFFSET = 24;
-const ANNOTATION_STACK_GAP = 8;
+const ANNOTATION_STACK_GAP = 96;
 const ANNOTATION_BOX_WIDTH = 192;
 const ANNOTATION_BOX_HEIGHT = 72;
 const ANNOTATION_COLLISION_GAP = 16;
@@ -129,20 +136,8 @@ export function autoLayout(blocks: WorkflowBlock[]) {
   const layerById = new Map<string, number>();
   const orderById = new Map<string, number>();
   const start = blocks.find((block) => block.id === "start") ?? blocks[0];
-  const queue: WorkflowBlock[] = [start];
-  layerById.set(start.id, 0);
+  assignAutoLayoutLayers(start, byId, layerById, 0, new Set([start.id]));
   orderById.set(start.id, 0);
-  for (const block of queue) {
-    const layer = layerById.get(block.id) ?? 0;
-    for (const outgoing of block.outgoing ?? []) {
-      const next = byId.get(outgoing.to);
-      if (!next || layerById.has(next.id)) {
-        continue;
-      }
-      layerById.set(next.id, layer + LAYER_INCREMENT);
-      queue.push(next);
-    }
-  }
   for (const block of blocks) {
     if (!layerById.has(block.id)) {
       layerById.set(block.id, layerById.size);
@@ -188,6 +183,33 @@ export function autoLayout(blocks: WorkflowBlock[]) {
     });
   }
   return positions;
+}
+
+function assignAutoLayoutLayers(
+  block: WorkflowBlock,
+  byId: Map<string, WorkflowBlock>,
+  layerById: Map<string, number>,
+  layer: number,
+  path: Set<string>,
+) {
+  const current = layerById.get(block.id);
+  if (current === undefined || layer > current) {
+    layerById.set(block.id, layer);
+  }
+
+  for (const outgoing of block.outgoing ?? []) {
+    const next = byId.get(outgoing.to);
+    if (!next || path.has(next.id) || isRepeatBackRole(outgoing.loopRole)) {
+      continue;
+    }
+    assignAutoLayoutLayers(
+      next,
+      byId,
+      layerById,
+      layer + LAYER_INCREMENT,
+      new Set([...path, next.id]),
+    );
+  }
 }
 
 function buildIncomingEdges(
@@ -317,6 +339,16 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
         outgoing.layout?.annotationX ??
         loopBackRoute?.annotationX ??
         annotationXForForwardEdge(source, target, sourcePoint, gap, midX);
+      const annotationY =
+        outgoing.layout?.annotationY ??
+        loopBackRoute?.annotationY ??
+        annotationYForForwardEdge(
+          source,
+          sourceHandle.side,
+          labelY,
+          outgoingIndex,
+          gatewayRoute?.annotationY,
+        );
       return [
         {
           id: edgeId,
@@ -329,14 +361,11 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
           default: outgoing.default,
           annotation: outgoing.annotation,
           loopRole: outgoing.loopRole,
+          delay: outgoing.delay,
           labelX: loopBackRoute?.labelX ?? gatewayRoute?.labelX ?? midX,
           labelY: loopBackRoute?.labelY ?? gatewayRoute?.labelY ?? labelY,
           annotationX,
-          annotationY:
-            outgoing.layout?.annotationY ??
-            loopBackRoute?.annotationY ??
-            gatewayRoute?.annotationY ??
-            labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP,
+          annotationY,
           defaultMarker: outgoing.default
             ? defaultMarker(sourcePoint)
             : undefined,
@@ -348,7 +377,91 @@ export function routeEdges(nodes: CanvasNode[]): RoutedEdge[] {
       ];
     });
   });
-  return avoidAnnotationOverlaps(edges);
+  return avoidLabelNodeOverlaps(avoidAnnotationOverlaps(edges), nodes);
+}
+
+function annotationYForForwardEdge(
+  source: CanvasNode,
+  sourceSide: PortSide,
+  labelY: number,
+  outgoingIndex: number,
+  gatewayAnnotationY?: number,
+) {
+  if (!isGateway(source.block.kind)) {
+    return labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP;
+  }
+  if (sourceSide === "top") {
+    return source.y - ANNOTATION_BOX_HEIGHT - ANNOTATION_COLLISION_GAP;
+  }
+  if (sourceSide === "bottom") {
+    return source.y + source.height + ANNOTATION_COLLISION_GAP;
+  }
+  if (sourceSide === "right") {
+    return (
+      source.y +
+      source.height +
+      ANNOTATION_COLLISION_GAP +
+      outgoingIndex * ANNOTATION_STACK_GAP
+    );
+  }
+  return (
+    gatewayAnnotationY ??
+    labelY + ANNOTATION_Y_OFFSET + outgoingIndex * ANNOTATION_STACK_GAP
+  );
+}
+
+function avoidLabelNodeOverlaps(edges: RoutedEdge[], nodes: CanvasNode[]) {
+  const labeled = edges.filter((edge) => labelText(edge));
+  const annotationBoxes = edges
+    .filter((edge) => edge.annotation)
+    .map((edge) => ({
+      x: edge.annotationX,
+      y: edge.annotationY,
+      width: ANNOTATION_BOX_WIDTH,
+      height: ANNOTATION_BOX_HEIGHT,
+    }));
+  const blockers = [...nodes, ...annotationBoxes];
+  for (const edge of labeled) {
+    for (const _ of blockers) {
+      const box = labelBox(edge);
+      const overlap = blockers.find((blocker) => rectsOverlapBox(box, blocker));
+      if (!overlap) {
+        break;
+      }
+      edge.labelY = overlap.y - LABEL_NODE_GAP - LABEL_BOX_HEIGHT / HALF;
+    }
+  }
+  return edges;
+}
+
+function labelText(edge: RoutedEdge) {
+  if (edge.label) {
+    return edge.label;
+  }
+  if (edge.condition) {
+    return edge.condition;
+  }
+  if (edge.default) {
+    return "default";
+  }
+  return edge.loopRole;
+}
+
+function labelBox(edge: RoutedEdge) {
+  const text = labelText(edge) ?? "";
+  const width = Math.min(
+    LABEL_BOX_MAX_WIDTH,
+    Math.max(
+      LABEL_BOX_MIN_WIDTH,
+      text.length * LABEL_BOX_CHAR_WIDTH + LABEL_BOX_HORIZONTAL_PADDING,
+    ),
+  );
+  return {
+    x: edge.labelX - width / HALF,
+    y: edge.labelY - LABEL_BOX_HEIGHT / HALF,
+    width,
+    height: LABEL_BOX_HEIGHT,
+  };
 }
 
 function avoidAnnotationOverlaps(edges: RoutedEdge[]) {
@@ -404,7 +517,10 @@ function loopBackEdgeRoute(
   target: CanvasNode,
   edge: NonNullable<WorkflowBlock["outgoing"]>[number],
 ) {
-  if (edge.loopRole !== "repeat" || centerOf(target).x > centerOf(source).x) {
+  if (
+    !isRepeatBackRole(edge.loopRole) ||
+    centerOf(target).x > centerOf(source).x
+  ) {
     return null;
   }
   const sourcePoint = portOnSide(source, "top", 0);
@@ -479,7 +595,9 @@ function isBackwardLoopRepeat(
   target: CanvasNode,
   edge: NonNullable<WorkflowBlock["outgoing"]>[number],
 ) {
-  return edge.loopRole === "repeat" && centerOf(target).x <= centerOf(source).x;
+  return (
+    isRepeatBackRole(edge.loopRole) && centerOf(target).x <= centerOf(source).x
+  );
 }
 
 function avoidNodeOverlaps(nodes: CanvasNode[]) {
@@ -625,6 +743,18 @@ function rectsOverlap(a: CanvasNode, b: CanvasNode, padding: number) {
   );
 }
 
+function rectsOverlapBox(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+) {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
 function applyHorizontalTextSpacing(nodes: CanvasNode[]) {
   const byId = new Map(nodes.map((node) => [node.block.id, node]));
   for (const _ of nodes) {
@@ -707,7 +837,10 @@ function sourceHandleFor(
   index: number,
   total: number,
 ): RoutedHandle {
-  if (edge.loopRole === "repeat" && centerOf(target).x <= centerOf(source).x) {
+  if (
+    isRepeatBackRole(edge.loopRole) &&
+    centerOf(target).x <= centerOf(source).x
+  ) {
     return { id: `source-${edgeId}`, side: "top", offset: 0 };
   }
   if (isGateway(source.block.kind)) {
@@ -740,7 +873,10 @@ function targetHandleFor(
   index: number,
   total: number,
 ): RoutedHandle {
-  if (edge.loopRole === "repeat" && centerOf(target).x <= centerOf(source).x) {
+  if (
+    isRepeatBackRole(edge.loopRole) &&
+    centerOf(target).x <= centerOf(source).x
+  ) {
     return { id: `target-${edgeId}`, side: "top", offset: 0 };
   }
   if (isGateway(target.block.kind)) {
@@ -939,6 +1075,10 @@ function isGateway(kind: string) {
 
 function isEvent(kind: string) {
   return isEventBlockKind(kind);
+}
+
+function isRepeatBackRole(role?: string) {
+  return role === "repeat" || role === "again";
 }
 
 export function snap(value: number) {

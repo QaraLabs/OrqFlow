@@ -1,10 +1,10 @@
 import {
   AlertTriangle,
+  Boxes,
   Home,
   Menu,
-  PanelRightClose,
+  PanelRight,
   PanelRightOpen,
-  PencilLine,
   RefreshCcw,
   Save,
   Sparkles,
@@ -18,6 +18,13 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import {
   useModelerDocumentQuery,
   useModelerHomeQuery,
@@ -77,13 +84,16 @@ export function ModelerPage() {
   const [editorError, setEditorError] = useState("");
   const [documentDraft, setDocumentDraft] = useState<OrqDocument | null>(null);
   const [documentBaseHash, setDocumentBaseHash] = useState("");
-  const [documentDirty, setDocumentDirty] = useState(false);
+  const [contractDirty, setContractDirty] = useState(false);
+  const [layoutDirty, setLayoutDirty] = useState(false);
   const [selectedImportIndex, setSelectedImportIndex] = useState(0);
   const [selectedFlowName, setSelectedFlowName] = useState("");
   const [selectedBlockId, setSelectedBlockId] = useState("");
   const [selectedEdgeId, setSelectedEdgeId] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [workbenchOpen, setWorkbenchOpen] = useState(true);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
+  const [mobileWorkbenchOpen, setMobileWorkbenchOpen] = useState(false);
   const [browserFileHandle, setBrowserFileHandle] =
     useState<BrowserFileHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -117,13 +127,18 @@ export function ModelerPage() {
       );
     },
   });
-  const save = useSaveModelerLayoutMutation({
+  const saveLayout = useSaveModelerLayoutMutation({
     onSuccess: (next) => {
       void persistBrowserManagedSource(next);
+      setDocumentDraft(next.document ?? null);
+      setDocumentBaseHash(next.sourceHash);
+      setContractDirty(false);
+      setLayoutDirty(false);
+      setEditorError("");
     },
     onError: (error) => {
       setEditorError(
-        error instanceof Error ? error.message : "failed to save layout",
+        error instanceof Error ? error.message : "failed to save workflow",
       );
     },
   });
@@ -132,7 +147,8 @@ export function ModelerPage() {
       void persistBrowserManagedSource(next);
       setDocumentDraft(next.document ?? null);
       setDocumentBaseHash(next.sourceHash);
-      setDocumentDirty(false);
+      setContractDirty(false);
+      setLayoutDirty(false);
       setEditorError("");
     },
     onError: (error) => {
@@ -141,6 +157,7 @@ export function ModelerPage() {
       );
     },
   });
+  const documentDirty = contractDirty || layoutDirty;
 
   const flowNames = useMemo(
     () => (documentDraft ? buildFlowNames(documentDraft) : []),
@@ -156,37 +173,51 @@ export function ModelerPage() {
     [activeFlowName, documentDraft],
   );
 
-  function replaceFlowBlocks(nextBlocks: typeof canvasBlocks) {
+  function replaceFlowBlocks(
+    nextBlocks: typeof canvasBlocks,
+    dirtyKind: "contract" | "layout",
+  ) {
     if (!documentDraft || !activeFlowName) {
       return;
     }
     setDocumentDraft(
       applyBlocksToDocumentFlow(documentDraft, activeFlowName, nextBlocks),
     );
-    setDocumentDirty(true);
-  }
-
-  function saveLayout() {
-    save.mutate({
-      flow: activeFlowName || state.data?.definition.name,
-      sourceHash: documentBaseHash,
-      blocks: canvasBlocks
-        .filter((block) => block.layout)
-        .map((block) => ({
-          blockId: block.id,
-          x: block.layout?.x ?? 0,
-          y: block.layout?.y ?? 0,
-        })),
-    });
+    if (dirtyKind === "contract") {
+      setContractDirty(true);
+    } else {
+      setLayoutDirty(true);
+    }
   }
 
   function persistDocument(next: OrqDocument) {
     setDocumentDraft(next);
-    setDocumentDirty(true);
+    setContractDirty(true);
   }
 
-  function saveDocumentDraft() {
+  function saveDraft() {
     if (!documentDraft) {
+      return;
+    }
+    if (contractDirty) {
+      saveDocument.mutate({
+        sourceHash: documentBaseHash,
+        document: documentDraft,
+      });
+      return;
+    }
+    if (layoutDirty) {
+      saveLayout.mutate({
+        flow: activeFlowName || state.data?.definition.name,
+        sourceHash: documentBaseHash,
+        blocks: canvasBlocks
+          .filter((block) => block.layout)
+          .map((block) => ({
+            blockId: block.id,
+            x: block.layout?.x ?? 0,
+            y: block.layout?.y ?? 0,
+          })),
+      });
       return;
     }
     saveDocument.mutate({
@@ -258,7 +289,8 @@ export function ModelerPage() {
     }
     setDocumentDraft(remoteDocument);
     setDocumentBaseHash(remoteState.sourceHash);
-    setDocumentDirty(false);
+    setContractDirty(false);
+    setLayoutDirty(false);
     setSelectedImportIndex((current) =>
       Math.min(current, Math.max((remoteDocument.imports?.length ?? 1) - 1, 0)),
     );
@@ -296,18 +328,21 @@ export function ModelerPage() {
     : undefined;
   const importDrafts = documentDraft?.imports ?? [];
   const editorGridClassName = cn(
-    "grid min-h-0 flex-1 gap-4 p-4",
+    "grid min-h-0 flex-1 gap-3 p-2 sm:p-3 lg:gap-4 lg:p-4",
     paletteOpen && workbenchOpen
       ? "lg:grid-cols-[18rem_minmax(0,1fr)_26rem]"
       : paletteOpen
-        ? "lg:grid-cols-[18rem_minmax(0,1fr)]"
+        ? "lg:grid-cols-[18rem_minmax(0,1fr)_3.5rem]"
         : workbenchOpen
-          ? "lg:grid-cols-[minmax(0,1fr)_26rem]"
-          : "lg:grid-cols-[minmax(0,1fr)]",
+          ? "lg:grid-cols-[3.5rem_minmax(0,1fr)_26rem]"
+          : "lg:grid-cols-[3.5rem_minmax(0,1fr)_3.5rem]",
   );
 
   function moveBlock(blockId: string, position: { x: number; y: number }) {
-    replaceFlowBlocks(updateBlockLayout(canvasBlocks, blockId, position));
+    replaceFlowBlocks(
+      updateBlockLayout(canvasBlocks, blockId, position),
+      "layout",
+    );
   }
 
   function applyAutoLayout() {
@@ -322,10 +357,14 @@ export function ModelerPage() {
             }
           : block;
       }),
+      "layout",
     );
   }
 
-  function addBlock(kind: PaletteBlockKind) {
+  function addBlock(
+    kind: PaletteBlockKind,
+    position?: { x: number; y: number },
+  ) {
     if (!documentDraft || !activeFlowName) {
       return;
     }
@@ -334,14 +373,18 @@ export function ModelerPage() {
       activeFlowName,
       kind,
       canvasBlocks,
+      position,
     );
-    replaceFlowBlocks([...canvasBlocks, nextBlock]);
+    replaceFlowBlocks([...canvasBlocks, nextBlock], "contract");
     setSelectedBlockId(nextBlock.id);
     setSelectedEdgeId("");
+    setInspectorTab("selection");
+    setMobilePaletteOpen(false);
+    setMobileWorkbenchOpen(false);
   }
 
   function connectBlocks(from: string, to: string) {
-    replaceFlowBlocks(connectFlowBlocks(canvasBlocks, from, to));
+    replaceFlowBlocks(connectFlowBlocks(canvasBlocks, from, to), "contract");
     setSelectedBlockId("");
   }
 
@@ -358,6 +401,7 @@ export function ModelerPage() {
     }
     replaceFlowBlocks(
       updateFlowEdgeDetails(canvasBlocks, selectedEdge.id, updates),
+      "contract",
     );
   }
 
@@ -369,7 +413,8 @@ export function ModelerPage() {
     if (nextDocument.data?.document) {
       setDocumentDraft(nextDocument.data.document);
       setDocumentBaseHash(nextDocument.data.sourceHash);
-      setDocumentDirty(false);
+      setContractDirty(false);
+      setLayoutDirty(false);
       setSelectedBlockId("");
       setSelectedEdgeId("");
       setEditorError("");
@@ -477,96 +522,107 @@ export function ModelerPage() {
   }
 
   return (
-    <main className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <header className="border-b border-border/70 bg-card/70 px-4 py-3 backdrop-blur">
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            size="icon"
-            variant={paletteOpen ? "secondary" : "outline"}
-            aria-label={
-              paletteOpen ? "Hide block selector" : "Show block selector"
-            }
-            title={paletteOpen ? "Hide block selector" : "Show block selector"}
-            onClick={() => setPaletteOpen((current) => !current)}
-          >
-            <Menu className="h-4 w-4" />
-          </Button>
+    <main className="flex h-[100dvh] flex-col overflow-hidden bg-background text-foreground">
+      <header className="shrink-0 border-b border-border/70 bg-background/95 px-3 py-2 backdrop-blur sm:px-4 sm:py-3">
+        <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:gap-3">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              OrqFlow Modeler
+            <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+              <span className="shrink-0">OrqFlow Modeler</span>
+              {activeFlowName ? (
+                <Badge
+                  variant="outline"
+                  className="max-w-full min-w-0 truncate"
+                >
+                  Flow: {activeFlowName}
+                </Badge>
+              ) : null}
             </div>
             <div className="truncate text-xs text-muted-foreground">
               {state.data?.workflowPath ?? "Loading workflow..."}
             </div>
           </div>
-          <Button size="sm" variant="secondary" onClick={() => setView("home")}>
-            <Home className="mr-2 h-4 w-4" />
-            Home
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={applyAutoLayout}
-            disabled={canvasBlocks.length === 0}
-          >
-            <Sparkles className="mr-2 h-4 w-4" />
-            Auto layout
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={saveLayout}
-            disabled={save.isPending || canvasBlocks.length === 0}
-          >
-            <Save className="mr-2 h-4 w-4" />
-            {save.isPending ? "Saving..." : "Save layout"}
-          </Button>
-          <Button
-            size="sm"
-            onClick={saveDocumentDraft}
-            disabled={
-              !documentDirty ||
-              saveDocument.isPending ||
-              !documentDraft ||
-              !documentState.data?.valid
-            }
-          >
-            <PencilLine className="mr-2 h-4 w-4" />
-            {saveDocument.isPending ? "Saving..." : "Save contract"}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            type="button"
-            onClick={() => setWorkbenchOpen((current) => !current)}
-            aria-label={workbenchOpen ? "Hide right panel" : "Show right panel"}
-            title={workbenchOpen ? "Hide right panel" : "Show right panel"}
-          >
-            {workbenchOpen ? (
-              <PanelRightClose className="mr-2 h-4 w-4" />
-            ) : (
-              <PanelRightOpen className="mr-2 h-4 w-4" />
-            )}
-            Inspector
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={state.isFetching || documentState.isFetching}
-            onClick={() => void reloadFromDisk()}
-          >
-            <RefreshCcw className="mr-2 h-4 w-4" />
-            Reload from disk
-          </Button>
-          <Separator orientation="vertical" className="hidden h-7 md:block" />
-          <Badge variant={documentDirty ? "outline" : "secondary"}>
-            {documentDirty ? "Unsaved contract" : "Contract synced"}
-          </Badge>
-          {activeFlowName ? (
-            <Badge variant="outline">Flow: {activeFlowName}</Badge>
-          ) : null}
-          <ThemeToggle />
+          <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-1 lg:overflow-visible lg:pb-0">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="shrink-0"
+              onClick={() => setView("home")}
+            >
+              <Home data-icon="inline-start" />
+              <span className="hidden sm:inline">Home</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="shrink-0 lg:hidden"
+              onClick={() => setMobilePaletteOpen(true)}
+            >
+              <Boxes data-icon="inline-start" />
+              Blocks
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="shrink-0 lg:hidden"
+              onClick={() => setMobileWorkbenchOpen(true)}
+            >
+              <PanelRight data-icon="inline-start" />
+              Inspector
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="shrink-0"
+              onClick={applyAutoLayout}
+              disabled={canvasBlocks.length === 0}
+            >
+              <Sparkles data-icon="inline-start" />
+              <span className="hidden sm:inline">Auto layout</span>
+              <span className="sm:hidden">Layout</span>
+            </Button>
+            <Button
+              size="sm"
+              variant={documentDirty ? "default" : "secondary"}
+              className="shrink-0"
+              onClick={saveDraft}
+              disabled={
+                !documentDirty ||
+                saveLayout.isPending ||
+                saveDocument.isPending ||
+                !documentDraft ||
+                !documentState.data?.valid
+              }
+            >
+              <Save data-icon="inline-start" />
+              {saveLayout.isPending || saveDocument.isPending
+                ? "Saving..."
+                : "Save"}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="shrink-0"
+              disabled={state.isFetching || documentState.isFetching}
+              onClick={() => void reloadFromDisk()}
+            >
+              <RefreshCcw data-icon="inline-start" />
+              <span className="hidden sm:inline">Reload from disk</span>
+              <span className="sm:hidden">Reload</span>
+            </Button>
+            <Separator orientation="vertical" className="hidden h-7 lg:block" />
+            <Badge
+              variant={documentDirty ? "default" : "secondary"}
+              className={cn(
+                "shrink-0",
+                documentDirty && "shadow-sm ring-2 ring-primary/20",
+              )}
+            >
+              {documentDirty ? "Unsaved contract" : "Contract synced"}
+            </Badge>
+            <ThemeToggle />
+          </div>
         </div>
         {editorError || !documentState.data?.valid ? (
           <Alert variant="destructive" className="mt-3 max-w-4xl shadow-sm">
@@ -581,17 +637,32 @@ export function ModelerPage() {
 
       <div className={editorGridClassName}>
         {paletteOpen ? (
-          <aside className="min-h-0">
+          <aside className="hidden min-h-0 lg:block">
             <ModelerPalette
               flowNames={flowNames}
               selectedFlowName={activeFlowName}
               onSelectFlow={setSelectedFlowName}
               onAddBlock={addBlock}
+              onTogglePalette={() => setPaletteOpen(false)}
             />
           </aside>
-        ) : null}
+        ) : (
+          <aside className="hidden min-h-0 lg:block">
+            <Button
+              type="button"
+              size="icon"
+              variant="secondary"
+              className="size-10"
+              aria-label="Show block selector"
+              title="Show block selector"
+              onClick={() => setPaletteOpen(true)}
+            >
+              <Menu />
+            </Button>
+          </aside>
+        )}
 
-        <section className="relative min-h-0 overflow-hidden rounded-2xl border border-border/70 bg-card/30">
+        <section className="relative min-h-0 overflow-hidden rounded-lg border border-border/70 bg-card/30">
           <FlowCanvas
             blocks={canvasBlocks}
             mode="modeler"
@@ -610,11 +681,12 @@ export function ModelerPage() {
             onConnect={(connection) =>
               connectBlocks(connection.from, connection.to)
             }
+            onDropBlock={addBlock}
           />
         </section>
 
         {workbenchOpen ? (
-          <aside className="min-h-0">
+          <aside className="hidden min-h-0 lg:block">
             <ModelerWorkbench
               tab={inspectorTab}
               imports={importDrafts}
@@ -636,13 +708,85 @@ export function ModelerPage() {
               onSelectFlow={setSelectedFlowName}
               onDocumentChange={(next) => {
                 setDocumentDraft(next);
-                setDocumentDirty(true);
+                setContractDirty(true);
               }}
               onChangeEdge={changeEdge}
+              onToggleWorkbench={() => setWorkbenchOpen(false)}
             />
           </aside>
-        ) : null}
+        ) : (
+          <aside className="hidden min-h-0 justify-end lg:flex">
+            <Button
+              type="button"
+              size="icon"
+              variant="secondary"
+              className="size-10"
+              aria-label="Show right panel"
+              title="Show right panel"
+              onClick={() => setWorkbenchOpen(true)}
+            >
+              <PanelRightOpen />
+            </Button>
+          </aside>
+        )}
       </div>
+      <Sheet open={mobilePaletteOpen} onOpenChange={setMobilePaletteOpen}>
+        <SheetContent side="bottom" className="h-[82dvh] gap-0 p-0 lg:hidden">
+          <SheetHeader className="border-b border-border px-4 py-3">
+            <SheetTitle>Blocks</SheetTitle>
+            <SheetDescription>
+              Select a block or drag it onto the canvas.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 p-3">
+            <ModelerPalette
+              flowNames={flowNames}
+              selectedFlowName={activeFlowName}
+              onSelectFlow={setSelectedFlowName}
+              onAddBlock={addBlock}
+              onTogglePalette={() => setMobilePaletteOpen(false)}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+      <Sheet open={mobileWorkbenchOpen} onOpenChange={setMobileWorkbenchOpen}>
+        <SheetContent side="bottom" className="h-[82dvh] gap-0 p-0 lg:hidden">
+          <SheetHeader className="border-b border-border px-4 py-3">
+            <SheetTitle>Inspector</SheetTitle>
+            <SheetDescription>
+              Edit selection, imports, and contract metadata.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 p-3">
+            <ModelerWorkbench
+              tab={inspectorTab}
+              imports={importDrafts}
+              importStates={documentState.data?.imports ?? []}
+              document={documentDraft}
+              selectedImportIndex={selectedImportIndex}
+              selectedFlowName={activeFlowName}
+              previewFlowName={documentState.data?.definition.name ?? ""}
+              selectedBlock={selectedBlock}
+              selectedEdge={selectedEdge}
+              selectedEdgeSource={selectedEdgeSource}
+              selectedEdgeTarget={selectedEdgeTarget}
+              onTabChange={setInspectorTab}
+              onSelectImport={setSelectedImportIndex}
+              onAddImport={addImport}
+              onRemoveImport={removeImport}
+              onOpenImport={openImportedWorkflow}
+              onUpdateImport={updateImport}
+              onSelectFlow={setSelectedFlowName}
+              onDocumentChange={(next) => {
+                setDocumentDraft(next);
+                setContractDirty(true);
+              }}
+              onChangeEdge={changeEdge}
+              onToggleWorkbench={() => setMobileWorkbenchOpen(false)}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
     </main>
   );
 }

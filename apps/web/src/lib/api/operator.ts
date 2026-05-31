@@ -107,7 +107,8 @@ type WorkflowEdgeResponse = {
   condition?: string;
   default?: boolean;
   annotation?: string;
-  loopRole?: "repeat" | "exit";
+  loopRole?: "again" | "repeat" | "exit" | "wait" | "time" | "join";
+  delay?: string;
   layout?: {
     annotationX?: number;
     annotationY?: number;

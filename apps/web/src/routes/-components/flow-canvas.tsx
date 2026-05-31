@@ -9,7 +9,7 @@ import type {
   ReactFlowInstance,
   Viewport,
 } from "@xyflow/react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, DragEvent } from "react";
 
 import {
   Background,
@@ -35,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { RoutedHandle } from "./flow-layout";
+import type { PaletteBlockKind } from "./modeler-flow-graph";
 import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
 import type { WorkflowBlock } from "./types";
 
@@ -46,6 +47,11 @@ import {
   isGatewayBlockKind,
 } from "./block-metadata";
 import { layoutBlocks, routeEdges, snap } from "./flow-layout";
+import {
+  clearModelerBlockDrag,
+  currentModelerBlockDrag,
+  MODELER_BLOCK_DRAG_MIME,
+} from "./modeler-flow-graph";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 1.7;
@@ -92,6 +98,7 @@ type WorkflowEdgeData = {
   default?: boolean;
   annotation?: string;
   loopRole?: string;
+  delay?: string;
   path: string;
   labelX: number;
   labelY: number;
@@ -137,6 +144,10 @@ export function FlowCanvas(props: {
   onBeginBlockMove?: () => void;
   onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
   onConnect?: (connection: { from: string; to: string }) => void;
+  onDropBlock?: (
+    kind: PaletteBlockKind,
+    position: { x: number; y: number },
+  ) => void;
 }) {
   const mode = props.mode ?? "readonly";
   const [zoom, setZoom] = useState(1);
@@ -216,12 +227,17 @@ export function FlowCanvas(props: {
         position: { x, y },
         data: {
           block,
-          sourceHandles:
-            handlesByNode.get(block.id)?.sourceHandles ??
+          sourceHandles: mergeNodeHandles(
+            handlesByNode.get(block.id)?.sourceHandles,
             defaultSourceHandles(block, mode),
+          ),
           targetHandles:
-            handlesByNode.get(block.id)?.targetHandles ??
-            defaultTargetHandles(block, mode),
+            block.id === "start"
+              ? []
+              : mergeNodeHandles(
+                  handlesByNode.get(block.id)?.targetHandles,
+                  defaultTargetHandles(block, mode),
+                ),
           tokens: tokensByBlock.get(block.id) ?? [],
           mode,
           now: props.now,
@@ -252,6 +268,7 @@ export function FlowCanvas(props: {
             default: edge.default,
             annotation: edge.annotation,
             loopRole: edge.loopRole,
+            delay: edge.delay,
             path: edge.path,
             labelX: edge.labelX,
             labelY: edge.labelY,
@@ -357,6 +374,43 @@ export function FlowCanvas(props: {
     props.onMoveBlock?.(blockId, snapped);
   }
 
+  function draggedBlockKind(event: DragEvent) {
+    const kind =
+      event.dataTransfer.getData(MODELER_BLOCK_DRAG_MIME) ||
+      event.dataTransfer.getData("text/plain") ||
+      currentModelerBlockDrag() ||
+      "";
+    return isPaletteBlockKind(kind) ? kind : null;
+  }
+
+  function dropBlock(event: DragEvent) {
+    if (mode !== "modeler" || !instance || !props.onDropBlock) {
+      return;
+    }
+    const kind = draggedBlockKind(event);
+    if (!kind) {
+      return;
+    }
+    event.preventDefault();
+    const position = instance.screenToFlowPosition({
+      x: event.clientX,
+      y: event.clientY,
+    });
+    props.onDropBlock(kind, {
+      x: snap(position.x),
+      y: snap(position.y),
+    });
+    clearModelerBlockDrag();
+  }
+
+  function allowBlockDrop(event: DragEvent) {
+    if (mode !== "modeler" || !draggedBlockKind(event)) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
   useEffect(() => {
     setDragPositions({});
   }, [baseCanvasNodes]);
@@ -452,6 +506,8 @@ export function FlowCanvas(props: {
             to: connection.target,
           });
         }}
+        onDragOver={allowBlockDrop}
+        onDrop={dropBlock}
       >
         <Background
           gap={44}
@@ -483,6 +539,27 @@ export function FlowCanvas(props: {
       </ReactFlow>
     </section>
   );
+}
+
+function isPaletteBlockKind(kind: string): kind is PaletteBlockKind {
+  return (
+    kind === "service" ||
+    kind === "task" ||
+    kind === "wait" ||
+    kind === "choose" ||
+    kind === "fork" ||
+    kind === "join" ||
+    kind === "race" ||
+    kind === "repeat" ||
+    kind === "end"
+  );
+}
+
+export function mergeNodeHandles(
+  routedHandles: RoutedHandle[] | undefined,
+  defaultHandles: RoutedHandle[],
+) {
+  return routedHandles?.length ? routedHandles : defaultHandles;
 }
 
 const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
@@ -690,7 +767,7 @@ function EdgeLabels(props: {
   selected: boolean;
 }) {
   const routeLabel = props.data.loopRole
-    ? `${props.data.loopRole === "repeat" ? "Repeat" : "Exit"} route`
+    ? `${routeRoleLabel(props.data.loopRole)} route`
     : props.data.default
       ? "Default route"
       : "Condition";
@@ -770,6 +847,25 @@ function EdgeLabels(props: {
       ) : null}
     </EdgeLabelRenderer>
   );
+}
+
+function routeRoleLabel(role: string) {
+  switch (role) {
+    case "again":
+      return "Again";
+    case "repeat":
+      return "Repeat";
+    case "exit":
+      return "Exit";
+    case "wait":
+      return "Wait";
+    case "time":
+      return "Time";
+    case "join":
+      return "Join";
+    default:
+      return role;
+  }
 }
 
 function stableFlowTypes(): FlowTypesRegistry {

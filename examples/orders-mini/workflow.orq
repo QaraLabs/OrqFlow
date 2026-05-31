@@ -205,20 +205,21 @@ flow CreateOrderFlow {
 // Local UI layout. The modeler rewrites only coordinates in this block.
 layout CreateOrderFlow {
   block start at 132,132
-  block validate-v2 at 660,132
-  block price at 1188,132
-  block reprice-loop at 1738,132
-  block route-order at 2244,132
-  block approval-timer at 2772,-132
-  block approval-v2 at 3300,0
-  block auto-approve at 2772,242
-  block skip-notify at 2772,506
-  block review-note at 3828,264
-  block post-review-fanout at 4378,132
-  block audit-order at 4906,0
-  block optional-notify at 4906,506
-  block send-notification at 5412,242
-  block loyalty-note at 5412,616
-  block review-join at 5962,264
-  block done at 5962,-264
+  block validate-v2 at 880,132
+  block price at 1606,132
+  block reprice-loop at 2354,132
+  block route-order at 3080,-88
+  block approval-timer at 3828,-286
+  block approval-v2 at 4576,132
+  block auto-approve at 3828,242
+  block skip-notify at 3828,550
+  block review-note at 5302,132
+  block post-review-fanout at 6050,132
+  block audit-order at 6798,-88
+  block optional-notify at 6798,594
+  block send-notification at 7524,264
+  block loyalty-note at 7524,594
+  block review-join at 8272,132
+  block done at 9020,132
+  block pricing-timeout at 3080,660
 }

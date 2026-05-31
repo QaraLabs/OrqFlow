@@ -36,12 +36,12 @@ export function ModelerHome(props: {
   onOpenPath: (path: string) => void;
 }) {
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-6 px-5 py-6">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-5">
+    <main className="min-h-[100dvh] bg-background text-foreground">
+      <div className="mx-auto flex min-h-[100dvh] w-full max-w-5xl flex-col gap-5 px-3 py-4 sm:gap-6 sm:px-5 sm:py-6">
+        <header className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:pb-5">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-card">
-              <GitBranch className="h-5 w-5 text-primary" />
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-md border border-border bg-card">
+              <GitBranch />
             </div>
             <div className="min-w-0">
               <h1 className="text-xl font-semibold tracking-tight">
@@ -56,10 +56,11 @@ export function ModelerHome(props: {
           <div className="flex items-center gap-2">
             <Button
               type="button"
+              className="flex-1 sm:flex-none"
               onClick={props.onOpenBrowserFile}
               disabled={props.opening}
             >
-              <FolderOpen className="mr-2 h-4 w-4" />
+              <FolderOpen data-icon="inline-start" />
               {props.opening ? "Opening..." : "Open"}
             </Button>
             <input
@@ -88,7 +89,7 @@ export function ModelerHome(props: {
         ) : null}
 
         <section className="grid gap-3">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
             <h2 className="text-sm font-semibold tracking-[0.18em] text-muted-foreground uppercase">
               Recent workflows
             </h2>
@@ -108,10 +109,10 @@ export function ModelerHome(props: {
                   key={workflow.path}
                   className="rounded-md border-border bg-card p-3 text-card-foreground"
                 >
-                  <div className="flex min-w-0 items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
-                        <FileCode2 className="h-4 w-4 text-primary" />
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
+                        <FileCode2 />
                       </div>
                       <div className="min-w-0">
                         <div className="truncate text-sm font-semibold">
@@ -121,7 +122,7 @@ export function ModelerHome(props: {
                           {workflow.directory}
                         </div>
                         <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                          <Clock3 className="h-3 w-3" />
+                          <Clock3 />
                           {formatRecentTime(workflow.openedAt)}
                           {!workflow.exists ? (
                             <Badge variant="outline">missing</Badge>
@@ -133,10 +134,11 @@ export function ModelerHome(props: {
                       type="button"
                       size="sm"
                       variant="secondary"
+                      className="w-full sm:w-auto"
                       disabled={!workflow.exists || props.opening}
                       onClick={() => props.onOpenPath(workflow.path)}
                     >
-                      <ArrowRight className="mr-2 h-4 w-4" />
+                      <ArrowRight data-icon="inline-start" />
                       Open
                     </Button>
                   </div>
@@ -168,10 +170,11 @@ export function ModelerHome(props: {
             <Button
               type="button"
               variant="secondary"
+              className="w-full sm:w-auto"
               disabled={props.opening || !props.manualPath.trim()}
               onClick={() => props.onOpenPath(props.manualPath)}
             >
-              <FileCode2 className="mr-2 h-4 w-4" />
+              <FileCode2 data-icon="inline-start" />
               Open path
             </Button>
           </div>
