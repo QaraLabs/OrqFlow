@@ -17,9 +17,10 @@ tasks:
       - task --list
 
   setup:
-    desc: Install JS workspace dependencies and available editor extensions
+    desc: Install JS dependencies, build editor LSP, and install editor extensions
     cmds:
       - pnpm install
+      - task: _build-orqlsp
       - bash scripts/install-editor-extensions.sh
 
   # Generation and build
