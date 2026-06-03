@@ -33,6 +33,12 @@
 - Go and generation rules live in [docs/agents/go-and-generation.md](docs/agents/go-and-generation.md).
 - Final `.orq` v1 DSL rules live in [docs/agents/orq-v1-dsl.md](docs/agents/orq-v1-dsl.md). Treat `start`, `call`, `task`, `wait`, `choose`, `fork`, `join`, `race`, `repeat`, and `end` as the primary flow syntax in docs and examples.
 
+## Frontend Rules
+- Prefer local shadcn primitives and slot composition (`CardHeader`, `CardContent`, `TabsList`, `TabsTrigger`, `Alert`, `Badge`) over custom styled `div`/button chrome.
+- Use `className` mostly for layout and sizing; do not override primitive colors, borders, shadows, or typography unless the app pattern requires it.
+- Use local field primitives for labeled inputs instead of raw label/div layout; keep validation on the control with `aria-invalid`.
+- Keep route components thin: move bulky headers, panels, and state/action clusters into route-local components or hooks.
+
 ## Generated And Local Files
 - Generated files are committed. If changing `.orq` parsing/validation/generation, SQL queries, migrations, or `examples/orders-mini/workflow.orq`, run `task generate` before build/test commands and include regenerated output.
 - The committed workflow source is `examples/orders-mini/workflow.orq`; `.env` and `.orqflow/` are ignored local runtime state created by `task init` or example runs.

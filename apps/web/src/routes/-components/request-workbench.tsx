@@ -1,7 +1,8 @@
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import type { RequestCounts, RequestTab } from "./operator-state";
 import type { Request } from "./types";
@@ -120,7 +121,7 @@ export function RequestWorkbench(props: {
 
   return (
     <Card
-      className="mx-3 mb-3 overflow-hidden rounded-lg border-border bg-card/95 text-card-foreground shadow-lg shadow-background/10 backdrop-blur"
+      className="mx-3 mb-3 gap-0 overflow-hidden py-0"
       style={{ height: `${height}px` }}
     >
       <div className="flex h-full flex-col">
@@ -132,49 +133,44 @@ export function RequestWorkbench(props: {
         >
           <span className="absolute inset-x-0 top-1/2 mx-auto h-1 w-16 -translate-y-1/2 rounded-full bg-border transition-colors group-hover:bg-muted-foreground" />
         </button>
-        <div className="border-b border-border px-5 py-4">
+        <CardHeader className="border-b px-5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
-              <h1 className="text-lg font-semibold tracking-tight text-pretty">
+              <CardTitle className="text-lg tracking-tight text-pretty">
                 Process Instances
-              </h1>
+              </CardTitle>
               <p className="mt-1 text-sm text-muted-foreground">
                 Inspect live tokens, incidents, and completed request history.
               </p>
             </div>
-            <div className="flex rounded-xl border border-border bg-muted/60 p-1">
-              {tabs.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={props.activeTab === tab.id}
-                  className={cn(
-                    "rounded-lg px-3 py-2 text-sm font-medium transition-colors hover:bg-background hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                    props.activeTab === tab.id
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground",
-                  )}
-                  onClick={() => props.onChangeTab(tab.id)}
-                >
-                  {tab.label}
-                  <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
-                    {props.counts[tab.id]}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <Tabs
+              value={props.activeTab}
+              onValueChange={(value) => props.onChangeTab(value as RequestTab)}
+            >
+              <TabsList>
+                {tabs.map((tab) => (
+                  <TabsTrigger key={tab.id} value={tab.id} className="gap-2">
+                    {tab.label}
+                    <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
+                      {props.counts[tab.id]}
+                    </span>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="secondary" onClick={props.onHide}>
                 Hide
               </Button>
             </div>
           </div>
-        </div>
+        </CardHeader>
 
-        <div className="grid gap-3 border-b border-border bg-muted/25 px-5 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-          <label className="min-w-0 space-y-1.5 text-xs font-medium text-muted-foreground">
-            Request Search
+        <CardContent className="grid gap-3 border-b bg-muted/25 px-5 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+          <Field>
+            <FieldLabel htmlFor="request-search">Request Search</FieldLabel>
             <Input
+              id="request-search"
               name="request-search"
               autoComplete="off"
               aria-label="Filter by request id, customer, or status"
@@ -184,10 +180,11 @@ export function RequestWorkbench(props: {
                 props.onChangeRequestFilter(event.target.value)
               }
             />
-          </label>
-          <label className="min-w-0 space-y-1.5 text-xs font-medium text-muted-foreground">
-            Execution Search
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="execution-search">Execution Search</FieldLabel>
             <Input
+              id="execution-search"
               name="execution-search"
               autoComplete="off"
               aria-label="Filter by execution id or current step"
@@ -197,13 +194,13 @@ export function RequestWorkbench(props: {
                 props.onChangeExecutionFilter(event.target.value)
               }
             />
-          </label>
+          </Field>
           <div className="flex items-end justify-end text-sm font-medium text-muted-foreground">
             <span className="rounded-full border border-border bg-background px-3 py-2 font-mono tabular-nums">
               {props.total} rows
             </span>
           </div>
-        </div>
+        </CardContent>
 
         <RequestTable
           requests={props.requests}

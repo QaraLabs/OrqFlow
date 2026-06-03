@@ -13,7 +13,14 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
 export function ModelerHome(props: {
@@ -99,28 +106,27 @@ export function ModelerHome(props: {
           </div>
 
           {props.loading ? (
-            <Card className="rounded-md border-border p-4 text-sm text-muted-foreground">
-              Loading recent workflows...
+            <Card>
+              <CardContent className="text-sm text-muted-foreground">
+                Loading recent workflows...
+              </CardContent>
             </Card>
           ) : props.recent.length > 0 ? (
             <div className="grid gap-2">
               {props.recent.map((workflow) => (
-                <Card
-                  key={workflow.path}
-                  className="rounded-md border-border bg-card p-3 text-card-foreground"
-                >
-                  <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <Card key={workflow.path} className="gap-3 py-3">
+                  <CardHeader className="min-w-0 gap-3 px-3 sm:flex sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex min-w-0 items-center gap-3">
                       <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
                         <FileCode2 />
                       </div>
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold">
+                        <CardTitle className="truncate text-sm">
                           {workflow.name}
-                        </div>
-                        <div className="truncate text-xs text-muted-foreground">
+                        </CardTitle>
+                        <CardDescription className="truncate text-xs">
                           {workflow.directory}
-                        </div>
+                        </CardDescription>
                         <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
                           <Clock3 />
                           {formatRecentTime(workflow.openedAt)}
@@ -130,24 +136,28 @@ export function ModelerHome(props: {
                         </div>
                       </div>
                     </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      className="w-full sm:w-auto"
-                      disabled={!workflow.exists || props.opening}
-                      onClick={() => props.onOpenPath(workflow.path)}
-                    >
-                      <ArrowRight data-icon="inline-start" />
-                      Open
-                    </Button>
-                  </div>
+                    <CardAction className="self-auto justify-self-auto">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="w-full sm:w-auto"
+                        disabled={!workflow.exists || props.opening}
+                        onClick={() => props.onOpenPath(workflow.path)}
+                      >
+                        <ArrowRight data-icon="inline-start" />
+                        Open
+                      </Button>
+                    </CardAction>
+                  </CardHeader>
                 </Card>
               ))}
             </div>
           ) : (
-            <Card className="rounded-md border-border p-4 text-sm text-muted-foreground">
-              No workflows opened yet.
+            <Card>
+              <CardContent className="text-sm text-muted-foreground">
+                No workflows opened yet.
+              </CardContent>
             </Card>
           )}
         </section>

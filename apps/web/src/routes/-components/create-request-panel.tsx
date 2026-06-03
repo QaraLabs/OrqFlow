@@ -2,6 +2,7 @@ import { CheckCircle2, Plus, Shuffle } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 
 import type { PayloadValidation } from "./create-request-payload";
@@ -42,9 +43,10 @@ export function CreateRequestPanel(props: {
               </Button>
             </div>
           </div>
-          <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-            Payload
+          <Field>
+            <FieldLabel htmlFor="new-request-payload">Payload</FieldLabel>
             <Textarea
+              id="new-request-payload"
               aria-invalid={!props.validation.valid}
               className="min-h-[22rem] w-full min-w-0 resize-y overflow-auto font-mono text-xs leading-5 break-all whitespace-pre-wrap"
               wrap="soft"
@@ -52,7 +54,7 @@ export function CreateRequestPanel(props: {
               value={props.body}
               onChange={(event) => props.onChangeBody(event.target.value)}
             />
-          </label>
+          </Field>
           {props.error ? (
             <Alert variant="destructive">
               <AlertTitle>Invalid payload</AlertTitle>
@@ -60,10 +62,13 @@ export function CreateRequestPanel(props: {
             </Alert>
           ) : null}
           {!props.error && props.validation.valid ? (
-            <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">
-              <CheckCircle2 className="h-4 w-4" />
-              Payload matches the entry schema.
-            </div>
+            <Alert>
+              <CheckCircle2 />
+              <AlertTitle>Payload is valid</AlertTitle>
+              <AlertDescription>
+                Payload matches the entry schema.
+              </AlertDescription>
+            </Alert>
           ) : null}
           {!props.error && !props.validation.valid ? (
             <Alert variant="destructive">

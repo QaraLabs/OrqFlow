@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -336,26 +337,7 @@ export function Empty(props: { text: string }) {
 export function RequestStateBadge(props: { request: Request }) {
   const incident = isIncidentRequest(props.request);
   const terminal = isTerminalRequest(props.request);
-  const dot = incident
-    ? "bg-destructive"
-    : terminal
-      ? "bg-emerald-500"
-      : "bg-primary";
   const label = incident ? "Incident" : terminal ? "Finished" : "Active";
-  const tone = incident
-    ? "border-destructive/30 bg-destructive/10 text-destructive"
-    : terminal
-      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-      : "border-primary/30 bg-primary/10 text-primary";
-  return (
-    <div
-      className={cn(
-        "inline-flex items-center gap-2 rounded-full border px-2.5 py-1.5 text-xs font-medium",
-        tone,
-      )}
-    >
-      <span className={cn("h-2.5 w-2.5 rounded-full", dot)} />
-      {label}
-    </div>
-  );
+  const variant = incident ? "destructive" : terminal ? "secondary" : "default";
+  return <Badge variant={variant}>{label}</Badge>;
 }

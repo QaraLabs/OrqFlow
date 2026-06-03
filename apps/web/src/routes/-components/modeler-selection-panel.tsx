@@ -1,6 +1,7 @@
 import { GitBranch, MessageSquareText, Route, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -59,11 +60,11 @@ export function ModelerSelectionPanel(props: {
               Route
             </div>
             {sourceKind === "loop_gateway" || sourceKind === "repeat" ? (
-              <label className="space-y-1 text-xs text-muted-foreground">
-                <span className="flex items-center gap-2 font-medium text-foreground">
+              <Field>
+                <FieldLabel className="flex items-center gap-2 text-foreground">
                   <GitBranch className="h-3.5 w-3.5" />
                   Loop role
-                </span>
+                </FieldLabel>
                 <Select
                   value={
                     props.selectedEdge.loopRole ??
@@ -87,11 +88,17 @@ export function ModelerSelectionPanel(props: {
                     <SelectItem value="exit">exit</SelectItem>
                   </SelectContent>
                 </Select>
-              </label>
+              </Field>
             ) : null}
-            <label className="space-y-1 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">Condition</span>
+            <Field>
+              <FieldLabel
+                htmlFor="selected-edge-condition"
+                className="text-foreground"
+              >
+                Condition
+              </FieldLabel>
               <Input
+                id="selected-edge-condition"
                 value={props.selectedEdge.condition ?? ""}
                 placeholder={
                   defaultCapable ? "items != null" : "Optional route condition"
@@ -100,7 +107,7 @@ export function ModelerSelectionPanel(props: {
                   props.onChangeEdge({ condition: event.target.value })
                 }
               />
-            </label>
+            </Field>
             {defaultCapable ? (
               <label className="flex items-center gap-2 text-sm text-foreground">
                 <input

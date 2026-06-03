@@ -523,117 +523,23 @@ export function ModelerPage() {
 
   return (
     <main className="flex h-[100dvh] flex-col overflow-hidden bg-background text-foreground">
-      <header className="shrink-0 border-b border-border/70 bg-background/95 px-3 py-2 backdrop-blur sm:px-4 sm:py-3">
-        <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-              <span className="shrink-0">OrqFlow Modeler</span>
-              {activeFlowName ? (
-                <Badge
-                  variant="outline"
-                  className="max-w-full min-w-0 truncate"
-                >
-                  Flow: {activeFlowName}
-                </Badge>
-              ) : null}
-            </div>
-            <div className="truncate text-xs text-muted-foreground">
-              {state.data?.workflowPath ?? "Loading workflow..."}
-            </div>
-          </div>
-          <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-1 lg:overflow-visible lg:pb-0">
-            <Button
-              size="sm"
-              variant="secondary"
-              className="shrink-0"
-              onClick={() => setView("home")}
-            >
-              <Home data-icon="inline-start" />
-              <span className="hidden sm:inline">Home</span>
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="shrink-0 lg:hidden"
-              onClick={() => setMobilePaletteOpen(true)}
-            >
-              <Boxes data-icon="inline-start" />
-              Blocks
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="shrink-0 lg:hidden"
-              onClick={() => setMobileWorkbenchOpen(true)}
-            >
-              <PanelRight data-icon="inline-start" />
-              Inspector
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="shrink-0"
-              onClick={applyAutoLayout}
-              disabled={canvasBlocks.length === 0}
-            >
-              <Sparkles data-icon="inline-start" />
-              <span className="hidden sm:inline">Auto layout</span>
-              <span className="sm:hidden">Layout</span>
-            </Button>
-            <Button
-              size="sm"
-              variant={documentDirty ? "default" : "secondary"}
-              className="shrink-0"
-              onClick={saveDraft}
-              disabled={
-                !documentDirty ||
-                saveLayout.isPending ||
-                saveDocument.isPending ||
-                !documentDraft ||
-                !documentState.data?.valid
-              }
-            >
-              <Save data-icon="inline-start" />
-              {saveLayout.isPending || saveDocument.isPending
-                ? "Saving..."
-                : "Save"}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="shrink-0"
-              disabled={state.isFetching || documentState.isFetching}
-              onClick={() => void reloadFromDisk()}
-            >
-              <RefreshCcw data-icon="inline-start" />
-              <span className="hidden sm:inline">Reload from disk</span>
-              <span className="sm:hidden">Reload</span>
-            </Button>
-            <Separator orientation="vertical" className="hidden h-7 lg:block" />
-            <Badge
-              variant={documentDirty ? "default" : "secondary"}
-              className={cn(
-                "shrink-0",
-                documentDirty && "shadow-sm ring-2 ring-primary/20",
-              )}
-            >
-              {documentDirty ? "Unsaved contract" : "Contract synced"}
-            </Badge>
-            <ThemeToggle />
-          </div>
-        </div>
-        {editorError || !documentState.data?.valid ? (
-          <Alert variant="destructive" className="mt-3 max-w-4xl shadow-sm">
-            <AlertTriangle className="mr-2 inline h-4 w-4" />
-            <AlertTitle>Workflow needs attention</AlertTitle>
-            <AlertDescription>
-              {editorError || documentState.data?.issues?.[0]?.message}
-            </AlertDescription>
-          </Alert>
-        ) : null}
-      </header>
+      <ModelerEditorHeader
+        activeFlowName={activeFlowName}
+        workflowPath={state.data?.workflowPath}
+        documentDirty={documentDirty}
+        documentValid={documentState.data?.valid}
+        saving={saveLayout.isPending || saveDocument.isPending}
+        fetching={state.isFetching || documentState.isFetching}
+        canAutoLayout={canvasBlocks.length > 0}
+        canSave={Boolean(documentDraft && documentState.data?.valid)}
+        error={editorError || documentState.data?.issues?.[0]?.message || ""}
+        onHome={() => setView("home")}
+        onOpenPalette={() => setMobilePaletteOpen(true)}
+        onOpenWorkbench={() => setMobileWorkbenchOpen(true)}
+        onAutoLayout={applyAutoLayout}
+        onSave={saveDraft}
+        onReload={() => void reloadFromDisk()}
+      />
 
       <div className={editorGridClassName}>
         {paletteOpen ? (
@@ -788,5 +694,110 @@ export function ModelerPage() {
         </SheetContent>
       </Sheet>
     </main>
+  );
+}
+
+function ModelerEditorHeader(props: {
+  activeFlowName: string;
+  workflowPath?: string;
+  documentDirty: boolean;
+  documentValid?: boolean;
+  saving: boolean;
+  fetching: boolean;
+  canAutoLayout: boolean;
+  canSave: boolean;
+  error: string;
+  onHome: () => void;
+  onOpenPalette: () => void;
+  onOpenWorkbench: () => void;
+  onAutoLayout: () => void;
+  onSave: () => void;
+  onReload: () => void;
+}) {
+  return (
+    <header className="shrink-0 border-b bg-background/95 px-3 py-2 backdrop-blur sm:px-4 sm:py-3">
+      <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+            <span className="shrink-0">OrqFlow Modeler</span>
+            {props.activeFlowName ? (
+              <Badge variant="outline" className="max-w-full min-w-0 truncate">
+                Flow: {props.activeFlowName}
+              </Badge>
+            ) : null}
+          </div>
+          <div className="truncate text-xs text-muted-foreground">
+            {props.workflowPath ?? "Loading workflow..."}
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-1 lg:overflow-visible lg:pb-0">
+          <Button size="sm" variant="secondary" onClick={props.onHome}>
+            <Home data-icon="inline-start" />
+            <span className="hidden sm:inline">Home</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="lg:hidden"
+            onClick={props.onOpenPalette}
+          >
+            <Boxes data-icon="inline-start" />
+            Blocks
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="lg:hidden"
+            onClick={props.onOpenWorkbench}
+          >
+            <PanelRight data-icon="inline-start" />
+            Inspector
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={props.onAutoLayout}
+            disabled={!props.canAutoLayout}
+          >
+            <Sparkles data-icon="inline-start" />
+            <span className="hidden sm:inline">Auto layout</span>
+            <span className="sm:hidden">Layout</span>
+          </Button>
+          <Button
+            size="sm"
+            variant={props.documentDirty ? "default" : "secondary"}
+            onClick={props.onSave}
+            disabled={!props.documentDirty || props.saving || !props.canSave}
+          >
+            <Save data-icon="inline-start" />
+            {props.saving ? "Saving..." : "Save"}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={props.fetching}
+            onClick={props.onReload}
+          >
+            <RefreshCcw data-icon="inline-start" />
+            <span className="hidden sm:inline">Reload from disk</span>
+            <span className="sm:hidden">Reload</span>
+          </Button>
+          <Separator orientation="vertical" className="hidden h-7 lg:block" />
+          <Badge variant={props.documentDirty ? "default" : "secondary"}>
+            {props.documentDirty ? "Unsaved contract" : "Contract synced"}
+          </Badge>
+          <ThemeToggle />
+        </div>
+      </div>
+      {props.error || !props.documentValid ? (
+        <Alert variant="destructive" className="mt-3 max-w-4xl">
+          <AlertTriangle />
+          <AlertTitle>Workflow needs attention</AlertTitle>
+          <AlertDescription>{props.error}</AlertDescription>
+        </Alert>
+      ) : null}
+    </header>
   );
 }
