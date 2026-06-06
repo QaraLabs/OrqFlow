@@ -22,7 +22,7 @@
             go
             go-task
             jq
-            nodejs_24
+            nodejs_25
             pnpm
             rustup
             tree-sitter

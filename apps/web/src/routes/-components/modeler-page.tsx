@@ -39,7 +39,7 @@ import { cn } from "@/lib/utils";
 import type { PaletteBlockKind } from "./modeler-flow-graph";
 import type { OrqDocument, OrqImportState } from "./types";
 
-import { FlowCanvas } from "./flow-canvas";
+import { ModelerFlowCanvas } from "./flow-canvas";
 import {
   buildFlowNames,
   cloneDocument,
@@ -569,9 +569,8 @@ export function ModelerPage() {
         )}
 
         <section className="relative min-h-0 overflow-hidden rounded-lg border border-border/70 bg-card/30">
-          <FlowCanvas
+          <ModelerFlowCanvas
             blocks={canvasBlocks}
-            mode="modeler"
             framed={false}
             onMoveBlock={moveBlock}
             onSelectBlock={(blockId) => {

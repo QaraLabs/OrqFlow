@@ -25,7 +25,7 @@ import type { FlowToken } from "./flow-canvas";
 import type { RequestCounts, RequestTab } from "./operator-state";
 import type { Request, WorkflowDoc } from "./types";
 
-import { FlowCanvas } from "./flow-canvas";
+import { RuntimeFlowCanvas } from "./flow-canvas";
 import {
   CopyableText,
   Empty,
@@ -51,7 +51,7 @@ export function FlowPanel(props: {
   return (
     <Card className="h-full min-h-0 gap-0 overflow-hidden py-0">
       <div className="relative min-h-0 flex-1">
-        <FlowCanvas
+        <RuntimeFlowCanvas
           framed={false}
           blocks={props.workflow?.blocks ?? []}
           tokens={props.tokens}

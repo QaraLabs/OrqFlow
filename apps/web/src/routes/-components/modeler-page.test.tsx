@@ -88,31 +88,38 @@ const mockApiState: MockApiState = {
   savedDocuments: [],
 };
 
-vi.mock("./flow-canvas", () => ({
-  FlowCanvas: ({
+vi.mock("./flow-canvas", () => {
+  function MockFlowCanvas({
     onMoveBlock,
     onDropBlock,
   }: {
     onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
     onDropBlock?: (kind: "task", position: { x: number; y: number }) => void;
-  }) => (
-    <div data-testid="flow-canvas">
-      flow canvas
-      <button
-        type="button"
-        onClick={() => onMoveBlock?.("start", { x: 320, y: 128 })}
-      >
-        Move start
-      </button>
-      <button
-        type="button"
-        onClick={() => onDropBlock?.("task", { x: 512, y: 384 })}
-      >
-        Drop task
-      </button>
-    </div>
-  ),
-}));
+  }) {
+    return (
+      <div data-testid="flow-canvas">
+        flow canvas
+        <button
+          type="button"
+          onClick={() => onMoveBlock?.("start", { x: 320, y: 128 })}
+        >
+          Move start
+        </button>
+        <button
+          type="button"
+          onClick={() => onDropBlock?.("task", { x: 512, y: 384 })}
+        >
+          Drop task
+        </button>
+      </div>
+    );
+  }
+
+  return {
+    FlowCanvas: MockFlowCanvas,
+    ModelerFlowCanvas: MockFlowCanvas,
+  };
+});
 
 vi.mock("@/components/theme-toggle", () => ({
   ThemeToggle: () => <div>theme toggle</div>,

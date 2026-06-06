@@ -131,16 +131,18 @@ type FlowTypesRegistry = {
   edgeTypes: EdgeTypes;
 };
 
-declare global {
-  var __orqflowWorkflowFlowTypes: FlowTypesRegistry | undefined;
-}
-
-export function FlowCanvas(props: {
+type FlowCanvasSharedProps = {
   blocks: WorkflowBlock[];
-  tokens?: FlowToken[];
-  mode?: "readonly" | "modeler";
   framed?: boolean;
+};
+
+type RuntimeFlowCanvasProps = FlowCanvasSharedProps & {
+  tokens?: FlowToken[];
   now?: string;
+  onSelectBlock?: (blockId: string) => void;
+};
+
+type ModelerFlowCanvasProps = FlowCanvasSharedProps & {
   onSelectBlock?: (blockId: string) => void;
   onSelectEdge?: (edge: EdgeSelection) => void;
   onBeginBlockMove?: () => void;
@@ -150,8 +152,32 @@ export function FlowCanvas(props: {
     kind: PaletteBlockKind,
     position: { x: number; y: number },
   ) => void;
-}) {
-  const mode = props.mode ?? "readonly";
+};
+
+type FlowCanvasBaseProps =
+  | (RuntimeFlowCanvasProps & { mode: "readonly" })
+  | (ModelerFlowCanvasProps & { mode: "modeler" });
+
+declare global {
+  var __orqflowWorkflowFlowTypes: FlowTypesRegistry | undefined;
+}
+
+export function FlowCanvas(props: RuntimeFlowCanvasProps) {
+  return <RuntimeFlowCanvas {...props} />;
+}
+
+export function RuntimeFlowCanvas(props: RuntimeFlowCanvasProps) {
+  return <FlowCanvasBase {...props} mode="readonly" />;
+}
+
+export function ModelerFlowCanvas(props: ModelerFlowCanvasProps) {
+  return <FlowCanvasBase {...props} mode="modeler" />;
+}
+
+function FlowCanvasBase(props: FlowCanvasBaseProps) {
+  const mode = props.mode;
+  const modelerProps = mode === "modeler" ? props : null;
+  const runtimeProps = mode === "readonly" ? props : null;
   const [zoom, setZoom] = useState(1);
   const [instance, setInstance] = useState<ReactFlowInstance<
     WorkflowNode,
@@ -183,8 +209,8 @@ export function FlowCanvas(props: {
     [props.blocks],
   );
   const tokensByBlock = useMemo(
-    () => groupTokensByBlock(props.tokens ?? []),
-    [props.tokens],
+    () => groupTokensByBlock(runtimeProps?.tokens ?? []),
+    [runtimeProps?.tokens],
   );
   const baseCanvasNodes = useMemo(
     () => layoutBlocks(props.blocks),
@@ -245,7 +271,7 @@ export function FlowCanvas(props: {
             targetHandles,
             tokens: tokensByBlock.get(block.id) ?? [],
             mode,
-            now: props.now,
+            now: runtimeProps?.now,
           },
           draggable: mode === "modeler",
           selectable: true,
@@ -265,7 +291,7 @@ export function FlowCanvas(props: {
           ariaLabel: `${block.title} ${blockKindLabel(block.kind)} block`,
         };
       }),
-    [canvasNodes, handlesByNode, mode, props.now, tokensByBlock],
+    [canvasNodes, handlesByNode, mode, runtimeProps?.now, tokensByBlock],
   );
   const edges = useMemo<WorkflowEdge[]>(
     () =>
@@ -297,9 +323,9 @@ export function FlowCanvas(props: {
                 hovered ? edge.id : current === edge.id ? null : current,
               ),
             onSelect:
-              editable && props.onSelectEdge
+              editable && modelerProps?.onSelectEdge
                 ? () =>
-                    props.onSelectEdge?.({
+                    modelerProps.onSelectEdge?.({
                       edgeId: edge.id,
                       from: edge.from,
                       to: edge.to,
@@ -315,7 +341,7 @@ export function FlowCanvas(props: {
           },
         };
       }),
-    [hoveredEdgeId, mode, props.onSelectEdge, routedEdges],
+    [hoveredEdgeId, mode, modelerProps?.onSelectEdge, routedEdges],
   );
 
   function focusFlowStart() {
@@ -386,7 +412,7 @@ export function FlowCanvas(props: {
       ...current,
       [blockId]: snapped,
     }));
-    props.onMoveBlock?.(blockId, snapped);
+    modelerProps?.onMoveBlock?.(blockId, snapped);
   }
 
   function draggedBlockKind(event: DragEvent) {
@@ -399,7 +425,7 @@ export function FlowCanvas(props: {
   }
 
   function dropBlock(event: DragEvent) {
-    if (mode !== "modeler" || !instance || !props.onDropBlock) {
+    if (!modelerProps || !instance || !modelerProps.onDropBlock) {
       return;
     }
     const kind = draggedBlockKind(event);
@@ -411,7 +437,7 @@ export function FlowCanvas(props: {
       x: event.clientX,
       y: event.clientY,
     });
-    props.onDropBlock(kind, {
+    modelerProps.onDropBlock(kind, {
       x: snap(position.x),
       y: snap(position.y),
     });
@@ -505,7 +531,7 @@ export function FlowCanvas(props: {
         onNodeClick={(_, node) => props.onSelectBlock?.(node.id)}
         onEdgeClick={(_, edge) =>
           edge.data?.editable
-            ? props.onSelectEdge?.({
+            ? modelerProps?.onSelectEdge?.({
                 edgeId: edge.id,
                 from: edge.source,
                 to: edge.target,
@@ -514,7 +540,7 @@ export function FlowCanvas(props: {
             : undefined
         }
         onNodeDragStart={() => {
-          props.onBeginBlockMove?.();
+          modelerProps?.onBeginBlockMove?.();
         }}
         onNodeDragStop={(_, node) => {
           commitDragPosition(node.id, node.position);
@@ -523,7 +549,7 @@ export function FlowCanvas(props: {
           if (!connection.source || !connection.target) {
             return;
           }
-          props.onConnect?.({
+          modelerProps?.onConnect?.({
             from: connection.source,
             to: connection.target,
           });

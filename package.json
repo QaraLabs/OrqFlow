@@ -2,7 +2,11 @@
   "name": "orqflow",
   "private": true,
   "license": "Apache-2.0",
-  "packageManager": "pnpm@10.17.0",
+  "packageManager": "pnpm@11.0.0",
+  "engines": {
+    "node": ">=25",
+    "pnpm": ">=11"
+  },
   "scripts": {
     "build": "task build",
     "check": "task check",
@@ -23,11 +27,5 @@
   },
   "devDependencies": {
     "npm-run-all2": "^8.0.4"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "lightningcss"
-    ]
   }
 }
