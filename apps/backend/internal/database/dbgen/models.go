@@ -37,12 +37,6 @@ type RequestEvent struct {
 	OccurredAt    pgtype.Timestamp `json:"occurred_at"`
 }
 
-type SchemaMigration struct {
-	Version   int64            `json:"version"`
-	Name      string           `json:"name"`
-	AppliedAt pgtype.Timestamp `json:"applied_at"`
-}
-
 type ServiceCallResult struct {
 	IdempotencyKey string             `json:"idempotency_key"`
 	RequestID      string             `json:"request_id"`

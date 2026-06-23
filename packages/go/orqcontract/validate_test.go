@@ -26,9 +26,10 @@ cube LocalCube {
 }
 
 flow LocalFlow {
-  receive LocalReceiver;
-  step imported = shared.ExternalCube;
-  receive ack = shared.ExternalReceiver;
+  start LocalReceiver -> imported;
+  call imported shared.ExternalCube -> ack;
+  wait ack shared.ExternalReceiver timeout 1h -> done;
+  end ok done;
 }
 `))
 	if err != nil {
@@ -195,17 +196,17 @@ func TestValidateRejectsImportAndFlowShapeErrors(t *testing.T) {
 			wantErr: "cube ValidateOrder declares invalid error 404",
 		},
 		{
-			name: "loop route without role",
+			name: "repeat route without role",
 			doc: &Document{
 				Syntax:    "orq/v1",
 				Package:   "demo.v1",
 				Structs:   []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "status", Type: TypeRef{Name: "string"}, Tag: 1}}}},
 				Receivers: []Receiver{{Name: "CreateOrderReceiver", Accepts: "CreateOrder"}},
 				Flows: []Flow{{Name: "CreateOrderFlow", Receiver: "CreateOrderReceiver", Steps: []FlowStep{
-					{Name: "reprice", Kind: FlowStepKindLoopGateway, Routes: []FlowRoute{{Target: "price", Condition: `status == "retry"`}, {Target: "done", Role: FlowRouteRoleExit, IsDefault: true}}},
+					{Name: "reprice", Kind: FlowStepKindRepeat, Timeout: "2m", Next: "timeout", Routes: []FlowRoute{{Target: "price", Condition: `status == "retry"`}, {Target: "done", Role: FlowRouteRoleExit, IsDefault: true}}},
 				}}},
 			},
-			wantErr: "loop reprice route to price must be repeat or exit",
+			wantErr: "repeat reprice route to price must be again or exit",
 		},
 	}
 	for _, tt := range tests {
@@ -354,7 +355,7 @@ func TestValidateRejectsBranchRouteShapeErrors(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "if without default",
+			name: "choose without default",
 			source: `syntax = "orq/v1"
 package demo.v1
 
@@ -367,17 +368,17 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  if finish_route when customer_id != "" {
-    -> done
+  start CreateOrderReceiver -> finish_route
+  choose finish_route {
+    when customer_id != "" -> done
   }
-  finish done
+  end ok done
 }
 `,
-			wantErr: "gateway finish_route must define exactly one default route",
+			wantErr: "choose finish_route must define exactly one default route",
 		},
 		{
-			name: "exclusive route without condition",
+			name: "choose route without condition",
 			source: `syntax = "orq/v1"
 package demo.v1
 
@@ -390,19 +391,19 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  exclusive route_order {
+  start CreateOrderReceiver -> route_order
+  choose route_order {
     -> done
     default -> reject
   }
-  finish done
-  kill reject
+  end ok done
+  end failure reject
 }
 `,
-			wantErr: "gateway route_order has a non-default route to done without condition",
+			wantErr: "choose route_order has a non-default route to done without condition",
 		},
 		{
-			name: "loop without exit",
+			name: "repeat without exit",
 			source: `syntax = "orq/v1"
 package demo.v1
 
@@ -415,19 +416,18 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  loop reprice {
-    repeat when status == "retry" -> price
-    repeat default -> done
+  start CreateOrderReceiver -> reprice
+  repeat reprice timeout 2m -> timeout {
+    again when status == "retry" after 1s -> price
   }
   task price -> reprice
-  finish done
+  end cancel timeout
 }
 `,
-			wantErr: "loop reprice must define at least one exit route",
+			wantErr: "repeat reprice must define at least one exit route",
 		},
 		{
-			name: "parallel single route",
+			name: "fork single route",
 			source: `syntax = "orq/v1"
 package demo.v1
 
@@ -440,18 +440,18 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  parallel notify {
+  start CreateOrderReceiver -> notify
+  fork notify {
     -> audit
   }
   task audit -> done
-  finish done
+  end ok done
 }
 `,
-			wantErr: "parallel notify must define at least two routes",
+			wantErr: "fork notify must define at least two routes",
 		},
 		{
-			name: "parallel conditional route",
+			name: "fork conditional route",
 			source: `syntax = "orq/v1"
 package demo.v1
 
@@ -464,20 +464,20 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  parallel notify {
+  start CreateOrderReceiver -> notify
+  fork notify {
     when customer_id != "" -> audit
     -> email
   }
   task audit -> done
   task email -> done
-  finish done
+  end ok done
 }
 `,
-			wantErr: "parallel notify route to audit must use an unconditional arrow route",
+			wantErr: "fork notify route to audit must use an unconditional arrow route",
 		},
 		{
-			name: "inclusive without default",
+			name: "choose many without default",
 			source: `syntax = "orq/v1"
 package demo.v1
 
@@ -490,18 +490,18 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  inclusive notify {
+  start CreateOrderReceiver -> notify
+  choose notify mode many {
     when customer_id != "" -> audit
   }
   task audit -> done
-  finish done
+  end ok done
 }
 `,
-			wantErr: "inclusive notify must define exactly one default route",
+			wantErr: "choose notify must define exactly one default route",
 		},
 		{
-			name: "inclusive route without condition",
+			name: "choose many route without condition",
 			source: `syntax = "orq/v1"
 package demo.v1
 
@@ -514,20 +514,20 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  inclusive notify {
+  start CreateOrderReceiver -> notify
+  choose notify mode many {
     -> audit
     default -> skip
   }
   task audit -> done
-  kill skip
-  finish done
+  end cancel skip
+  end ok done
 }
 `,
-			wantErr: "inclusive notify has a non-default route to audit without condition",
+			wantErr: "choose notify has a non-default route to audit without condition",
 		},
 		{
-			name: "inclusive duplicate route target",
+			name: "choose many without conditional",
 			source: `syntax = "orq/v1"
 package demo.v1
 
@@ -540,16 +540,15 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  inclusive notify {
-    when customer_id != "" -> audit
+  start CreateOrderReceiver -> notify
+  choose notify mode many {
     default -> audit
   }
   task audit -> done
-  finish done
+  end ok done
 }
 `,
-			wantErr: "inclusive notify repeats route target audit",
+			wantErr: "choose notify mode many must define at least one conditional route",
 		},
 	}
 	for _, tt := range tests {

@@ -24,6 +24,7 @@ type (
 	RuntimeSummary            = workflow.RuntimeSummary
 	RuntimeSystem             = workflow.RuntimeSystem
 	RuntimeWorkerSummary      = workflow.RuntimeWorkerSummary
+	RequestStatusCounts       = workflow.RequestStatusCounts
 	ServiceCallResult         = workflow.ServiceCallResult
 	ServiceCallStatus         = workflow.ServiceCallStatus
 	SourceMetadata            = workflow.SourceMetadata
@@ -35,6 +36,7 @@ type (
 	WorkflowDeployment        = workflow.WorkflowDeployment
 	WorkflowDeploymentSummary = workflow.WorkflowDeploymentSummary
 	WorkflowDeploymentStatus  = workflow.WorkflowDeploymentStatus
+	WorkflowCommitSummary     = workflow.WorkflowCommitSummary
 	WorkflowDefinition        = workflow.WorkflowDefinition
 	WorkflowExecution         = workflow.WorkflowExecution
 	WorkflowExecutionStatus   = workflow.WorkflowExecutionStatus

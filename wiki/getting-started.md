@@ -3,14 +3,16 @@
 ## Requirements
 
 - Go 1.26.1 or newer.
-- Node.js with Corepack or a local pnpm install.
-- pnpm 10.17.0.
+- Node.js >=25 with Corepack or a local pnpm install.
+- pnpm >=11.
 - go-task 3.x, exposed as `task`.
 - sqlc for generated Postgres query code.
 - Docker with Compose support for local Postgres.
 - golangci-lint for `task lint` and `task check`.
 - gofumpt and gci for `task fmt`.
 - protoc plus the Go, gRPC, grpc-gateway, and OpenAPI protobuf plugins for generated transport artifacts.
+
+The root `package.json` is the JS toolchain source of truth for Node/pnpm compatibility (`engines` and `packageManager`, `pnpm@11.0.0`).
 
 Optional editor-extension development:
 
@@ -34,6 +36,8 @@ task check
 `task build` runs generation, builds `bin/orqflow`, `bin/orqc`, `bin/orqlsp`, and builds the web app.
 
 `task check` runs `task test` followed by `task lint`.
+
+`task release-check` runs the pre-release backend/web/modeler gate before release packaging.
 
 ## Run The Bundled Example
 

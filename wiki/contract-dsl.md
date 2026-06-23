@@ -447,7 +447,7 @@ end failure invalid_order
 end cancel approval_expired
 ```
 
-`end ok` marks the request successful, `end failure` marks it failed, and `end cancel` marks it cancelled. `end failure ... rollback` and `end cancel ... rollback` run configured cube `undo` compensation in reverse order once rollback execution is implemented.
+`end ok` marks the request successful, `end failure` marks it failed, and `end cancel` marks it cancelled. `end failure ... rollback` and `end cancel ... rollback` run the configured service cube `undo` compensation in reverse order before the request is finalized.
 
 ## Layout
 

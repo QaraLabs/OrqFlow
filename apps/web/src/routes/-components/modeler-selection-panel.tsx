@@ -1,6 +1,7 @@
 import { GitBranch, MessageSquareText, Route, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -109,17 +110,21 @@ export function ModelerSelectionPanel(props: {
               />
             </Field>
             {defaultCapable ? (
-              <label className="flex items-center gap-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={props.selectedEdge.default === true}
-                  className="h-4 w-4 rounded border-border"
-                  onChange={(event) =>
-                    props.onChangeEdge({ default: event.target.checked })
-                  }
-                />
-                Default route
-              </label>
+              <Field>
+                <FieldLabel
+                  htmlFor="selected-edge-default"
+                  className="flex items-center gap-2 text-sm text-foreground"
+                >
+                  <Checkbox
+                    id="selected-edge-default"
+                    checked={props.selectedEdge.default === true}
+                    onChange={(event) =>
+                      props.onChangeEdge({ default: event.target.checked })
+                    }
+                  />
+                  Default route
+                </FieldLabel>
+              </Field>
             ) : null}
           </div>
         ) : null}

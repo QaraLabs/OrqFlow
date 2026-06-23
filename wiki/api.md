@@ -51,7 +51,8 @@ Local deployment payload:
 }
 ```
 
-When `ORQFLOW_DEPLOY_TOKEN` is set, deployment requires `Authorization: Bearer <token>`. The server clears inline `content` from the deployment audit response.
+When `ORQFLOW_CONTROL_TOKEN` is set, deployment requires `Authorization: Bearer <token>`. When `ORQFLOW_CONTROL_TOKEN` is unset, `ORQFLOW_DEPLOY_TOKEN` remains a legacy deployment-only fallback. The server clears inline `content` from the deployment audit response.
+Only `POST /api/v1/deployments` uses the legacy deployment-token gate; the control token also gates `/api/v1/operator/*`.
 
 ## Request Routes
 
@@ -63,6 +64,8 @@ When `ORQFLOW_DEPLOY_TOKEN` is set, deployment requires `Authorization: Bearer <
 - `POST /api/v1/tasks/{taskTopic}/complete`: runtime API alias for the same task completion operation.
 
 Requests include `workflowSnapshotId`, `workflowCommitHash`, `workflowShortCommitHash`, `workflowSourceRef`, `status`, `revision`, `context`, `blocks`, `activeExecutions`, optional `incident`, optional `events`, and timestamps.
+
+`GET /api/v1/requests` returns the most recently updated requests and accepts `pageSize`, capped at 100.
 
 Receive messages accept:
 
@@ -92,13 +95,15 @@ Payload fields are merged into request context. Top-level system keys beginning 
 
 ## Operator Routes
 
+When `ORQFLOW_CONTROL_TOKEN` is set, all `/api/v1/operator/*` routes require `Authorization: Bearer <token>`. When unset, local/dev operator routes stay open.
+
 - `GET /api/v1/operator/runtime`: runtime summary, active workflow definition, validation, request counts, service topics, recent events, recent logs, and create-request capability.
 - `GET /api/v1/operator/runtime/queue`: execution queue summary grouped by status, including counts and oldest/next lease timestamps.
 - `GET /api/v1/operator/workers`: worker lease summary grouped by worker id.
 - `GET /api/v1/operator/stream`: recent request events.
 - `GET /api/v1/operator/logs`: in-memory recent runtime logs.
 - `GET /api/v1/operator/topics`: receiver/cube topic usage, deprecation metadata, active/waiting counts, workflow commit hashes, and `safeToRemove`.
-- `GET /api/v1/operator/requests`: request list.
+- `GET /api/v1/operator/requests`: request list. Accepts `pageSize`, capped at 100.
 - `POST /api/v1/operator/requests`: create a request through the operator UI when `ORQFLOW_OPERATOR_CREATE_REQUESTS=true`; otherwise returns `operator_create_disabled`.
 - `GET /api/v1/operator/requests/search`: paged request search.
 - `POST /api/v1/operator/requests/{requestId}/actions`: cancel or restart a request.
@@ -111,7 +116,7 @@ Search query parameters:
 - `requestSearch`: text search over request fields/context.
 - `executionSearch`: text search over execution/block fields.
 - `page`: positive page number.
-- `pageSize`: positive page size.
+- `pageSize`: positive page size, capped at 100.
 
 Operator action payload:
 

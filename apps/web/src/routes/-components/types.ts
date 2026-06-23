@@ -66,6 +66,17 @@ export type Request = {
   metadata?: Record<string, string>;
 };
 
+export type WorkflowCommitSummary = {
+  commitHash: string;
+  shortCommitHash?: string;
+  sourceRef?: string;
+  latestRequestAt: string;
+  activeRequests: number;
+  completedRequests: number;
+  incidentRequests: number;
+  totalRequests: number;
+};
+
 export type WorkflowBlock = {
   id: string;
   title: string;
@@ -317,6 +328,7 @@ export type RuntimeSummary = {
     now: string;
   };
   deployments?: WorkflowDeploymentSummary[];
+  workflowCommits?: WorkflowCommitSummary[];
   activeRequests: number;
   completedRequests: number;
   incidentRequests: number;

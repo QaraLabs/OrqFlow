@@ -57,9 +57,10 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder;
-  receive approval = ApproveOrderReceiver;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder -> approval;
+  wait approval ApproveOrderReceiver timeout 24h -> done;
+  end ok done;
   returns validate.output;
 }
 `))
@@ -78,11 +79,11 @@ flow CreateOrderFlow {
 	if len(doc.Structs) != 4 {
 		t.Fatalf("expected 4 structs, got %d", len(doc.Structs))
 	}
-	if len(doc.Flows) != 1 || len(doc.Flows[0].Steps) != 2 {
-		t.Fatalf("expected flow with service and receive steps, got %#v", doc.Flows)
+	if len(doc.Flows) != 1 || len(doc.Flows[0].Steps) != 4 {
+		t.Fatalf("expected flow with start, call, wait, and end steps, got %#v", doc.Flows)
 	}
-	if got := doc.Flows[0].Steps[1]; got.Kind != FlowStepKindReceive || got.Receiver != "ApproveOrderReceiver" {
-		t.Fatalf("unexpected receive step %#v", got)
+	if got := doc.Flows[0].Steps[2]; got.Kind != FlowStepKindWait || got.Receiver != "ApproveOrderReceiver" {
+		t.Fatalf("unexpected wait step %#v", got)
 	}
 	if got := doc.Structs[0].Relations[0].RemoteType; got != "Customer" {
 		t.Fatalf("unexpected remote type %q", got)
@@ -174,7 +175,7 @@ flow CreateOrderFlow {
 	}
 }
 
-func TestParseFileAndExclusiveRoutes(t *testing.T) {
+func TestParseFileAndChooseRoutes(t *testing.T) {
 	source := `syntax = "orq/v1";
 package demo.orders.v1;
 
@@ -188,13 +189,13 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  exclusive choose color purple {
+  start CreateOrderReceiver -> choose;
+  choose choose color purple {
     when total > 100 -> manual_review note "High value";
     default -> done;
   }
   task manual_review -> done;
-  finish done;
+  end ok done;
 }
 `
 	path := filepath.Join(t.TempDir(), "workflow.orq")
@@ -205,9 +206,9 @@ flow CreateOrderFlow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step := doc.Flows[0].Steps[0]
-	if step.Kind != FlowStepKindExclusiveGateway || step.Color != "purple" || len(step.Routes) != 2 {
-		t.Fatalf("unexpected exclusive step: %+v", step)
+	step := doc.Flows[0].Steps[1]
+	if step.Kind != FlowStepKindChoose || step.Color != "purple" || len(step.Routes) != 2 {
+		t.Fatalf("unexpected choose step: %+v", step)
 	}
 	if step.Routes[0].Condition != "total > 100" || step.Routes[0].Annotation != "High value" || !step.Routes[1].IsDefault {
 		t.Fatalf("unexpected routes: %+v", step.Routes)
@@ -227,14 +228,49 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  exclusive choose {
+  start CreateOrderReceiver -> choose;
+  choose choose {
     when total > 100 manual_review;
   }
 }
 `))
 	if err == nil {
 		t.Fatal("expected invalid exclusive route error")
+	}
+}
+
+func TestParseRejectsLegacyFlowKeywordsUnderV1(t *testing.T) {
+	tests := []struct {
+		keyword string
+		line    string
+	}{
+		{keyword: "receive", line: "receive CreateOrderReceiver;"},
+		{keyword: "step", line: "step validate = ValidateOrder;"},
+		{keyword: "timer", line: "timer wait_for_inventory = 2s -> done;"},
+		{keyword: "finish", line: "finish done;"},
+		{keyword: "kill", line: "kill failed;"},
+		{keyword: "exclusive", line: "exclusive route_order { default -> done; }"},
+		{keyword: "if", line: "if route_order when id != \"\" { default -> done; }"},
+		{keyword: "loop", line: "loop reprice { exit default -> done; }"},
+		{keyword: "parallel", line: "parallel fanout { -> done; -> failed; }"},
+		{keyword: "inclusive", line: "inclusive optional_work { default -> done; }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.keyword, func(t *testing.T) {
+			_, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+flow CreateOrderFlow {
+  ` + tt.line + `
+}
+`))
+			if err == nil {
+				t.Fatal("expected legacy keyword rejection")
+			}
+			if got := err.Error(); !strings.Contains(got, `legacy flow keyword "`+tt.keyword+`"`) || !strings.Contains(got, `syntax = "orq/v1"`) {
+				t.Fatalf("unexpected legacy keyword error: %s", got)
+			}
+		})
 	}
 }
 
@@ -270,7 +306,7 @@ receiver CreateOrderReceiver {
 	}
 }
 
-func TestParseExclusiveArrowAndDefaultRoutes(t *testing.T) {
+func TestParseChooseArrowAndDefaultRoutes(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 
@@ -283,24 +319,24 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  exclusive choose color green {
+  start CreateOrderReceiver -> choose;
+  choose choose color green {
     -> auto_approve note "Fast lane";
     when total > 100 -> manual_review;
     default -> reject_order note "Fallback";
   }
   task auto_approve -> done;
   task manual_review -> done;
-  kill reject_order;
-  finish done;
+  end failure reject_order;
+  end ok done;
 }
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	step := doc.Flows[0].Steps[0]
-	if step.Name != "choose" || step.Kind != FlowStepKindExclusiveGateway || step.Color != "green" {
-		t.Fatalf("unexpected exclusive step: %+v", step)
+	step := doc.Flows[0].Steps[1]
+	if step.Name != "choose" || step.Kind != FlowStepKindChoose || step.Color != "green" {
+		t.Fatalf("unexpected choose step: %+v", step)
 	}
 	if len(step.Routes) != 3 {
 		t.Fatalf("expected 3 routes, got %+v", step.Routes)
@@ -313,7 +349,7 @@ flow CreateOrderFlow {
 	}
 }
 
-func TestParseIfDefaultGateway(t *testing.T) {
+func TestParseChooseDefaultGateway(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1"
 package demo.orders.v1
 
@@ -326,13 +362,13 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  if finish_route when customer_id != "" color purple {
-    -> done note "Valid customer"
+  start CreateOrderReceiver -> finish_route
+  choose finish_route color purple {
+    when customer_id != "" -> done note "Valid customer"
     default -> reject note "Fallback"
   }
-  finish done
-  kill reject
+  end ok done
+  end failure reject
 }
 `))
 	if err != nil {
@@ -341,9 +377,9 @@ flow CreateOrderFlow {
 	if err := Validate(doc); err != nil {
 		t.Fatal(err)
 	}
-	step := doc.Flows[0].Steps[0]
-	if step.Name != "finish_route" || step.Kind != FlowStepKindExclusiveGateway || step.Color != "purple" {
-		t.Fatalf("unexpected if step: %+v", step)
+	step := doc.Flows[0].Steps[1]
+	if step.Name != "finish_route" || step.Kind != FlowStepKindChoose || step.Color != "purple" {
+		t.Fatalf("unexpected choose step: %+v", step)
 	}
 	if len(step.Routes) != 2 {
 		t.Fatalf("expected 2 routes, got %+v", step.Routes)
@@ -356,7 +392,7 @@ flow CreateOrderFlow {
 	}
 }
 
-func TestParseLoopRoutes(t *testing.T) {
+func TestParseRepeatRoutes(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 
@@ -369,13 +405,14 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  loop reprice color purple {
-    repeat when status == "retry" -> price note "Try again";
+  start CreateOrderReceiver -> reprice;
+  repeat reprice timeout 2m -> timeout color purple {
+    again when status == "retry" after 1s -> price note "Try again";
     exit default -> done note "Accepted";
   }
   task price -> reprice;
-  finish done;
+  end cancel timeout;
+  end ok done;
 }
 `))
 	if err != nil {
@@ -384,22 +421,22 @@ flow CreateOrderFlow {
 	if err := Validate(doc); err != nil {
 		t.Fatal(err)
 	}
-	step := doc.Flows[0].Steps[0]
-	if step.Name != "reprice" || step.Kind != FlowStepKindLoopGateway || step.Color != "purple" {
-		t.Fatalf("unexpected loop step: %+v", step)
+	step := doc.Flows[0].Steps[1]
+	if step.Name != "reprice" || step.Kind != FlowStepKindRepeat || step.Color != "purple" {
+		t.Fatalf("unexpected repeat step: %+v", step)
 	}
 	if len(step.Routes) != 2 {
 		t.Fatalf("expected 2 loop routes, got %+v", step.Routes)
 	}
-	if got := step.Routes[0]; got.Role != FlowRouteRoleRepeat || got.Condition != `status == "retry"` || got.Target != "price" || got.Annotation != "Try again" {
-		t.Fatalf("unexpected repeat route: %+v", got)
+	if got := step.Routes[0]; got.Role != FlowRouteRoleAgain || got.Condition != `status == "retry"` || got.Delay != "1s" || got.Target != "price" || got.Annotation != "Try again" {
+		t.Fatalf("unexpected again route: %+v", got)
 	}
 	if got := step.Routes[1]; got.Role != FlowRouteRoleExit || !got.IsDefault || got.Target != "done" || got.Annotation != "Accepted" {
 		t.Fatalf("unexpected exit route: %+v", got)
 	}
 }
 
-func TestParseParallelRoutes(t *testing.T) {
+func TestParseForkRoutes(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 
@@ -412,14 +449,14 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  parallel notify_all color purple {
+  start CreateOrderReceiver -> notify_all;
+  fork notify_all color purple {
     -> send_email note "Notify customer";
     -> audit_order note "Audit trail";
   }
   task send_email -> done;
   task audit_order -> done;
-  finish done;
+  end ok done;
 }
 `))
 	if err != nil {
@@ -428,9 +465,9 @@ flow CreateOrderFlow {
 	if err := Validate(doc); err != nil {
 		t.Fatal(err)
 	}
-	step := doc.Flows[0].Steps[0]
-	if step.Name != "notify_all" || step.Kind != FlowStepKindParallelGateway || step.Color != "purple" {
-		t.Fatalf("unexpected parallel step: %+v", step)
+	step := doc.Flows[0].Steps[1]
+	if step.Name != "notify_all" || step.Kind != FlowStepKindFork || step.Color != "purple" {
+		t.Fatalf("unexpected fork step: %+v", step)
 	}
 	if len(step.Routes) != 2 {
 		t.Fatalf("expected 2 parallel routes, got %+v", step.Routes)
@@ -440,7 +477,7 @@ flow CreateOrderFlow {
 	}
 }
 
-func TestParseInclusiveRoutes(t *testing.T) {
+func TestParseChooseManyRoutes(t *testing.T) {
 	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 
@@ -454,16 +491,16 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  inclusive optional_work color purple {
+  start CreateOrderReceiver -> optional_work;
+  choose optional_work mode many color purple {
     when needs_email == true -> send_email note "Optional email";
     when needs_audit == true -> audit_order note "Optional audit";
     default -> skip_optional note "Nothing optional";
   }
   task send_email -> done;
   task audit_order -> done;
-  kill skip_optional;
-  finish done;
+  end cancel skip_optional;
+  end ok done;
 }
 `))
 	if err != nil {
@@ -472,9 +509,9 @@ flow CreateOrderFlow {
 	if err := Validate(doc); err != nil {
 		t.Fatal(err)
 	}
-	step := doc.Flows[0].Steps[0]
-	if step.Name != "optional_work" || step.Kind != FlowStepKindInclusiveGateway || step.Color != "purple" {
-		t.Fatalf("unexpected inclusive step: %+v", step)
+	step := doc.Flows[0].Steps[1]
+	if step.Name != "optional_work" || step.Kind != FlowStepKindChoose || step.Mode != "many" || step.Color != "purple" {
+		t.Fatalf("unexpected choose many step: %+v", step)
 	}
 	if len(step.Routes) != 3 {
 		t.Fatalf("expected 3 inclusive routes, got %+v", step.Routes)
@@ -509,8 +546,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  exclusive choose {
+  start CreateOrderReceiver -> choose;
+  choose choose {
     ` + tt.route + `
   }
 }
@@ -540,13 +577,13 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  returns start.output;
+  start CreateOrderReceiver -> done;
+  end ok done returns start.output;
 }
 
 layout CreateOrderFlow {
   block start at -22,0;
-  block finish at 352,44;
+  block done at 352,44;
 }
 `))
 	if err != nil {
@@ -582,8 +619,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  returns start.output;
+  start CreateOrderReceiver -> done;
+  end ok done returns start.output;
 }
 
 layout CreateOrderFlow {
@@ -591,7 +628,7 @@ layout CreateOrderFlow {
 }
 
 layout CreateOrderFlow {
-  block finish at 352,0;
+  block done at 352,0;
 }
 `))
 	if err != nil {
@@ -627,10 +664,10 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder -> wait_for_inventory;
-  timer wait_for_inventory = 2s -> done;
-  finish done;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder -> wait_for_inventory;
+  wait wait_for_inventory 2s -> done;
+  end ok done;
 }
 `))
 	if err != nil {
@@ -648,8 +685,8 @@ flow CreateOrderFlow {
 	if got := doc.Cubes[0].Retry; got == nil || got.MaxAttempts != 3 || got.Backoff != "1s" {
 		t.Fatalf("unexpected cube retry policy %+v", got)
 	}
-	if got := doc.Flows[0].Steps[1]; got.Kind != FlowStepKindTimer || got.Duration != "2s" {
-		t.Fatalf("unexpected timer step %+v", got)
+	if got := doc.Flows[0].Steps[2]; got.Kind != FlowStepKindWait || got.Duration != "2s" {
+		t.Fatalf("unexpected wait step %+v", got)
 	}
 	if got := doc.Structs[0].Fields[0].Deprecated; got != "Use order_id" {
 		t.Fatalf("unexpected field deprecation %q", got)
@@ -677,8 +714,8 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder;
 }
 `))
 	if err != nil {
@@ -712,8 +749,8 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder;
 }
 `))
 	if err != nil {

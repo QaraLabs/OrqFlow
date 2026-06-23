@@ -5,6 +5,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -133,13 +134,32 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	if err := store.UpdateRequest(ctx, request, nil, 1); err != workflow.ErrConflict {
 		t.Fatalf("expected revision conflict, got %v", err)
 	}
-	activeRequests, err := store.ListRequests(ctx, false)
+	activeRequests, err := store.ListRequests(ctx, false, 100)
 	if err != nil || len(activeRequests) != 0 {
 		t.Fatalf("completed request should be filtered, requests=%+v err=%v", activeRequests, err)
 	}
-	allRequests, err := store.ListRequests(ctx, true)
+	allRequests, err := store.ListRequests(ctx, true, 100)
 	if err != nil || len(allRequests) != 1 || allRequests[0].Status != workflow.RequestStatusCompleted {
 		t.Fatalf("unexpected request list: requests=%+v err=%v", allRequests, err)
+	}
+	cancelled := request
+	cancelled.RequestID = "req-cancelled"
+	cancelled.Status = workflow.RequestStatusCancelled
+	cancelled.Revision = 1
+	cancelled.CreatedAt = now.Add(2 * time.Second)
+	cancelled.UpdatedAt = now.Add(2 * time.Second)
+	cancelled.ActiveExecutions[0].ExecutionID = "exec-cancelled"
+	cancelled.ActiveExecutions[0].Status = workflow.ExecutionStatusCancelled
+	if err := store.CreateRequest(ctx, cancelled, nil); err != nil {
+		t.Fatal(err)
+	}
+	activeRequests, err = store.ListRequests(ctx, false, 100)
+	if err != nil || len(activeRequests) != 0 {
+		t.Fatalf("cancelled request should be filtered, requests=%+v err=%v", activeRequests, err)
+	}
+	counts, err := store.RequestStatusCounts(ctx)
+	if err != nil || counts.Completed != 2 {
+		t.Fatalf("unexpected status counts: counts=%+v err=%v", counts, err)
 	}
 	events, err := store.ListEvents(ctx, "req-1", 0)
 	if err != nil || len(events) != 2 || events[0].Type != "request_completed" {
@@ -182,6 +202,11 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	}
 	if loadedSameCommit, err := store.WorkflowSnapshot(ctx, sameCommitSnapshot.SnapshotID); err != nil || loadedSameCommit.CommitHash != snapshot2.CommitHash || loadedSameCommit.SourceRef != "other.orq" {
 		t.Fatalf("same commit snapshots should coexist, snapshot=%+v err=%v", loadedSameCommit, err)
+	}
+	changedSnapshot := sameCommitSnapshot
+	changedSnapshot.SourceRef = "rewritten.orq"
+	if err := store.PublishSnapshot(ctx, changedSnapshot, status); !errors.Is(err, workflow.ErrConflict) {
+		t.Fatalf("expected snapshot overwrite to conflict, got %v", err)
 	}
 	deployments, err := store.ListDeployments(ctx, 10)
 	if err != nil {
@@ -284,6 +309,35 @@ WHERE schemaname = current_schema()
 		if indexes[name] {
 			t.Fatalf("migration should not create unreferenced index %s", name)
 		}
+	}
+}
+
+func TestPostgresStoreRejectsChangedAppliedMigration(t *testing.T) {
+	ctx := context.Background()
+	cfg := postgresTestConfig(t)
+	cfg.ProjectRoot = copyMigrationsToTempProject(t)
+
+	store, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(cfg.ProjectRoot, "apps", "backend", "db", "migrations", "001_init.sql")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(raw, []byte("\n-- changed after apply\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if store, err = Open(ctx, cfg); err == nil {
+		_ = store.Close()
+		t.Fatal("expected changed applied migration to fail startup")
+	} else if !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("expected checksum mismatch, got %v", err)
 	}
 }
 
@@ -448,6 +502,34 @@ func storeTestSnapshot(commitHash string, revision int) workflow.WorkflowSnapsho
 		PublishedAt:           now,
 		LastContractUpdatedAt: now,
 	}
+}
+
+func copyMigrationsToTempProject(t *testing.T) string {
+	t.Helper()
+	root := repoRoot(t)
+	dir := t.TempDir()
+	sourceDir := filepath.Join(root, "apps", "backend", "db", "migrations")
+	targetDir := filepath.Join(dir, "apps", "backend", "db", "migrations")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(sourceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(sourceDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(targetDir, entry.Name()), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }
 
 func repoRoot(t *testing.T) string {

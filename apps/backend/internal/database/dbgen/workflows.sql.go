@@ -79,7 +79,7 @@ func (q *Queries) CreateWorkflowDeployment(ctx context.Context, arg CreateWorkfl
 	return err
 }
 
-const createWorkflowSnapshot = `-- name: CreateWorkflowSnapshot :exec
+const createWorkflowSnapshot = `-- name: CreateWorkflowSnapshot :execrows
 INSERT INTO workflow_snapshots (
   snapshot_id,
   commit_hash,
@@ -109,19 +109,7 @@ INSERT INTO workflow_snapshots (
   $12,
   $13
 )
-ON CONFLICT (snapshot_id) DO UPDATE
-SET commit_hash = EXCLUDED.commit_hash,
-    short_commit_hash = EXCLUDED.short_commit_hash,
-    source_ref = EXCLUDED.source_ref,
-    source_graph_hash = EXCLUDED.source_graph_hash,
-    source_graph = EXCLUDED.source_graph,
-    revision = EXCLUDED.revision,
-    lifecycle = EXCLUDED.lifecycle,
-    definition = EXCLUDED.definition,
-    source_contract = EXCLUDED.source_contract,
-    validation = EXCLUDED.validation,
-    published_at = EXCLUDED.published_at,
-    contract_updated_at = EXCLUDED.contract_updated_at
+ON CONFLICT (snapshot_id) DO NOTHING
 `
 
 type CreateWorkflowSnapshotParams struct {
@@ -140,8 +128,8 @@ type CreateWorkflowSnapshotParams struct {
 	ContractUpdatedAt pgtype.Timestamp `json:"contract_updated_at"`
 }
 
-func (q *Queries) CreateWorkflowSnapshot(ctx context.Context, arg CreateWorkflowSnapshotParams) error {
-	_, err := q.db.Exec(ctx, createWorkflowSnapshot,
+func (q *Queries) CreateWorkflowSnapshot(ctx context.Context, arg CreateWorkflowSnapshotParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createWorkflowSnapshot,
 		arg.SnapshotID,
 		arg.CommitHash,
 		arg.ShortCommitHash,
@@ -156,7 +144,10 @@ func (q *Queries) CreateWorkflowSnapshot(ctx context.Context, arg CreateWorkflow
 		arg.PublishedAt,
 		arg.ContractUpdatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getWorkflowSnapshot = `-- name: GetWorkflowSnapshot :one

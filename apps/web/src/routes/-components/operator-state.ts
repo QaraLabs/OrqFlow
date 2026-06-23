@@ -3,6 +3,7 @@ import type {
   Request,
   RequestEvent,
   RuntimeSummary,
+  WorkflowCommitSummary,
   WorkflowDoc,
 } from "./types";
 
@@ -14,6 +15,9 @@ import {
 
 export type RequestTab = "active" | "incidents" | "history";
 export type RequestCounts = Record<RequestTab, number>;
+
+export const WORKFLOW_COMMIT_ALL_FILTER = "all";
+export const WORKFLOW_COMMIT_ALL_LABEL = "All commits";
 
 export type RequestsPage = {
   items: Request[];
@@ -85,11 +89,38 @@ export function buildRequestCounts(requests: Request[]): RequestCounts {
   };
 }
 
+export function buildRequestCountsForWorkflowCommit(
+  requests: Request[],
+  runtime: RuntimeSummary | undefined,
+  commitHash: string,
+): RequestCounts {
+  const summaries = runtime?.workflowCommits ?? [];
+  if (summaries.length === 0) {
+    return buildRequestCounts(
+      filterRequestsByWorkflowCommitHash(requests, commitHash),
+    );
+  }
+
+  const matchingSummaries =
+    commitHash === WORKFLOW_COMMIT_ALL_FILTER
+      ? summaries
+      : summaries.filter((summary) => summary.commitHash === commitHash);
+
+  return matchingSummaries.reduce<RequestCounts>(
+    (counts, summary) => ({
+      active: counts.active + summary.activeRequests,
+      incidents: counts.incidents + summary.incidentRequests,
+      history: counts.history + summary.completedRequests,
+    }),
+    { active: 0, incidents: 0, history: 0 },
+  );
+}
+
 export function filterRequestsByWorkflowCommitHash(
   requests: Request[],
   commitHash: string,
 ) {
-  if (commitHash === "all") {
+  if (commitHash === WORKFLOW_COMMIT_ALL_FILTER) {
     return requests;
   }
   return requests.filter(
@@ -102,6 +133,9 @@ export function buildWorkflowCommitOptions(
   runtime?: RuntimeSummary,
 ) {
   const commits = new Map<string, string>();
+  for (const summary of runtime?.workflowCommits ?? []) {
+    addWorkflowCommitSummary(commits, summary);
+  }
   for (const deployment of runtime?.deployments ?? []) {
     if (deployment.commitHash && !commits.has(deployment.commitHash)) {
       commits.set(deployment.commitHash, deployment.createdAt);
@@ -128,12 +162,21 @@ export function buildWorkflowCommitOptions(
     .map(([commitHash]) => commitHash);
 }
 
+function addWorkflowCommitSummary(
+  commits: Map<string, string>,
+  summary: WorkflowCommitSummary,
+) {
+  if (summary.commitHash && !commits.has(summary.commitHash)) {
+    commits.set(summary.commitHash, summary.latestRequestAt);
+  }
+}
+
 export function shouldLoadWorkflowCommit(
   selectedCommitHash: string,
   activeCommitHash?: string,
 ) {
   return (
-    selectedCommitHash !== "all" &&
+    selectedCommitHash !== WORKFLOW_COMMIT_ALL_FILTER &&
     Boolean(selectedCommitHash) &&
     selectedCommitHash !== activeCommitHash
   );
@@ -163,6 +206,9 @@ export function displayWorkflowVersion(
 }
 
 export function shortCommitHash(commitHash: string) {
+  if (commitHash === WORKFLOW_COMMIT_ALL_FILTER) {
+    return WORKFLOW_COMMIT_ALL_LABEL;
+  }
   if (commitHash.startsWith("local:")) {
     return commitHash.slice(0, "local:".length + 8);
   }
@@ -170,6 +216,12 @@ export function shortCommitHash(commitHash: string) {
     return commitHash.slice(0, "graph:".length + 8);
   }
   return commitHash.slice(0, 8);
+}
+
+export function formatWorkflowCommitOption(commitHash: string) {
+  return commitHash === WORKFLOW_COMMIT_ALL_FILTER
+    ? WORKFLOW_COMMIT_ALL_LABEL
+    : shortCommitHash(commitHash);
 }
 
 export function recentEvents(events: RequestEvent[], limit: number) {

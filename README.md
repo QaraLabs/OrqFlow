@@ -75,9 +75,15 @@ Git deployments use the real commit hash from the deployed repository. Local dep
 - Fast tests: `task test`
 - Lint/type checks: `task lint`
 - Full quality gate: `task check`
+- Release gate: `task release-check`
 - Full build: `task build`
 - Runtime and web dev loop: `task dev`
 - Live example: `task clean APPROVE=y`, `task example APPROVE=y`, `task demo`, `task clean APPROVE=y`
+
+## Release Surface
+
+`docker build -t orqflow:pre-v1 .` builds one release image with the Go runtime, API, worker, operator console assets, and modeler UI assets.
+The default command is `orqflow serve`; the same image can run modeler workflows with `orqflow modeler --workflow path/to/workflow.orq --addr :17402`.
 
 ## Editor Support
 
@@ -109,8 +115,8 @@ See [Editor Support](./wiki/editors.md) for extension development, rebuild, and 
 ## Required Dependencies
 
 - Go 1.26.1 or newer, matching `go.mod`.
-- Node.js with Corepack or a local pnpm install.
-- pnpm 10.17.0, matching the root `packageManager` field.
+- Node.js >=25 with Corepack or a local pnpm install.
+- pnpm >=11.
 - go-task 3.x, exposed as `task`.
 - sqlc for generated Postgres query code.
 - Docker with Compose support for local Postgres.
@@ -119,6 +125,8 @@ See [Editor Support](./wiki/editors.md) for extension development, rebuild, and 
 - protoc plus `protoc-gen-go`, `protoc-gen-go-grpc`, `protoc-gen-grpc-gateway`, and `protoc-gen-openapiv2` for generated contract transports.
 - git, bash, sort, xargs, sha256sum, mkdir, cp, and rm for Taskfile build/cache/cleanup commands.
 - lsof or fuser, plus pgrep on Linux, for local process cleanup.
+
+The root `package.json` is the JS toolchain source of truth for Node/pnpm compatibility via `engines` and `packageManager`, currently `pnpm@11.0.0`.
 
 Optional editor-extension development dependencies:
 

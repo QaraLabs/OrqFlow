@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 	"github.com/google/uuid"
@@ -39,6 +40,7 @@ const (
 	requestEventHistoryLimit = 100
 	runtimeRecentEventLimit  = 50
 	runtimeDeploymentLimit   = 50
+	topicUsageRequestLimit   = -1
 	defaultWorkerBatchSize   = 32
 	defaultWorkerConcurrency = 4
 	defaultWorkerLeaseTTL    = 30 * time.Second
@@ -155,8 +157,12 @@ func (s *Service) GetRequest(ctx context.Context, requestID string) (Request, er
 	return request, nil
 }
 
-func (s *Service) ListRequests(ctx context.Context, includeCompleted bool) ([]Request, error) {
-	return s.repo.ListRequests(ctx, includeCompleted)
+func (s *Service) ListRequests(ctx context.Context, includeCompleted bool, limit int) ([]Request, error) {
+	return s.repo.ListRequests(ctx, includeCompleted, limit)
+}
+
+func (s *Service) SearchRequests(ctx context.Context, input operator.SearchInput) (operator.RequestsPage, error) {
+	return s.repo.SearchRequests(ctx, input)
 }
 
 func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
@@ -165,26 +171,14 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 	if err != nil && !noActiveWorkflow {
 		return RuntimeSummary{}, err
 	}
-	requests, err := s.repo.ListRequests(ctx, true)
+	counts, err := s.repo.RequestStatusCounts(ctx)
 	if err != nil {
 		return RuntimeSummary{}, err
 	}
 	status, _ := s.repo.RuntimeStatus(ctx)
+	workflowCommits, _ := s.repo.RequestWorkflowCommitSummaries(ctx)
 	deployments, _ := s.repo.ListDeployments(ctx, runtimeDeploymentLimit)
 	recentEvents, _ := s.repo.ListRecentEvents(ctx, runtimeRecentEventLimit)
-	activeCount := 0
-	completedCount := 0
-	incidentCount := 0
-	for _, request := range requests {
-		switch request.Status {
-		case RequestStatusActive:
-			activeCount++
-		case RequestStatusCompleted, RequestStatusFailed:
-			completedCount++
-		case RequestStatusIncidentRestartable:
-			incidentCount++
-		}
-	}
 	recentLogs := []LogEntry{}
 	if s.logEntriesFn != nil {
 		recentLogs = s.logEntriesFn()
@@ -200,9 +194,10 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 		System:             RuntimeSystem{Now: time.Now().UTC()},
 		WorkflowStatus:     status,
 		Deployments:        deployments,
-		ActiveRequests:     activeCount,
-		CompletedRequests:  completedCount,
-		IncidentRequests:   incidentCount,
+		WorkflowCommits:    workflowCommits,
+		ActiveRequests:     counts.Active,
+		CompletedRequests:  counts.Completed,
+		IncidentRequests:   counts.Incident,
 		ServiceTopics:      serviceTopics,
 		RecentEvents:       recentEvents,
 		RecentLogs:         recentLogs,
@@ -487,7 +482,7 @@ func (s *Service) TopicUsages(ctx context.Context) ([]TopicUsage, error) {
 		return nil, err
 	}
 	usages := topicDeclarations(activeSnapshot.SourceContract)
-	requests, err := s.repo.ListRequests(ctx, false)
+	requests, err := s.repo.ListRequests(ctx, false, topicUsageRequestLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -547,10 +542,19 @@ func (s *Service) RuntimeWorkers(ctx context.Context) ([]RuntimeWorkerSummary, e
 	return s.repo.RuntimeWorkers(ctx)
 }
 
-func (s *Service) PublishWorkflow(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) (WorkflowSnapshot, error) {
+func (s *Service) publishWorkflowForTest(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) (WorkflowSnapshot, error) {
 	source = ensureSourceMetadata(source, sourceContract)
 	if current, err := s.repo.ActiveSnapshot(ctx); err == nil && current.SnapshotID == source.SourceGraphHash {
 		return current, nil
+	}
+	if existing, err := s.repo.WorkflowSnapshot(ctx, source.SourceGraphHash); err == nil {
+		status := RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, SnapshotID: existing.SnapshotID, CommitHash: existing.CommitHash, ShortCommitHash: existing.ShortCommitHash, SourceRef: existing.SourceRef, SourceGraphHash: existing.SourceGraphHash}
+		if err := s.repo.PublishSnapshot(ctx, existing, status); err != nil {
+			return WorkflowSnapshot{}, err
+		}
+		return existing, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return WorkflowSnapshot{}, err
 	}
 	latestRevision, err := s.repo.LatestSnapshotRevision(ctx, source.SourceGraphHash)
 	if err != nil {
@@ -591,6 +595,11 @@ func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInpu
 	if currentErr == nil && current.SnapshotID == sourceMeta.SourceGraphHash {
 		snapshot = current
 		status = WorkflowDeploymentStatusUnchanged
+	} else if existing, err := s.repo.WorkflowSnapshot(ctx, sourceMeta.SourceGraphHash); err == nil {
+		snapshot = existing
+	} else if !errors.Is(err, ErrNotFound) {
+		_ = s.MarkWorkflowDeploymentError(ctx, err)
+		return WorkflowDeployment{}, err
 	} else {
 		latestRevision, err := s.repo.LatestSnapshotRevision(ctx, sourceMeta.SourceGraphHash)
 		if err != nil {

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
@@ -16,7 +18,8 @@ import (
 type workflowService interface {
 	CreateRequest(ctx context.Context, payload map[string]any, correlationID string) (workflow.Request, error)
 	GetRequest(ctx context.Context, requestID string) (workflow.Request, error)
-	ListRequests(ctx context.Context, includeCompleted bool) ([]workflow.Request, error)
+	ListRequests(ctx context.Context, includeCompleted bool, limit int) ([]workflow.Request, error)
+	SearchRequests(ctx context.Context, input operator.SearchInput) (operator.RequestsPage, error)
 	RuntimeSummary(ctx context.Context) (workflow.RuntimeSummary, error)
 	RuntimeQueue(ctx context.Context) (workflow.RuntimeQueueSummary, error)
 	RuntimeWorkers(ctx context.Context) ([]workflow.RuntimeWorkerSummary, error)
@@ -36,12 +39,16 @@ type Handler struct {
 	service                       workflowService
 	info                          system.Info
 	operatorCreateRequestsEnabled bool
+	controlToken                  string
 	deployToken                   string
+	webDir                        string
 }
 
 type Options struct {
 	OperatorCreateRequestsEnabled bool
+	ControlToken                  string
 	DeployToken                   string
+	WebDir                        string
 }
 
 func New(service workflowService, options ...Options) http.Handler {
@@ -49,7 +56,7 @@ func New(service workflowService, options ...Options) http.Handler {
 	if len(options) > 0 {
 		opts = options[0]
 	}
-	h := &Handler{service: service, info: system.Current(), operatorCreateRequestsEnabled: opts.OperatorCreateRequestsEnabled, deployToken: opts.DeployToken}
+	h := &Handler{service: service, info: system.Current(), operatorCreateRequestsEnabled: opts.OperatorCreateRequestsEnabled, controlToken: opts.ControlToken, deployToken: opts.DeployToken, webDir: opts.WebDir}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", h.healthz)
 	mux.HandleFunc("/readyz", h.readyz)
@@ -71,7 +78,18 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc(routeOperatorTopics, h.operatorTopics)
 	mux.HandleFunc(routeOperatorStream, h.operatorStream)
 	mux.HandleFunc(routeOperatorLogs, h.operatorLogs)
-	return withMetadata(mux)
+	mux.HandleFunc("/", h.web)
+	return withMetadata(h.withControlAuth(mux))
+}
+
+func (h *Handler) withControlAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.controlToken != "" && strings.HasPrefix(r.URL.Path, "/api/v1/operator/") && !authorizedBearer(r, h.controlToken) {
+			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: ErrorCodeUnauthorized, Message: "control token is required"}})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *Handler) taskByTopic(w http.ResponseWriter, r *http.Request) {
@@ -154,6 +172,23 @@ func (h *Handler) metrics(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("# HELP orqflow_runtime_up backend runtime availability\n# TYPE orqflow_runtime_up gauge\norqflow_runtime_up 1\n"))
 }
 
+func (h *Handler) web(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/tasks") {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if h.webDir == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"message": "OrqFlow API is running"})
+		return
+	}
+	path := filepath.Join(h.webDir, filepath.Clean(r.URL.Path))
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		http.ServeFile(w, r, path)
+		return
+	}
+	http.ServeFile(w, r, filepath.Join(h.webDir, "index.html"))
+}
+
 func (h *Handler) systemInfo(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, h.info)
 }
@@ -183,10 +218,15 @@ func (h *Handler) deployments(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if h.deployToken != "" {
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if token == "" || token != h.deployToken {
-			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: ErrorCodeUnauthorized, Message: "deployment token is required"}})
+	token := h.controlToken
+	message := "control token is required"
+	if token == "" {
+		token = h.deployToken
+		message = "deployment token is required"
+	}
+	if token != "" {
+		if !authorizedBearer(r, token) {
+			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: ErrorCodeUnauthorized, Message: message}})
 			return
 		}
 	}
@@ -290,13 +330,8 @@ func (h *Handler) operatorRequestsSearch(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	items, err := h.service.ListRequests(r.Context(), true)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
 	query := r.URL.Query()
-	page := operator.SearchRequests(items, operator.SearchInput{
+	page, err := h.service.SearchRequests(r.Context(), operator.SearchInput{
 		Tab:                query.Get("tab"),
 		WorkflowCommitHash: query.Get("workflowCommitHash"),
 		RequestSearch:      query.Get("requestSearch"),
@@ -304,6 +339,10 @@ func (h *Handler) operatorRequestsSearch(w http.ResponseWriter, r *http.Request)
 		Page:               operator.ParsePositiveInt(query.Get("page"), operator.DefaultPage),
 		PageSize:           operator.ParsePositiveInt(query.Get("pageSize"), operator.DefaultPageSize),
 	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, page)
 }
 
@@ -447,12 +486,22 @@ func (h *Handler) createRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.ListRequests(r.Context(), true)
+	pageSize := operator.ParsePositiveInt(r.URL.Query().Get("pageSize"), operator.MaxPageSize)
+	if pageSize > operator.MaxPageSize {
+		pageSize = operator.MaxPageSize
+	}
+	items, err := h.service.ListRequests(r.Context(), true, pageSize)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func authorizedBearer(r *http.Request, token string) bool {
+	value := strings.TrimSpace(r.Header.Get("Authorization"))
+	prefix, raw, ok := strings.Cut(value, " ")
+	return ok && strings.EqualFold(prefix, "Bearer") && raw == token
 }
 
 func (h *Handler) activeWorkflowForRead(w http.ResponseWriter, r *http.Request) (workflow.WorkflowSnapshot, bool) {

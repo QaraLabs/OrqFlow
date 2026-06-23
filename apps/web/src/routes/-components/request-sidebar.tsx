@@ -26,7 +26,10 @@ import {
 import type { RequestCounts } from "./operator-state";
 import type { RuntimeSummary } from "./types";
 
-import { shortCommitHash } from "./operator-state";
+import {
+  WORKFLOW_COMMIT_ALL_FILTER,
+  formatWorkflowCommitOption,
+} from "./operator-state";
 
 export type OperatorView = "instances" | "runtime";
 
@@ -65,26 +68,23 @@ export function RequestSidebar(props: {
           <SidebarGroupContent>
             <Select
               value={props.activeCommitHash}
-              disabled={props.commitOptions.length === 0}
               onValueChange={props.onChangeWorkflowCommitHash}
             >
               <SelectTrigger
                 aria-label="Filter by workflow commit"
                 className="h-8 w-full font-mono"
               >
-                <SelectValue placeholder="No commits" />
+                <SelectValue placeholder="All commits" />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value={WORKFLOW_COMMIT_ALL_FILTER}>
+                  {formatWorkflowCommitOption(WORKFLOW_COMMIT_ALL_FILTER)}
+                </SelectItem>
                 {props.commitOptions.map((commitHash) => (
                   <SelectItem key={commitHash} value={commitHash}>
-                    {shortCommitHash(commitHash)}
+                    {formatWorkflowCommitOption(commitHash)}
                   </SelectItem>
                 ))}
-                {props.commitOptions.length === 0 ? (
-                  <SelectItem value="all" disabled>
-                    No commits
-                  </SelectItem>
-                ) : null}
               </SelectContent>
             </Select>
           </SidebarGroupContent>

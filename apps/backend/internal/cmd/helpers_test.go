@@ -317,7 +317,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
+  start CreateOrderReceiver -> done;
+  end ok done;
 }
 `), 0o644); err != nil {
 		t.Fatal(err)
@@ -446,7 +447,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
+  start CreateOrderReceiver -> done;
+  end ok done;
   returns start.output;
 }
 `

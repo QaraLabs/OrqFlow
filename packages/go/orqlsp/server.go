@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -232,7 +233,7 @@ func References(uri string, text string, position Position, includeDeclaration b
 	if !hasDeclaration {
 		return nil
 	}
-	locations := index.references(uri, word)
+	locations := index.references(uri, index.referenceWords(word))
 	if includeDeclaration {
 		return locations
 	}
@@ -360,6 +361,7 @@ type documentIndex struct {
 	TopLevelDeclarations []indexedDeclaration
 	Backends             map[string]indexedDeclaration
 	FlowBlocks           map[string]indexedDeclaration
+	ReferenceAliases     map[string][]string
 	Cubes                []indexedCube
 	Flows                []indexedFlow
 }
@@ -380,10 +382,11 @@ type flowBlockDeclarationPattern struct {
 func newDocumentIndex(text string) documentIndex {
 	rawLines := strings.Split(text, "\n")
 	index := documentIndex{
-		Lines:      make([]indexedLine, len(rawLines)),
-		TopLevel:   map[string]indexedDeclaration{},
-		Backends:   map[string]indexedDeclaration{},
-		FlowBlocks: map[string]indexedDeclaration{},
+		Lines:            make([]indexedLine, len(rawLines)),
+		TopLevel:         map[string]indexedDeclaration{},
+		Backends:         map[string]indexedDeclaration{},
+		FlowBlocks:       map[string]indexedDeclaration{},
+		ReferenceAliases: map[string][]string{},
 	}
 	for lineNumber, raw := range rawLines {
 		index.Lines[lineNumber] = indexedLine{Raw: raw, Stripped: stripLineComment(raw)}
@@ -433,9 +436,8 @@ func newDocumentIndex(text string) documentIndex {
 						declaration.Name = pattern.FixedName
 					}
 					declaration.SymbolKind = pattern.SymbolKind
-					flow.Blocks[declaration.Name] = declaration
+					index.indexFlowBlock(&flow, declaration)
 					flow.Declarations = append(flow.Declarations, declaration)
-					index.FlowBlocks[declaration.Name] = declaration
 					break
 				}
 			}
@@ -443,6 +445,23 @@ func newDocumentIndex(text string) documentIndex {
 		}
 	}
 	return index
+}
+
+func (d *documentIndex) indexFlowBlock(flow *indexedFlow, declaration indexedDeclaration) {
+	aliases := flowBlockReferenceAliases(declaration.Name)
+	for _, alias := range aliases {
+		flow.Blocks[alias] = declaration
+		d.FlowBlocks[alias] = declaration
+		d.ReferenceAliases[alias] = aliases
+	}
+}
+
+func flowBlockReferenceAliases(name string) []string {
+	aliases := []string{name}
+	if kebab := orqcontract.KebabName(name); kebab != "" && kebab != name {
+		aliases = append(aliases, kebab)
+	}
+	return aliases
 }
 
 func keywordAlternation(keywords []string) string {
@@ -659,26 +678,44 @@ func (d documentIndex) declarationForWordAtPosition(word string, position Positi
 	return indexedDeclaration{}, false
 }
 
-func (d documentIndex) references(uri string, word string) []Location {
+func (d documentIndex) referenceWords(word string) []string {
+	if aliases, ok := d.ReferenceAliases[word]; ok {
+		return aliases
+	}
+	return []string{word}
+}
+
+func (d documentIndex) references(uri string, words []string) []Location {
 	var locations []Location
-	for lineNumber, line := range d.Lines {
-		limit := len(line.Stripped)
-		for offset := 0; offset < limit; {
-			index := strings.Index(line.Raw[offset:limit], word)
-			if index < 0 {
-				break
+	seen := map[string]struct{}{}
+	for _, word := range words {
+		for lineNumber, line := range d.Lines {
+			limit := len(line.Stripped)
+			for offset := 0; offset < limit; {
+				index := strings.Index(line.Raw[offset:limit], word)
+				if index < 0 {
+					break
+				}
+				start := offset + index
+				end := start + len(word)
+				key := fmt.Sprintf("%d:%d:%d", lineNumber, start, end)
+				if _, ok := seen[key]; !ok && isIdentifierBoundary(line.Raw, start, end) && !insideString(line.Raw[:start]) {
+					seen[key] = struct{}{}
+					locations = append(locations, Location{
+						URI:   uri,
+						Range: d.rangeForBytes(lineNumber, start, end),
+					})
+				}
+				offset = end
 			}
-			start := offset + index
-			end := start + len(word)
-			if isIdentifierBoundary(line.Raw, start, end) && !insideString(line.Raw[:start]) {
-				locations = append(locations, Location{
-					URI:   uri,
-					Range: d.rangeForBytes(lineNumber, start, end),
-				})
-			}
-			offset = end
 		}
 	}
+	sort.Slice(locations, func(i, j int) bool {
+		if locations[i].Range.Start.Line != locations[j].Range.Start.Line {
+			return locations[i].Range.Start.Line < locations[j].Range.Start.Line
+		}
+		return locations[i].Range.Start.Character < locations[j].Range.Start.Character
+	})
 	return locations
 }
 

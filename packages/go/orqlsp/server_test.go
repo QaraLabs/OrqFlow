@@ -466,6 +466,50 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestDefinitionAndReferencesResolveLayoutKebabBlockAliases(t *testing.T) {
+	text := `syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+
+flow CreateOrderFlow {
+  start CreateOrderReceiver -> validate_v2;
+  call validate_v2 ValidateOrder -> done;
+  end ok done;
+}
+
+layout CreateOrderFlow {
+  block validate-v2 at 120,0;
+}
+`
+	position := positionOf(t, text, "block validate-v2", "validate-v2")
+	location := Definition("file:///tmp/workflow.orq", text, position)
+	if location == nil {
+		t.Fatal("expected definition location")
+	}
+	if location.Range.Start.Line != 18 {
+		t.Fatalf("expected layout alias to resolve to call block declaration, got %+v", location.Range)
+	}
+	locations := References("file:///tmp/workflow.orq", text, position, true)
+	if got, want := len(locations), 3; got != want {
+		t.Fatalf("expected %d references for raw and kebab block names, got %d: %+v", want, got, locations)
+	}
+	if locations[0].Range.Start.Line != 17 || locations[1].Range.Start.Line != 18 || locations[2].Range.Start.Line != 23 {
+		t.Fatalf("unexpected layout alias reference locations: %+v", locations)
+	}
+}
+
 func TestDocumentSymbolsUseContractMetadataKinds(t *testing.T) {
 	text := `syntax = "orq/v1";
 package demo.orders.v1;

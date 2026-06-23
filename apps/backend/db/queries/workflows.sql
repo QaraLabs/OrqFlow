@@ -1,4 +1,4 @@
--- name: CreateWorkflowSnapshot :exec
+-- name: CreateWorkflowSnapshot :execrows
 INSERT INTO workflow_snapshots (
   snapshot_id,
   commit_hash,
@@ -28,19 +28,7 @@ INSERT INTO workflow_snapshots (
   sqlc.arg(published_at),
   sqlc.arg(contract_updated_at)
 )
-ON CONFLICT (snapshot_id) DO UPDATE
-SET commit_hash = EXCLUDED.commit_hash,
-    short_commit_hash = EXCLUDED.short_commit_hash,
-    source_ref = EXCLUDED.source_ref,
-    source_graph_hash = EXCLUDED.source_graph_hash,
-    source_graph = EXCLUDED.source_graph,
-    revision = EXCLUDED.revision,
-    lifecycle = EXCLUDED.lifecycle,
-    definition = EXCLUDED.definition,
-    source_contract = EXCLUDED.source_contract,
-    validation = EXCLUDED.validation,
-    published_at = EXCLUDED.published_at,
-    contract_updated_at = EXCLUDED.contract_updated_at;
+ON CONFLICT (snapshot_id) DO NOTHING;
 
 -- name: UpsertWorkflowRuntime :exec
 INSERT INTO workflow_runtime (

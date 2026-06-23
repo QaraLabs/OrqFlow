@@ -3,10 +3,13 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
 
@@ -200,16 +203,84 @@ func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRe
 
 func (r *benchmarkRepo) BootstrapEmpty(context.Context, RuntimeStatus) error { return nil }
 
-func (r *benchmarkRepo) ListRequests(_ context.Context, includeCompleted bool) ([]Request, error) {
+func (r *benchmarkRepo) ListRequests(_ context.Context, includeCompleted bool, limit int) ([]Request, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if limit < 0 {
+		limit = len(r.requests)
+	} else if limit == 0 || limit > operator.MaxPageSize {
+		limit = operator.MaxPageSize
+	}
+	requests := make([]Request, 0, len(r.requests))
+	for _, request := range r.requests {
+		if includeCompleted || (request.Status != RequestStatusCompleted && request.Status != RequestStatusFailed && request.Status != RequestStatusCancelled) {
+			requests = append(requests, request)
+		}
+		if len(requests) == limit {
+			break
+		}
+	}
+	return requests, nil
+}
+
+func (r *benchmarkRepo) SearchRequests(_ context.Context, input operator.SearchInput) (operator.RequestsPage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	requests := make([]Request, 0, len(r.requests))
 	for _, request := range r.requests {
-		if includeCompleted || request.Status != RequestStatusCompleted {
-			requests = append(requests, request)
+		requests = append(requests, request)
+	}
+	return operator.SearchRequests(requests, input), nil
+}
+
+func (r *benchmarkRepo) RequestStatusCounts(context.Context) (RequestStatusCounts, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	counts := RequestStatusCounts{}
+	for _, request := range r.requests {
+		switch request.Status {
+		case RequestStatusActive:
+			counts.Active++
+		case RequestStatusCompleted, RequestStatusFailed, RequestStatusCancelled:
+			counts.Completed++
+		case RequestStatusIncidentRestartable:
+			counts.Incident++
 		}
 	}
-	return requests, nil
+	return counts, nil
+}
+
+func (r *benchmarkRepo) RequestWorkflowCommitSummaries(context.Context) ([]WorkflowCommitSummary, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	byCommit := map[string]WorkflowCommitSummary{}
+	for _, request := range r.requests {
+		summary := byCommit[request.WorkflowCommitHash]
+		summary.CommitHash = request.WorkflowCommitHash
+		summary.ShortCommitHash = request.WorkflowShortCommitHash
+		summary.SourceRef = request.WorkflowSourceRef
+		if request.UpdatedAt.After(summary.LatestRequestAt) {
+			summary.LatestRequestAt = request.UpdatedAt
+		}
+		summary.TotalRequests++
+		if request.Status == RequestStatusCompleted || request.Status == RequestStatusFailed || request.Status == RequestStatusCancelled {
+			summary.CompletedRequests++
+		} else {
+			summary.ActiveRequests++
+		}
+		if request.Incident != nil || strings.HasPrefix(string(request.Status), "incident") {
+			summary.IncidentRequests++
+		}
+		byCommit[request.WorkflowCommitHash] = summary
+	}
+	summaries := make([]WorkflowCommitSummary, 0, len(byCommit))
+	for _, summary := range byCommit {
+		summaries = append(summaries, summary)
+	}
+	sort.SliceStable(summaries, func(i, j int) bool {
+		return summaries[i].LatestRequestAt.After(summaries[j].LatestRequestAt)
+	})
+	return summaries, nil
 }
 
 func (r *benchmarkRepo) ListDeployments(_ context.Context, limit int) ([]WorkflowDeploymentSummary, error) {

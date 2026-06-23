@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -52,10 +53,18 @@ func Build(ctx context.Context, cfg config.RuntimeConfig) (*Runtime, error) {
 	if err := service.BootstrapEmpty(ctx); err != nil {
 		return nil, err
 	}
-	handler := httpapi.New(service, httpapi.Options{OperatorCreateRequestsEnabled: cfg.OperatorCreateRequestsEnabled, DeployToken: cfg.DeployToken})
+	handler := httpapi.New(service, httpapi.Options{OperatorCreateRequestsEnabled: cfg.OperatorCreateRequestsEnabled, ControlToken: cfg.ControlToken, DeployToken: cfg.DeployToken, WebDir: webDistDir(cfg.ProjectRoot)})
 	runtime := &Runtime{Config: cfg, Logger: logger, LogBuffer: logBuffer, Store: store, Service: service, HTTPServer: &http.Server{Addr: cfg.HTTPAddr, Handler: handler}}
 	success = true
 	return runtime, nil
+}
+
+func webDistDir(projectRoot string) string {
+	webDir := filepath.Join(projectRoot, "apps", "web", "dist")
+	if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
+		return ""
+	}
+	return webDir
 }
 
 func parseLogLevel(value string) slog.Level {

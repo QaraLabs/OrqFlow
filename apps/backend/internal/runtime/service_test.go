@@ -24,7 +24,7 @@ func TestRuntimeProvidersAndWorkflowAccessors(t *testing.T) {
 	if _, err := service.RuntimeStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.PublishWorkflow(ctx, benchmarkDefinition(), "benchmark-updated", SourceMetadataForContent([]byte("benchmark-updated"))); err != nil {
+	if _, err := service.publishWorkflowForTest(ctx, benchmarkDefinition(), "benchmark-updated", SourceMetadataForContent([]byte("benchmark-updated"))); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -599,7 +599,7 @@ func TestRequestAdvancesOnPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	published, err := service.PublishWorkflow(ctx, newDefinition, "benchmark-with-inserted-service", SourceMetadataForContent([]byte("benchmark-with-inserted-service")))
+	published, err := service.publishWorkflowForTest(ctx, newDefinition, "benchmark-with-inserted-service", SourceMetadataForContent([]byte("benchmark-with-inserted-service")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +671,7 @@ func TestRequestsPinSnapshotIDWhenGitCommitIsShared(t *testing.T) {
 		SourceGraphHash: "same-commit-v2-graph",
 		SourceGraph:     []workflow.SourceGraphFile{{Ref: "same-commit-v2.orq", Hash: "same-commit-v2-source"}},
 	}
-	newSnapshot, err := service.PublishWorkflow(ctx, newDefinition, "same commit v2", source)
+	newSnapshot, err := service.publishWorkflowForTest(ctx, newDefinition, "same commit v2", source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -748,7 +748,7 @@ func TestHandleReceiveUsesPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 	if waiting.ActiveExecutions[0].WaitingTopic != "approval-v1" {
 		t.Fatalf("expected old waiting topic, got %+v", waiting.ActiveExecutions[0])
 	}
-	if _, err := service.PublishWorkflow(ctx, newDefinition, "benchmark-with-new-receive-topic", SourceMetadataForContent([]byte("benchmark-with-new-receive-topic"))); err != nil {
+	if _, err := service.publishWorkflowForTest(ctx, newDefinition, "benchmark-with-new-receive-topic", SourceMetadataForContent([]byte("benchmark-with-new-receive-topic"))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -901,7 +901,7 @@ func TestTeleportRequestCanSwitchWorkflowSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	published, err := service.PublishWorkflow(ctx, newDefinition, "teleport-v2", SourceMetadataForContent([]byte("teleport-v2")))
+	published, err := service.publishWorkflowForTest(ctx, newDefinition, "teleport-v2", SourceMetadataForContent([]byte("teleport-v2")))
 	if err != nil {
 		t.Fatal(err)
 	}

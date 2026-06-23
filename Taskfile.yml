@@ -47,6 +47,72 @@ tasks:
       - task: test
       - task: lint
 
+  release-check:
+    desc: Run pre-release checks for the unified runtime, web, and modeler image surface
+    cmds:
+      - task: release-check:backend
+      - task: release-check:web
+      - task: release-check:modeler
+
+  release-check:backend:
+    desc: Run runtime-focused pre-release verification and build the unified image
+    cmds:
+      - task: generate
+      - task: _build-orqflow
+      - go test ./...
+      - go test -tags=e2e ./apps/backend/internal/app ./apps/backend/internal/database
+      - docker build -t orqflow:pre-v1 .
+
+  release-check:web:
+    desc: Run web-focused pre-release verification
+    cmds:
+      - task: _build-web
+      - pnpm --filter @orqflow/web lint
+      - pnpm --filter @orqflow/web type-check
+      - pnpm --filter @orqflow/web test
+
+  release-check:modeler:
+    desc: Run modeler startup-oriented and UI-related pre-release verification
+    cmds:
+      - task: generate
+      - task: _build-orqflow
+      - task: _build-web
+      - |
+          bash -uc '
+            set -euo pipefail
+            modeler_addr=":17402"
+            modeler_url="http://127.0.0.1${modeler_addr}"
+            modeler_log="/tmp/orqflow-modeler-release-check.log"
+            modeler_pid=""
+
+            cleanup() {
+              if [ -n "${modeler_pid}" ] && kill -0 "${modeler_pid}" 2>/dev/null; then
+                kill "${modeler_pid}" 2>/dev/null || true
+                wait "${modeler_pid}" 2>/dev/null || true
+              fi
+            }
+            trap cleanup EXIT INT TERM
+
+            {{.BIN}}/orqflow modeler --workflow ./examples/orders-mini/workflow.orq --no-open --addr "${modeler_addr}" >"${modeler_log}" 2>&1 &
+            modeler_pid=$!
+
+            for attempt in $(seq 1 30); do
+              if curl -fsS "${modeler_url}/api/v1/modeler/home" >/dev/null; then
+                break
+              fi
+              if ! kill -0 "${modeler_pid}" 2>/dev/null; then
+                cat "${modeler_log}"
+                exit 1
+              fi
+              sleep 1
+            done
+
+            curl -fsS "${modeler_url}/api/v1/modeler/home" >/dev/null
+            curl -fsS "${modeler_url}/api/v1/modeler/workflow" >/dev/null
+
+            pnpm --filter @orqflow/web test
+          '
+
   test:
     desc: Generate local outputs and run Go plus web tests
     cmds:

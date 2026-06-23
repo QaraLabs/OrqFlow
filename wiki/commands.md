@@ -8,8 +8,12 @@ The root `Taskfile.yml` is the command source of truth. Run `task` or `task --li
 - `task generate`: run `sqlc generate`, validate/generate the example contract, and run `go generate ./...`.
 - `task build`: run generation, build `bin/orqflow`, `bin/orqc`, `bin/orqlsp`, and build web assets.
 - `task check`: run `task test` and `task lint`.
+- `task release-check`: run pre-release validation for the unified runtime, web, and modeler image surface.
 - `task test`: run generation, `go test ./...`, and `pnpm --filter @orqflow/web test`.
 - `task lint`: run generation, `sqlc vet`, contract check, `go vet ./...`, cached `golangci-lint run ./...`, cached web lint, and cached web type-check.
+- `task release-check:backend`: build the runtime, run DB/e2e checks, backend tests, and unified Docker image build.
+- `task release-check:web`: build web assets, run web lint, type-check, and web tests.
+- `task release-check:modeler`: build web + backend dependencies, run modeler startup checks, and web/modeler tests.
 - `task fmt`: format Go files with gofumpt/gci and web files with Prettier.
 - `task dev`: run the OrqFlow runtime and Vite web dev server.
 - `task example APPROVE=y`: prepare local runtime files, preflight-validate the example `.orq` file and runtime env, start runtime/receiver/web processes, and deploy the current local example workflow.
@@ -41,7 +45,7 @@ Deploys a committed `.orq` file. Without an explicit path, the CLI discovers the
 orqflow deploy --local examples/orders-mini/workflow.orq
 ```
 
-Deploys current local file content without requiring a clean git commit. The deploy client uses `--url`, then `ORQFLOW_URL`, then `ORQFLOW_API`, then `http://127.0.0.1:17400`. It uses `--token`, then `ORQFLOW_TOKEN`, then `ORQFLOW_DEPLOY_TOKEN`.
+Deploys current local file content without requiring a clean git commit. The deploy client uses `--url`, then `ORQFLOW_URL`, then `ORQFLOW_API`, then `http://127.0.0.1:17400`. It uses `--token`, then `ORQFLOW_TOKEN`, then `ORQFLOW_CONTROL_TOKEN`, then `ORQFLOW_DEPLOY_TOKEN`.
 
 ```bash
 orqflow modeler examples/orders-mini/workflow.orq

@@ -100,10 +100,10 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder -> approval note "Needs approval";
-  receive approval = ApproveOrderReceiver;
-  returns validate.output;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder -> approval note "Needs approval";
+  wait approval ApproveOrderReceiver timeout 24h -> done;
+  end ok done returns validate.output;
 }
 `), "workflow.orq")
 	if err != nil {
@@ -124,8 +124,8 @@ flow CreateOrderFlow {
 	if got := definition.Blocks[1].ErrorRoutes; len(got) != 1 || got[0].Error != "CustomerNotFound" || got[0].Target != "approval" {
 		t.Fatalf("unexpected service error routes %+v", got)
 	}
-	if definition.Blocks[2].ID != "approval" || definition.Blocks[2].Kind != BlockKindReceive || definition.Blocks[2].Topic != "approve-order-receiver" {
-		t.Fatalf("unexpected receive block %+v", definition.Blocks[2])
+	if definition.Blocks[2].ID != "approval" || definition.Blocks[2].Kind != BlockKindReceive || definition.Blocks[2].Topic != "approve-order-receiver" || definition.Blocks[2].Duration != "24h" {
+		t.Fatalf("unexpected wait block %+v", definition.Blocks[2])
 	}
 	if got := definition.Blocks[1].Outgoing[0]; got.To != "approval" || got.Annotation != "Needs approval" {
 		t.Fatalf("unexpected explicit edge %+v", got)
@@ -140,7 +140,7 @@ flow CreateOrderFlow {
 	}
 }
 
-func TestLoadDefinitionFromContractBuildsTaskKillAndColors(t *testing.T) {
+func TestLoadDefinitionFromContractBuildsTaskEndAndColors(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
@@ -159,10 +159,9 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  task review_needed color amber;
-  kill skip_notify color black;
-  returns start.output;
+  start CreateOrderReceiver -> review_needed;
+  task review_needed color amber -> skip_notify;
+  end failure skip_notify;
 }
 `), "workflow.orq")
 	if err != nil {
@@ -171,12 +170,12 @@ flow CreateOrderFlow {
 	if got := definition.Blocks[1]; got.ID != "review-needed" || got.Kind != BlockKindTask || got.Color != "amber" {
 		t.Fatalf("unexpected task block %+v", got)
 	}
-	if got := definition.Blocks[2]; got.ID != "skip-notify" || got.Kind != BlockKindKill || got.Color != "black" || len(got.Outgoing) != 0 {
-		t.Fatalf("unexpected kill block %+v", got)
+	if got := definition.Blocks[2]; got.ID != "skip-notify" || got.Kind != BlockKindEnd || got.EndStatus != "failure" || len(got.Outgoing) != 0 {
+		t.Fatalf("unexpected end block %+v", got)
 	}
 }
 
-func TestLoadDefinitionFromContractBuildsExclusiveGateway(t *testing.T) {
+func TestLoadDefinitionFromContractBuildsChooseGateway(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
@@ -195,13 +194,13 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  exclusive route_order color purple {
+  start CreateOrderReceiver -> route_order;
+  choose route_order color purple {
     when total > 1000 -> manual_review note "High value order";
     default -> auto_approve note "Straight-through processing";
   }
-  kill manual_review color amber;
-  kill auto_approve color green;
+  end failure manual_review;
+  end ok auto_approve;
 }
 `), "workflow.orq")
 	if err != nil {
@@ -213,7 +212,7 @@ flow CreateOrderFlow {
 			gateway = block
 		}
 	}
-	if gateway.Kind != BlockKindExclusiveGateway || gateway.Color != "purple" || len(gateway.Outgoing) != 2 {
+	if gateway.Kind != BlockKindChoose || gateway.Gateway == nil || gateway.Gateway.Mode != GatewayModeExclusive || gateway.Color != "purple" || len(gateway.Outgoing) != 2 {
 		t.Fatalf("unexpected gateway %+v", gateway)
 	}
 	if gateway.Outgoing[0].Condition != "total > 1000" || gateway.Outgoing[0].Annotation != "High value order" || gateway.Outgoing[1].IsDefault != true {
@@ -221,7 +220,7 @@ flow CreateOrderFlow {
 	}
 }
 
-func TestLoadDefinitionFromContractBuildsIfDefaultGateway(t *testing.T) {
+func TestLoadDefinitionFromContractBuildsChooseDefaultGateway(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1"
 package demo.orders.v1
 
@@ -234,13 +233,13 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  if finish_route when customer_id != "" color purple {
-    -> done note "Valid customer reaches global finish"
+  start CreateOrderReceiver -> finish_route
+  choose finish_route color purple {
+    when customer_id != "" -> done note "Valid customer reaches global finish"
     default -> impossible note "Defensive token-only terminal"
   }
-  finish done
-  kill impossible
+  end ok done
+  end failure impossible
 }
 `), "workflow.orq")
 	if err != nil {
@@ -252,15 +251,15 @@ flow CreateOrderFlow {
 			gateway = block
 		}
 	}
-	if gateway.Kind != BlockKindExclusiveGateway || gateway.Gateway == nil || gateway.Gateway.Mode != GatewayModeExclusive {
-		t.Fatalf("unexpected if/default gateway %+v", gateway)
+	if gateway.Kind != BlockKindChoose || gateway.Gateway == nil || gateway.Gateway.Mode != GatewayModeExclusive {
+		t.Fatalf("unexpected choose/default gateway %+v", gateway)
 	}
 	if len(gateway.Outgoing) != 2 || gateway.Outgoing[0].Condition != `customer_id != ""` || gateway.Outgoing[0].To != "done" || !gateway.Outgoing[1].IsDefault || gateway.Outgoing[1].To != "impossible" {
-		t.Fatalf("unexpected if/default routes %+v", gateway.Outgoing)
+		t.Fatalf("unexpected choose/default routes %+v", gateway.Outgoing)
 	}
 }
 
-func TestLoadDefinitionFromContractBuildsParallelAndInclusiveGateways(t *testing.T) {
+func TestLoadDefinitionFromContractBuildsForkAndChooseManyGateways(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1"
 package demo.orders.v1
 
@@ -274,44 +273,44 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  parallel notify_all color purple {
+  start CreateOrderReceiver -> notify_all
+  fork notify_all color purple {
     -> audit_order note "Audit trail"
     -> send_email note "Customer notification"
   }
   task audit_order -> optional_work
   task send_email -> optional_work
-  inclusive optional_work color amber {
+  choose optional_work mode many color amber {
     when customer_id != "" -> done note "Known customer"
     when items != null -> skip_optional note "Has items"
     default -> impossible note "No optional path"
   }
-  kill skip_optional
-  kill impossible
-  finish done
+  end cancel skip_optional
+  end failure impossible
+  end ok done
 }
 `), "workflow.orq")
 	if err != nil {
 		t.Fatal(err)
 	}
 	blocks := definition.BlockMap()
-	parallel := blocks["notify-all"]
-	if parallel.Kind != BlockKindParallelGateway || parallel.Gateway == nil || parallel.Gateway.Mode != GatewayModeParallel || parallel.Color != BlockColorPurple {
-		t.Fatalf("unexpected parallel gateway %+v", parallel)
+	fork := blocks["notify-all"]
+	if fork.Kind != BlockKindFork || fork.Gateway == nil || fork.Gateway.Mode != GatewayModeParallel || fork.Color != BlockColorPurple {
+		t.Fatalf("unexpected fork gateway %+v", fork)
 	}
-	if len(parallel.Outgoing) != 2 || parallel.Outgoing[0].To != "audit-order" || parallel.Outgoing[0].Annotation != "Audit trail" || parallel.Outgoing[0].Condition != "" || parallel.Outgoing[0].IsDefault {
-		t.Fatalf("unexpected parallel outgoing %+v", parallel.Outgoing)
+	if len(fork.Outgoing) != 2 || fork.Outgoing[0].To != "audit-order" || fork.Outgoing[0].Annotation != "Audit trail" || fork.Outgoing[0].Condition != "" || fork.Outgoing[0].IsDefault {
+		t.Fatalf("unexpected fork outgoing %+v", fork.Outgoing)
 	}
-	inclusive := blocks["optional-work"]
-	if inclusive.Kind != BlockKindInclusiveGateway || inclusive.Gateway == nil || inclusive.Gateway.Mode != GatewayModeInclusive || inclusive.Color != BlockColorAmber {
-		t.Fatalf("unexpected inclusive gateway %+v", inclusive)
+	chooseMany := blocks["optional-work"]
+	if chooseMany.Kind != BlockKindChoose || chooseMany.Gateway == nil || chooseMany.Gateway.Mode != GatewayModeInclusive || chooseMany.Color != BlockColorAmber {
+		t.Fatalf("unexpected choose-many gateway %+v", chooseMany)
 	}
-	if len(inclusive.Outgoing) != 3 || inclusive.Outgoing[0].Condition != `customer_id != ""` || inclusive.Outgoing[0].To != "done" || !inclusive.Outgoing[2].IsDefault || inclusive.Outgoing[2].To != "impossible" {
-		t.Fatalf("unexpected inclusive outgoing %+v", inclusive.Outgoing)
+	if len(chooseMany.Outgoing) != 3 || chooseMany.Outgoing[0].Condition != `customer_id != ""` || chooseMany.Outgoing[0].To != "done" || !chooseMany.Outgoing[2].IsDefault || chooseMany.Outgoing[2].To != "impossible" {
+		t.Fatalf("unexpected choose-many outgoing %+v", chooseMany.Outgoing)
 	}
 }
 
-func TestLoadDefinitionFromContractRejectsIfWithoutDefault(t *testing.T) {
+func TestLoadDefinitionFromContractRejectsChooseWithoutDefault(t *testing.T) {
 	_, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1"
 package demo.orders.v1
 
@@ -324,22 +323,22 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver
-  if finish_route when customer_id != "" color purple {
-    -> done note "Valid customer reaches global finish"
+  start CreateOrderReceiver -> finish_route
+  choose finish_route color purple {
+    when customer_id != "" -> done note "Valid customer reaches global finish"
   }
-  finish done
+  end ok done
 }
 `), "workflow.orq")
 	if err == nil {
 		t.Fatal("expected missing default route validation error")
 	}
-	if !strings.Contains(err.Error(), "gateway finish_route must define exactly one default route") {
+	if !strings.Contains(err.Error(), "choose finish_route must define exactly one default route") {
 		t.Fatalf("unexpected validation error: %v", err)
 	}
 }
 
-func TestLoadDefinitionFromContractBuildsLoopGateway(t *testing.T) {
+func TestLoadDefinitionFromContractBuildsRepeatGateway(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
@@ -353,29 +352,29 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
+  start CreateOrderReceiver -> price;
   task price -> reprice;
-  loop reprice color purple {
-    repeat when status == "retry" -> price note "Try again";
+  repeat reprice timeout 10m -> done color purple {
+    again when status == "retry" after 1m -> price note "Try again";
     exit default -> done note "Accepted";
   }
-  finish done;
+  end ok done;
 }
 `), "workflow.orq")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var loop BlockSpec
+	var repeat BlockSpec
 	for _, block := range definition.Blocks {
 		if block.ID == "reprice" {
-			loop = block
+			repeat = block
 		}
 	}
-	if loop.Kind != BlockKindLoopGateway || loop.Color != "purple" || loop.Gateway == nil || loop.Gateway.Mode != GatewayModeLoop {
-		t.Fatalf("unexpected loop block %+v", loop)
+	if repeat.Kind != BlockKindLoopGateway || repeat.Color != "purple" || repeat.Gateway == nil || repeat.Gateway.Mode != GatewayModeLoop || repeat.Duration != "10m" {
+		t.Fatalf("unexpected repeat block %+v", repeat)
 	}
-	if len(loop.Outgoing) != 2 || loop.Outgoing[0].LoopRole != LoopRoleRepeat || loop.Outgoing[0].To != "price" || loop.Outgoing[1].LoopRole != LoopRoleExit || !loop.Outgoing[1].IsDefault {
-		t.Fatalf("unexpected loop routes %+v", loop.Outgoing)
+	if len(repeat.Outgoing) != 3 || repeat.Outgoing[1].LoopRole != LoopRoleRepeat || repeat.Outgoing[1].To != "price" || repeat.Outgoing[2].LoopRole != LoopRoleExit || !repeat.Outgoing[2].IsDefault {
+		t.Fatalf("unexpected repeat routes %+v", repeat.Outgoing)
 	}
 }
 
@@ -493,11 +492,11 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = ValidateOrder -> done color blue;
-  kill reject_order;
-  kill fail_order;
-  finish done;
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder color blue -> done;
+  end failure reject_order;
+  end failure fail_order;
+  end ok done;
 }
 
 layout CreateOrderFlow {
@@ -558,7 +557,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
+  start CreateOrderReceiver -> done;
+  end ok done;
 }
 `), "workflow.orq")
 	if err != nil {
@@ -651,13 +651,14 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
+  start CreateOrderReceiver -> done;
+  end ok done;
 }
 `,
 			wantErr: "flow CreateOrderFlow entry receiver CreateOrderReceiver accepts references struct shared.CreateOrder that is not available in the resolved contract",
 		},
 		{
-			name: "service step references unresolved imported cube",
+			name: "call references unresolved imported cube",
 			source: `syntax = "orq/v1";
 package demo.orders.v1;
 import "shared.orq" shared;
@@ -671,14 +672,14 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate = shared.ValidateOrder;
+  start CreateOrderReceiver -> validate;
+  call validate shared.ValidateOrder;
 }
 `,
 			wantErr: "step validate references cube shared.ValidateOrder that is not available in the resolved contract",
 		},
 		{
-			name: "receive step references unresolved imported receiver",
+			name: "wait references unresolved imported receiver",
 			source: `syntax = "orq/v1";
 package demo.orders.v1;
 import "shared.orq" shared;
@@ -692,11 +693,12 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  receive approval = shared.ApproveOrderReceiver;
+  start CreateOrderReceiver -> approval;
+  wait approval shared.ApproveOrderReceiver timeout 24h -> done;
+  end ok done;
 }
 `,
-			wantErr: "receive approval references receiver shared.ApproveOrderReceiver that is not available in the resolved contract",
+			wantErr: "wait approval references receiver shared.ApproveOrderReceiver that is not available in the resolved contract",
 		},
 	}
 	for _, tt := range tests {
@@ -752,7 +754,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
+  start CreateOrderReceiver -> done;
+  end ok done;
 }
 
 layout CreateOrderFlow {

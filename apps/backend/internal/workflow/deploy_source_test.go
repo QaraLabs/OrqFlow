@@ -90,8 +90,8 @@ receiver CreateOrderReceiver {
 }
 
 flow DeployFlow {
-  receive CreateOrderReceiver
-  step validate = steps.ImportedCube
+  start CreateOrderReceiver -> validate
+  call validate steps.ImportedCube
 }
 `
 
@@ -206,8 +206,8 @@ receiver DeployReceiver {
 }
 
 flow DeployFlow {
-  receive DeployReceiver;
-  returns start.output;
+  start DeployReceiver -> done;
+  end ok done returns start.output;
 }
 `)
 }

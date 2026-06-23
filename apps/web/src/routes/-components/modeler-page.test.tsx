@@ -387,7 +387,7 @@ describe("ModelerPage document workbench", () => {
     await openRecentWorkflow(container);
     await clickButton(container, "Imports");
 
-    expect(findButton(container, "Save").disabled).toBe(true);
+    expect(findSaveButton(container).disabled).toBe(true);
     expect(container.textContent).not.toContain("Save contract");
     expect(container.textContent).not.toContain("Save layout");
 
@@ -397,9 +397,10 @@ describe("ModelerPage document workbench", () => {
     await setInputValue(pathInput, "./imports/shared-v2.orq");
 
     expect(container.textContent).toContain("Unsaved contract");
-    expect(findButton(container, "Save").disabled).toBe(false);
+    expect(findSaveButton(container).disabled).toBe(false);
+    expect(findSaveButton(container).textContent).toContain("Save contract");
 
-    await clickButton(container, "Save");
+    await clickButton(findSaveButton(container));
 
     expect(mockApiState.savedDocuments).toHaveLength(1);
     expect(mockApiState.savedDocuments[0].sourceHash).toBe("hash_a");
@@ -407,8 +408,8 @@ describe("ModelerPage document workbench", () => {
       alias: "shared_lib",
       path: "./imports/shared-v2.orq",
     });
-    expect(container.textContent).toContain("Contract synced");
-    expect(findButton(container, "Save").disabled).toBe(true);
+    expect(container.textContent).toContain("Workflow synced");
+    expect(findSaveButton(container).disabled).toBe(true);
   });
 
   it("uses the single save button for layout-only edits", async () => {
@@ -416,10 +417,11 @@ describe("ModelerPage document workbench", () => {
 
     await clickButton(container, "Move start");
 
-    expect(container.textContent).toContain("Unsaved contract");
-    expect(findButton(container, "Save").disabled).toBe(false);
+    expect(container.textContent).toContain("Unsaved layout");
+    expect(findSaveButton(container).disabled).toBe(false);
+    expect(findSaveButton(container).textContent).toContain("Save layout");
 
-    await clickButton(container, "Save");
+    await clickButton(findSaveButton(container));
 
     expect(mockApiState.savedDocuments).toHaveLength(0);
     expect(mockApiState.savedLayouts).toHaveLength(1);
@@ -432,7 +434,7 @@ describe("ModelerPage document workbench", () => {
       x: 320,
       y: 128,
     });
-    expect(container.textContent).toContain("Contract synced");
+    expect(container.textContent).toContain("Workflow synced");
   });
 
   it("creates dropped blocks as contract edits so save persists them", async () => {
@@ -443,7 +445,7 @@ describe("ModelerPage document workbench", () => {
     expect(container.textContent).toContain("Task 1");
     expect(container.textContent).toContain("Unsaved contract");
 
-    await clickButton(container, "Save");
+    await clickButton(findSaveButton(container));
 
     expect(mockApiState.savedLayouts).toHaveLength(0);
     expect(mockApiState.savedDocuments).toHaveLength(1);
@@ -475,13 +477,45 @@ describe("ModelerPage document workbench", () => {
 
     expect(container.textContent).toContain("Unsaved contract");
 
-    await clickButton(container, "Save");
+    await clickButton(container, "Save contract");
 
     expect(mockApiState.savedDocuments.at(-1)?.document).toMatchObject({
       syntax: "orq/v1",
       package: "orders.visual",
     });
-    expect(container.textContent).toContain("Contract synced");
+    expect(container.textContent).toContain("Workflow synced");
+  });
+
+  it("allows layout-only saves when workflow is invalid", async () => {
+    mockApiState.document.valid = false;
+    await openRecentWorkflow(container);
+
+    await clickButton(container, "Move start");
+    expect(findSaveButton(container).textContent).toContain("Save layout");
+    expect(findSaveButton(container).disabled).toBe(false);
+
+    await clickButton(findSaveButton(container));
+
+    expect(mockApiState.savedDocuments).toHaveLength(0);
+    expect(mockApiState.savedLayouts).toHaveLength(1);
+    expect(mockApiState.savedLayouts[0].flow).toBe("orders");
+  });
+
+  it("keeps contract saves blocked until workflow is valid", async () => {
+    mockApiState.document.valid = false;
+    await openRecentWorkflow(container);
+    await clickButton(container, "Imports");
+
+    const aliasInput = findInputByValue(container, "shared");
+    const pathInput = findInputByValue(container, "./shared.orq");
+    await setInputValue(aliasInput, "shared_lib");
+    await setInputValue(pathInput, "./imports/shared-v2.orq");
+
+    expect(findSaveButton(container).textContent).toContain("Save contract");
+    expect(findSaveButton(container).disabled).toBe(true);
+    expect(container.textContent).toContain(
+      "Fix validation issues before saving contract updates.",
+    );
   });
 });
 
@@ -581,8 +615,11 @@ async function openRecentWorkflow(container: HTMLElement) {
   });
 }
 
-async function clickButton(container: HTMLElement, label: string) {
-  const button = findButton(container, label);
+async function clickButton(target: HTMLElement, label?: string) {
+  const button =
+    target instanceof HTMLButtonElement
+      ? target
+      : findButton(target, label ?? "");
   await press(button);
 }
 
@@ -592,6 +629,16 @@ function findButton(container: HTMLElement, label: string) {
   ).find((element) => element.textContent.trim() === label);
   if (!button) {
     throw new Error(`button ${label} not found`);
+  }
+  return button;
+}
+
+function findSaveButton(container: HTMLElement) {
+  const button = Array.from(
+    container.querySelectorAll<HTMLButtonElement>("button"),
+  ).find((element) => element.textContent.trim().startsWith("Save"));
+  if (!button) {
+    throw new Error("save button not found");
   }
   return button;
 }

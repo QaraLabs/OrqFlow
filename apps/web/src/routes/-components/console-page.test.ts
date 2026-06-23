@@ -4,6 +4,7 @@ import type { Request, RuntimeSummary } from "./types";
 
 import {
   buildFlowTokens,
+  buildRequestCountsForWorkflowCommit,
   buildWorkflowCommitOptions,
   formatDateTime,
   shortCommitHash,
@@ -171,6 +172,37 @@ describe("operator console helpers", () => {
         runtime,
       ),
     ).toEqual(["def678901234", "abc123456789", "789abc123456"]);
+  });
+
+  it("uses runtime workflow commit summaries for options and counts", () => {
+    const runtime = {
+      system: {
+        now: "2026-05-08T00:05:00Z",
+      },
+      workflowStatus: {
+        healthy: true,
+        commitHash: "active123456",
+      },
+      workflowCommits: [
+        {
+          commitHash: "older123456",
+          latestRequestAt: "2026-05-08T00:04:00Z",
+          activeRequests: 4,
+          completedRequests: 120,
+          incidentRequests: 2,
+          totalRequests: 124,
+        },
+      ],
+    } as RuntimeSummary;
+
+    expect(buildWorkflowCommitOptions([], runtime)).toContain("older123456");
+    expect(
+      buildRequestCountsForWorkflowCommit([], runtime, "older123456"),
+    ).toEqual({
+      active: 4,
+      incidents: 2,
+      history: 120,
+    });
   });
 
   it("uses the selected workflow definition for older commits", () => {

@@ -110,6 +110,12 @@ type RuntimeWorkerSummary struct {
 	NextLeaseExpiry *time.Time `json:"nextLeaseExpiry,omitempty"`
 }
 
+type RequestStatusCounts struct {
+	Active    int
+	Completed int
+	Incident  int
+}
+
 type Request struct {
 	RequestID               string                `json:"requestId"`
 	WorkflowName            string                `json:"workflowName"`
@@ -298,6 +304,7 @@ type RuntimeSummary struct {
 	System                        RuntimeSystem               `json:"system"`
 	WorkflowStatus                RuntimeStatus               `json:"workflowStatus"`
 	Deployments                   []WorkflowDeploymentSummary `json:"deployments,omitempty"`
+	WorkflowCommits               []WorkflowCommitSummary     `json:"workflowCommits,omitempty"`
 	ActiveRequests                int                         `json:"activeRequests"`
 	CompletedRequests             int                         `json:"completedRequests"`
 	IncidentRequests              int                         `json:"incidentRequests"`
@@ -308,6 +315,17 @@ type RuntimeSummary struct {
 	WorkflowValidation            []ValidationIssue           `json:"workflowValidation,omitempty"`
 	LatestRequestByID             map[string]Request          `json:"latestRequestById,omitempty"`
 	OperatorCreateRequestsEnabled bool                        `json:"operatorCreateRequestsEnabled"`
+}
+
+type WorkflowCommitSummary struct {
+	CommitHash        string    `json:"commitHash"`
+	ShortCommitHash   string    `json:"shortCommitHash,omitempty"`
+	SourceRef         string    `json:"sourceRef,omitempty"`
+	LatestRequestAt   time.Time `json:"latestRequestAt"`
+	ActiveRequests    int       `json:"activeRequests"`
+	CompletedRequests int       `json:"completedRequests"`
+	IncidentRequests  int       `json:"incidentRequests"`
+	TotalRequests     int       `json:"totalRequests"`
 }
 
 type RuntimeSystem struct {

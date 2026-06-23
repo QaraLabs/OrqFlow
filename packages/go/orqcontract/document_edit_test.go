@@ -42,7 +42,7 @@ func TestRewriteQualifiedReferences(t *testing.T) {
 				Cube: "steps.ValidateOrder",
 			}, {
 				Name:     "receive_update",
-				Kind:     FlowStepKindReceive,
+				Kind:     FlowStepKindWait,
 				Receiver: "steps.StatusReceiver",
 			}},
 		}},

@@ -31,7 +31,8 @@ package root.v1;
 import "shared.orq" shared;
 
 flow RootFlow {
-  receive shared.SharedReceiver;
+  start shared.SharedReceiver -> done;
+  end ok done;
 }
 `), 0o644); err != nil {
 		t.Fatal(err)

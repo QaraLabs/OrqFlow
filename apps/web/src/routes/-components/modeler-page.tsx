@@ -157,6 +157,16 @@ export function ModelerPage() {
       );
     },
   });
+  const canSaveContract =
+    Boolean(documentDraft) &&
+    Boolean(documentState.data?.valid) &&
+    contractDirty;
+  const canSaveLayout =
+    Boolean(documentDraft) &&
+    layoutDirty &&
+    (contractDirty ? Boolean(documentState.data?.valid) : true);
+  const canSave = canSaveContract || canSaveLayout;
+  const canSaveLayoutOnly = canSaveLayout && !contractDirty;
   const documentDirty = contractDirty || layoutDirty;
 
   const flowNames = useMemo(
@@ -168,6 +178,12 @@ export function ModelerPage() {
     documentDraft?.flows?.[0]?.name ||
     documentState.data?.definition.name ||
     "";
+  const saveContractValidationMessage =
+    contractDirty && !documentState.data?.valid
+      ? "Fix validation issues before saving contract updates."
+      : "";
+  const contractValidationIssue =
+    documentState.data?.issues?.[0]?.message ?? "";
   const canvasBlocks = useMemo(
     () => buildFlowBlocksFromDocument(documentDraft, activeFlowName),
     [activeFlowName, documentDraft],
@@ -200,6 +216,10 @@ export function ModelerPage() {
       return;
     }
     if (contractDirty) {
+      if (!documentState.data?.valid) {
+        setEditorError("Fix validation issues before saving contract updates.");
+        return;
+      }
       saveDocument.mutate({
         sourceHash: documentBaseHash,
         document: documentDraft,
@@ -220,10 +240,6 @@ export function ModelerPage() {
       });
       return;
     }
-    saveDocument.mutate({
-      sourceHash: documentBaseHash,
-      document: documentDraft,
-    });
   }
 
   function updateImport(index: number, field: "path" | "alias", value: string) {
@@ -527,12 +543,19 @@ export function ModelerPage() {
         activeFlowName={activeFlowName}
         workflowPath={state.data?.workflowPath}
         documentDirty={documentDirty}
+        contractDirty={contractDirty}
+        layoutDirty={layoutDirty}
         documentValid={documentState.data?.valid}
         saving={saveLayout.isPending || saveDocument.isPending}
         fetching={state.isFetching || documentState.isFetching}
         canAutoLayout={canvasBlocks.length > 0}
-        canSave={Boolean(documentDraft && documentState.data?.valid)}
-        error={editorError || documentState.data?.issues?.[0]?.message || ""}
+        canSaveContract={canSaveContract}
+        canSaveLayout={canSaveLayout}
+        canSave={canSave}
+        canSaveLayoutOnly={canSaveLayoutOnly}
+        error={editorError || ""}
+        validationMessage={contractValidationIssue}
+        isContractSaveBlocked={Boolean(saveContractValidationMessage)}
         onHome={() => setView("home")}
         onOpenPalette={() => setMobilePaletteOpen(true)}
         onOpenWorkbench={() => setMobileWorkbenchOpen(true)}
@@ -612,8 +635,7 @@ export function ModelerPage() {
               onUpdateImport={updateImport}
               onSelectFlow={setSelectedFlowName}
               onDocumentChange={(next) => {
-                setDocumentDraft(next);
-                setContractDirty(true);
+                persistDocument(next);
               }}
               onChangeEdge={changeEdge}
               onToggleWorkbench={() => setWorkbenchOpen(false)}
@@ -683,8 +705,7 @@ export function ModelerPage() {
               onUpdateImport={updateImport}
               onSelectFlow={setSelectedFlowName}
               onDocumentChange={(next) => {
-                setDocumentDraft(next);
-                setContractDirty(true);
+                persistDocument(next);
               }}
               onChangeEdge={changeEdge}
               onToggleWorkbench={() => setMobileWorkbenchOpen(false)}
@@ -700,11 +721,18 @@ function ModelerEditorHeader(props: {
   activeFlowName: string;
   workflowPath?: string;
   documentDirty: boolean;
+  contractDirty: boolean;
+  layoutDirty: boolean;
   documentValid?: boolean;
   saving: boolean;
   fetching: boolean;
   canAutoLayout: boolean;
   canSave: boolean;
+  canSaveContract: boolean;
+  canSaveLayout: boolean;
+  canSaveLayoutOnly: boolean;
+  isContractSaveBlocked: boolean;
+  validationMessage?: string;
   error: string;
   onHome: () => void;
   onOpenPalette: () => void;
@@ -713,6 +741,23 @@ function ModelerEditorHeader(props: {
   onSave: () => void;
   onReload: () => void;
 }) {
+  const saveLabel = props.contractDirty
+    ? "Save contract"
+    : props.layoutDirty
+      ? "Save layout"
+      : "Save";
+  const statusLabel = props.documentDirty
+    ? props.contractDirty
+      ? "Unsaved contract"
+      : props.layoutDirty
+        ? "Unsaved layout"
+        : "Unsaved changes"
+    : "Workflow synced";
+  const alertMessage = props.isContractSaveBlocked
+    ? props.validationMessage?.trim()
+      ? props.validationMessage
+      : "Fix validation issues before saving contract updates."
+    : props.error;
   return (
     <header className="shrink-0 border-b bg-background/95 px-3 py-2 backdrop-blur sm:px-4 sm:py-3">
       <div className="flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center lg:gap-3">
@@ -767,11 +812,14 @@ function ModelerEditorHeader(props: {
           <Button
             size="sm"
             variant={props.documentDirty ? "default" : "secondary"}
+            aria-label={
+              props.saving ? "Saving workflow" : `${saveLabel} changes`
+            }
             onClick={props.onSave}
             disabled={!props.documentDirty || props.saving || !props.canSave}
           >
             <Save data-icon="inline-start" />
-            {props.saving ? "Saving..." : "Save"}
+            {props.saving ? "Saving..." : saveLabel}
           </Button>
           <Button
             size="sm"
@@ -785,16 +833,27 @@ function ModelerEditorHeader(props: {
           </Button>
           <Separator orientation="vertical" className="hidden h-7 lg:block" />
           <Badge variant={props.documentDirty ? "default" : "secondary"}>
-            {props.documentDirty ? "Unsaved contract" : "Contract synced"}
+            {statusLabel}
           </Badge>
           <ThemeToggle />
         </div>
       </div>
-      {props.error || !props.documentValid ? (
+      {alertMessage ? (
         <Alert variant="destructive" className="mt-3 max-w-4xl">
           <AlertTriangle />
           <AlertTitle>Workflow needs attention</AlertTitle>
-          <AlertDescription>{props.error}</AlertDescription>
+          <AlertDescription>{alertMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+      {props.canSaveLayoutOnly &&
+      !props.isContractSaveBlocked &&
+      !props.documentValid ? (
+        <Alert className="mt-3 max-w-4xl">
+          <AlertTriangle />
+          <AlertTitle>Workflow has validation issues</AlertTitle>
+          <AlertDescription>
+            Contract changes are blocked, but layout changes can still be saved.
+          </AlertDescription>
         </Alert>
       ) : null}
     </header>

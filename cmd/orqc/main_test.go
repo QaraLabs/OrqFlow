@@ -142,6 +142,58 @@ func TestCompatibilityCommandRejectsPositionalAndLegacyFlagConflict(t *testing.T
 	}
 }
 
+func TestCompatibilityCommandReportsRoutingAndTaskBreaks(t *testing.T) {
+	baseline := compatibilityContract()
+	tests := []struct {
+		name    string
+		next    string
+		wantErr string
+	}{
+		{
+			name: "backend source remap",
+			next: strings.Replace(baseline, `backends {
+  orders = order, legacy_order @default;
+  pricing;
+}`, `backends {
+  orders = order @default;
+  pricing = legacy_order;
+}`, 1),
+			wantErr: "backend source alias legacy_order remapped from orders to pricing",
+		},
+		{
+			name: "task output change",
+			next: strings.Replace(baseline, `task ReviewOrder {
+  backend = orders;
+  input CreateOrder;
+  output CreateOrder;
+}`, `task ReviewOrder {
+  backend = orders;
+  input CreateOrder;
+  output OrderCreated;
+}`, 1),
+			wantErr: "task ReviewOrder output changed from CreateOrder to OrderCreated",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldPath := writeContractContent(t, baseline)
+			newPath := writeContractContent(t, tt.next)
+			cmd := newCompatibilityCommand()
+			cmd.SilenceUsage = true
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs([]string{oldPath, newPath})
+
+			err := cmd.Execute()
+			if err == nil {
+				t.Fatal("expected compatibility error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("expected error to contain %q, got %v", tt.wantErr, err)
+			}
+		})
+	}
+}
+
 func testOrqcCommandWithFlags(t *testing.T) *cobra.Command {
 	t.Helper()
 	cmd := &cobra.Command{}
@@ -152,8 +204,7 @@ func testOrqcCommandWithFlags(t *testing.T) *cobra.Command {
 
 func writeContract(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "workflow.orq")
-	if err := os.WriteFile(path, []byte(`syntax = "orq/v1";
+	return writeContractContent(t, `syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
 
@@ -164,8 +215,58 @@ command CreateOrder {
 receiver CreateOrderReceiver {
   accepts CreateOrder;
 }
-`), 0o644); err != nil {
+`)
+}
+
+func writeContractContent(t *testing.T, source string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "workflow.orq")
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func compatibilityContract() string {
+	return `syntax = "orq/v1";
+package demo.orders.v1;
+option go_package = "github.com/acme/demo/ordersv1;ordersv1";
+
+backends {
+  orders = order, legacy_order @default;
+  pricing;
+}
+
+command CreateOrder {
+  customer_id: string = 1;
+}
+
+event OrderCreated {
+  order_id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  backend = orders;
+  accepts CreateOrder;
+  returns OrderCreated;
+}
+
+cube ValidateOrder {
+  backend = orders;
+  input CreateOrder;
+  output CreateOrder;
+}
+
+task ReviewOrder {
+  backend = orders;
+  input CreateOrder;
+  output CreateOrder;
+}
+
+flow CreateOrderFlow {
+  start CreateOrderReceiver -> validate;
+  call validate ValidateOrder -> done;
+  end ok done returns validate.output;
+}
+`
 }

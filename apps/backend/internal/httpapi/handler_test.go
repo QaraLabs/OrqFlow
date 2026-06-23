@@ -5,10 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 	appruntime "github.com/QaraLabs/OrqFlow/apps/backend/internal/runtime"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
@@ -45,6 +48,37 @@ func TestHandlerHealthReadyWorkflowAndOpenAPI(t *testing.T) {
 	rec = perform(handler, http.MethodGet, "/api/v1/openapi.json", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openapi":"3.1.0"`) || !strings.Contains(rec.Body.String(), `"/tasks/{taskTopic}/complete"`) {
 		t.Fatalf("unexpected openapi response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandlerServesWebAssets(t *testing.T) {
+	webDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(webDir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<html>orqflow web</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "assets", "app.js"), []byte("console.log('orqflow')"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	handler := New(newFakeService(), Options{WebDir: webDir})
+
+	for _, path := range []string{"/", "/runtime", "/modeler"} {
+		rec := perform(handler, http.MethodGet, path, "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "orqflow web") {
+			t.Fatalf("unexpected web response for %s: code=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := perform(handler, http.MethodGet, "/assets/app.js", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "orqflow") {
+		t.Fatalf("unexpected asset response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = perform(handler, http.MethodGet, "/api/v1/missing", "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown API route should not serve web fallback: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -111,13 +145,44 @@ func TestHandlerDeploymentsRequiresTokenAndDeploys(t *testing.T) {
 		t.Fatalf("deployment without token should be unauthorized: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/deployments", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer secret")
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	rec = performWithAuth(handler, http.MethodPost, "/api/v1/deployments", body, "wrong")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("deployment with wrong token should be unauthorized: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = performWithAuth(handler, http.MethodPost, "/api/v1/deployments", body, "secret")
 	if rec.Code != http.StatusCreated || service.deployment.Source.Remote != "https://example.com/acme/backend.git" {
 		t.Fatalf("unexpected deployment response: code=%d deployment=%+v body=%s", rec.Code, service.deployment, rec.Body.String())
+	}
+}
+
+func TestHandlerControlTokenProtectsOperatorAndDeployment(t *testing.T) {
+	service := newFakeService()
+	handler := New(service, Options{ControlToken: "control", DeployToken: "legacy"})
+	body := `{"source":{"type":"git","remote":"https://example.com/acme/backend.git","commitHash":"abc123456789","path":"workflow.orq"}}`
+
+	for _, path := range []string{"/api/v1/operator/runtime", "/api/v1/operator/requests/search"} {
+		rec := perform(handler, http.MethodGet, path, "")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s without token should be unauthorized: code=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+		rec = performWithAuth(handler, http.MethodGet, path, "", "wrong")
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s with wrong token should be unauthorized: code=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+		rec = performWithAuth(handler, http.MethodGet, path, "", "control")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s with control token should succeed: code=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := performWithAuth(handler, http.MethodPost, "/api/v1/deployments", body, "legacy")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("deployment should ignore legacy token when control token is set: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = performWithAuth(handler, http.MethodPost, "/api/v1/deployments", body, "control")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("deployment with control token should succeed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -538,9 +603,16 @@ func TestHandlerNoActiveWorkflowResponses(t *testing.T) {
 }
 
 func perform(handler http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	return performWithAuth(handler, method, target, body, "")
+}
+
+func performWithAuth(handler http.Handler, method, target, body string, token string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -622,8 +694,12 @@ func (s *fakeService) GetRequest(context.Context, string) (workflow.Request, err
 	return s.requests[0], s.err
 }
 
-func (s *fakeService) ListRequests(context.Context, bool) ([]workflow.Request, error) {
+func (s *fakeService) ListRequests(context.Context, bool, int) ([]workflow.Request, error) {
 	return s.requests, s.err
+}
+
+func (s *fakeService) SearchRequests(_ context.Context, input operator.SearchInput) (operator.RequestsPage, error) {
+	return operator.SearchRequests(s.requests, input), s.err
 }
 
 func (s *fakeService) RuntimeSummary(context.Context) (workflow.RuntimeSummary, error) {

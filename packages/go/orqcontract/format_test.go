@@ -45,9 +45,9 @@ cube ValidateOrder {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate_order = ValidateOrder color blue -> done note "Ship it";
-  finish done;
+  start CreateOrderReceiver -> validate_order;
+  call validate_order ValidateOrder color blue -> done note "Ship it";
+  end ok done;
   returns start.output;
 }
 

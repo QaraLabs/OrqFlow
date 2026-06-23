@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   REQUEST_PAGE_SIZE,
@@ -20,12 +20,39 @@ import {
 } from "./create-request-payload";
 import {
   buildFlowTokens,
-  buildRequestCounts,
+  buildRequestCountsForWorkflowCommit,
   buildWorkflowCommitOptions,
   filterRequestsByWorkflowCommitHash,
   shouldLoadWorkflowCommit,
+  WORKFLOW_COMMIT_ALL_FILTER,
   workflowForSelectedCommit,
 } from "./operator-state";
+
+const WORKFLOW_COMMIT_HASH_FILTER_STORAGE_KEY =
+  "orqflow.operator.workflowCommitHashFilter";
+
+function readStoredWorkflowCommitFilter(): string {
+  try {
+    return (
+      globalThis.localStorage.getItem(
+        WORKFLOW_COMMIT_HASH_FILTER_STORAGE_KEY,
+      ) ?? ""
+    );
+  } catch {
+    return "";
+  }
+}
+
+function persistWorkflowCommitFilter(filter: string) {
+  try {
+    globalThis.localStorage.setItem(
+      WORKFLOW_COMMIT_HASH_FILTER_STORAGE_KEY,
+      filter,
+    );
+  } catch {
+    // Ignore storage errors in restricted or privacy-sensitive environments.
+  }
+}
 
 export type SyncErrorNotice = {
   id: string;
@@ -43,7 +70,8 @@ export function useOperatorRuntime(props: {
   const [requestTab, setRequestTab] = useState<
     "active" | "incidents" | "history"
   >("active");
-  const [workflowCommitHashFilter, setWorkflowCommitHashFilter] = useState("");
+  const [workflowCommitHashFilter, setWorkflowCommitHashFilter] =
+    useState<string>(readStoredWorkflowCommitFilter);
   const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(true);
   const [requestPage, setRequestPage] = useState(1);
   const [createRequestBody, setCreateRequestBody] = useState("{}");
@@ -60,11 +88,23 @@ export function useOperatorRuntime(props: {
   );
   const activeWorkflowCommitHash = runtime.data?.workflowStatus.commitHash;
 
+  const isCommitFilterInitialized = useRef(false);
+
   useEffect(() => {
-    if (activeWorkflowCommitHash) {
-      setWorkflowCommitHashFilter(activeWorkflowCommitHash);
+    if (activeWorkflowCommitHash && !isCommitFilterInitialized.current) {
+      setWorkflowCommitHashFilter(
+        (current) => current || activeWorkflowCommitHash,
+      );
+      isCommitFilterInitialized.current = true;
     }
   }, [activeWorkflowCommitHash]);
+
+  useEffect(() => {
+    if (!workflowCommitHashFilter) {
+      return;
+    }
+    persistWorkflowCommitFilter(workflowCommitHashFilter);
+  }, [workflowCommitHashFilter]);
 
   const effectiveWorkflowCommitHashFilter =
     workflowCommitHashFilter ||
@@ -118,8 +158,13 @@ export function useOperatorRuntime(props: {
     [scopedRequests],
   );
   const counts = useMemo(
-    () => buildRequestCounts(scopedRequests),
-    [scopedRequests],
+    () =>
+      buildRequestCountsForWorkflowCommit(
+        allRequests,
+        runtime.data,
+        effectiveWorkflowCommitHashFilter,
+      ),
+    [allRequests, effectiveWorkflowCommitHashFilter, runtime.data],
   );
   const visibleRequests = pagedRequests.data?.items ?? [];
   const createRequestValidation = useMemo(
@@ -197,7 +242,9 @@ export function useOperatorRuntime(props: {
   });
 
   function changeWorkflowCommitHash(commitHash: string) {
-    setWorkflowCommitHashFilter(commitHash);
+    setWorkflowCommitHashFilter(
+      commitHash === WORKFLOW_COMMIT_ALL_FILTER ? "all" : commitHash,
+    );
     setRequestPage(1);
   }
 

@@ -66,7 +66,7 @@ func newDeployCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&url, "url", "", "OrqFlow API URL (default ORQFLOW_URL, ORQFLOW_API, or http://127.0.0.1:17400)")
-	cmd.Flags().StringVar(&token, "token", "", "deployment bearer token (default ORQFLOW_TOKEN or ORQFLOW_DEPLOY_TOKEN)")
+	cmd.Flags().StringVar(&token, "token", "", "deployment bearer token (default ORQFLOW_TOKEN, ORQFLOW_CONTROL_TOKEN, or ORQFLOW_DEPLOY_TOKEN)")
 	cmd.Flags().StringVar(&remoteName, "remote", "origin", "git remote name")
 	cmd.Flags().StringVar(&sourceRemote, "source", "", "override git remote URL sent to the OrqFlow server")
 	cmd.Flags().BoolVar(&local, "local", false, "deploy current local workflow file content without requiring a clean git commit")

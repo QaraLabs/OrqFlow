@@ -11,6 +11,59 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countSearchRequests = `-- name: CountSearchRequests :one
+SELECT COUNT(*)::integer
+FROM requests
+WHERE ($1::text = '' OR $1::text = 'all' OR workflow_commit_hash = $1::text)
+  AND (
+    $2::text NOT IN ('active', 'incidents', 'history')
+    OR ($2::text = 'active' AND status NOT IN ('completed', 'failed', 'cancelled'))
+    OR ($2::text = 'incidents' AND (status LIKE 'incident%' OR incident IS NOT NULL))
+    OR ($2::text = 'history' AND status IN ('completed', 'failed', 'cancelled'))
+  )
+  AND (
+    $3::text = ''
+    OR lower(request_id) LIKE '%' || $3::text || '%'
+    OR lower(status) LIKE '%' || $3::text || '%'
+    OR lower(context::text) LIKE '%' || $3::text || '%'
+  )
+  AND (
+    $4::text = ''
+    OR lower(executions::text) LIKE '%' || $4::text || '%'
+    OR lower(blocks::text) LIKE '%' || $4::text || '%'
+    OR EXISTS (
+      SELECT 1
+      FROM workflow_executions e
+      WHERE e.request_id = requests.request_id
+        AND (
+          lower(e.execution_id) LIKE '%' || $4::text || '%'
+          OR lower(e.block_id) LIKE '%' || $4::text || '%'
+          OR lower(e.status) LIKE '%' || $4::text || '%'
+          OR lower(COALESCE(e.waiting_topic, '')) LIKE '%' || $4::text || '%'
+        )
+    )
+  )
+`
+
+type CountSearchRequestsParams struct {
+	WorkflowCommitHash string `json:"workflow_commit_hash"`
+	Tab                string `json:"tab"`
+	RequestSearch      string `json:"request_search"`
+	ExecutionSearch    string `json:"execution_search"`
+}
+
+func (q *Queries) CountSearchRequests(ctx context.Context, arg CountSearchRequestsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countSearchRequests,
+		arg.WorkflowCommitHash,
+		arg.Tab,
+		arg.RequestSearch,
+		arg.ExecutionSearch,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createRequest = `-- name: CreateRequest :exec
 INSERT INTO requests (
   request_id,
@@ -146,12 +199,13 @@ SELECT request_id,
        created_at,
        updated_at
 FROM requests
-WHERE status NOT IN ('completed', 'failed')
+WHERE status NOT IN ('completed', 'failed', 'cancelled')
 ORDER BY updated_at DESC
+LIMIT $1
 `
 
-func (q *Queries) ListActiveRequests(ctx context.Context) ([]Request, error) {
-	rows, err := q.db.Query(ctx, listActiveRequests)
+func (q *Queries) ListActiveRequests(ctx context.Context, limitRows int32) ([]Request, error) {
+	rows, err := q.db.Query(ctx, listActiveRequests, limitRows)
 	if err != nil {
 		return nil, err
 	}
@@ -204,10 +258,188 @@ SELECT request_id,
        updated_at
 FROM requests
 ORDER BY updated_at DESC
+LIMIT $1
 `
 
-func (q *Queries) ListRequests(ctx context.Context) ([]Request, error) {
-	rows, err := q.db.Query(ctx, listRequests)
+func (q *Queries) ListRequests(ctx context.Context, limitRows int32) ([]Request, error) {
+	rows, err := q.db.Query(ctx, listRequests, limitRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Request{}
+	for rows.Next() {
+		var i Request
+		if err := rows.Scan(
+			&i.RequestID,
+			&i.WorkflowName,
+			&i.WorkflowSnapshotID,
+			&i.WorkflowCommitHash,
+			&i.WorkflowShortCommitHash,
+			&i.WorkflowSourceRef,
+			&i.Status,
+			&i.Context,
+			&i.Blocks,
+			&i.Executions,
+			&i.Incident,
+			&i.Metadata,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestStatusCounts = `-- name: RequestStatusCounts :one
+SELECT COUNT(*) FILTER (WHERE status = 'active')::integer AS active,
+       COUNT(*) FILTER (WHERE status IN ('completed', 'failed', 'cancelled'))::integer AS completed,
+       COUNT(*) FILTER (WHERE status = 'incident_restartable')::integer AS incident
+FROM requests
+`
+
+type RequestStatusCountsRow struct {
+	Active    int32 `json:"active"`
+	Completed int32 `json:"completed"`
+	Incident  int32 `json:"incident"`
+}
+
+func (q *Queries) RequestStatusCounts(ctx context.Context) (RequestStatusCountsRow, error) {
+	row := q.db.QueryRow(ctx, requestStatusCounts)
+	var i RequestStatusCountsRow
+	err := row.Scan(&i.Active, &i.Completed, &i.Incident)
+	return i, err
+}
+
+const requestWorkflowCommitSummaries = `-- name: RequestWorkflowCommitSummaries :many
+SELECT workflow_commit_hash,
+       COALESCE(MAX(NULLIF(workflow_short_commit_hash, '')), '')::text AS workflow_short_commit_hash,
+       COALESCE(MAX(NULLIF(workflow_source_ref, '')), '')::text AS workflow_source_ref,
+       MAX(updated_at)::timestamptz AS latest_request_at,
+       COUNT(*) FILTER (WHERE status NOT IN ('completed', 'failed', 'cancelled'))::integer AS active_requests,
+       COUNT(*) FILTER (WHERE status IN ('completed', 'failed', 'cancelled'))::integer AS completed_requests,
+       COUNT(*) FILTER (WHERE status LIKE 'incident%' OR incident IS NOT NULL)::integer AS incident_requests,
+       COUNT(*)::integer AS total_requests
+FROM requests
+GROUP BY workflow_commit_hash
+ORDER BY MAX(updated_at) DESC
+`
+
+type RequestWorkflowCommitSummariesRow struct {
+	WorkflowCommitHash      string             `json:"workflow_commit_hash"`
+	WorkflowShortCommitHash string             `json:"workflow_short_commit_hash"`
+	WorkflowSourceRef       string             `json:"workflow_source_ref"`
+	LatestRequestAt         pgtype.Timestamptz `json:"latest_request_at"`
+	ActiveRequests          int32              `json:"active_requests"`
+	CompletedRequests       int32              `json:"completed_requests"`
+	IncidentRequests        int32              `json:"incident_requests"`
+	TotalRequests           int32              `json:"total_requests"`
+}
+
+func (q *Queries) RequestWorkflowCommitSummaries(ctx context.Context) ([]RequestWorkflowCommitSummariesRow, error) {
+	rows, err := q.db.Query(ctx, requestWorkflowCommitSummaries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestWorkflowCommitSummariesRow{}
+	for rows.Next() {
+		var i RequestWorkflowCommitSummariesRow
+		if err := rows.Scan(
+			&i.WorkflowCommitHash,
+			&i.WorkflowShortCommitHash,
+			&i.WorkflowSourceRef,
+			&i.LatestRequestAt,
+			&i.ActiveRequests,
+			&i.CompletedRequests,
+			&i.IncidentRequests,
+			&i.TotalRequests,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchRequests = `-- name: SearchRequests :many
+SELECT request_id,
+       workflow_name,
+       workflow_snapshot_id,
+       workflow_commit_hash,
+       workflow_short_commit_hash,
+       workflow_source_ref,
+       status,
+       context,
+       blocks,
+       executions,
+       incident,
+       metadata,
+       revision,
+       created_at,
+       updated_at
+FROM requests
+WHERE ($1::text = '' OR $1::text = 'all' OR workflow_commit_hash = $1::text)
+  AND (
+    $2::text NOT IN ('active', 'incidents', 'history')
+    OR ($2::text = 'active' AND status NOT IN ('completed', 'failed', 'cancelled'))
+    OR ($2::text = 'incidents' AND (status LIKE 'incident%' OR incident IS NOT NULL))
+    OR ($2::text = 'history' AND status IN ('completed', 'failed', 'cancelled'))
+  )
+  AND (
+    $3::text = ''
+    OR lower(request_id) LIKE '%' || $3::text || '%'
+    OR lower(status) LIKE '%' || $3::text || '%'
+    OR lower(context::text) LIKE '%' || $3::text || '%'
+  )
+  AND (
+    $4::text = ''
+    OR lower(executions::text) LIKE '%' || $4::text || '%'
+    OR lower(blocks::text) LIKE '%' || $4::text || '%'
+    OR EXISTS (
+      SELECT 1
+      FROM workflow_executions e
+      WHERE e.request_id = requests.request_id
+        AND (
+          lower(e.execution_id) LIKE '%' || $4::text || '%'
+          OR lower(e.block_id) LIKE '%' || $4::text || '%'
+          OR lower(e.status) LIKE '%' || $4::text || '%'
+          OR lower(COALESCE(e.waiting_topic, '')) LIKE '%' || $4::text || '%'
+        )
+    )
+  )
+ORDER BY created_at DESC
+LIMIT $6
+OFFSET $5
+`
+
+type SearchRequestsParams struct {
+	WorkflowCommitHash string `json:"workflow_commit_hash"`
+	Tab                string `json:"tab"`
+	RequestSearch      string `json:"request_search"`
+	ExecutionSearch    string `json:"execution_search"`
+	OffsetRows         int32  `json:"offset_rows"`
+	LimitRows          int32  `json:"limit_rows"`
+}
+
+func (q *Queries) SearchRequests(ctx context.Context, arg SearchRequestsParams) ([]Request, error) {
+	rows, err := q.db.Query(ctx, searchRequests,
+		arg.WorkflowCommitHash,
+		arg.Tab,
+		arg.RequestSearch,
+		arg.ExecutionSearch,
+		arg.OffsetRows,
+		arg.LimitRows,
+	)
 	if err != nil {
 		return nil, err
 	}

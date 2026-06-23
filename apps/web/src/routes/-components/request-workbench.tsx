@@ -18,6 +18,8 @@ import {
   currentStep,
   displayWorkflowVersion,
   formatDateTime,
+  formatWorkflowCommitOption,
+  WORKFLOW_COMMIT_ALL_FILTER,
 } from "./operator-state";
 
 export function FloatingToolbar(props: {
@@ -58,19 +60,18 @@ export function FloatingToolbar(props: {
         aria-label="Filter by workflow commit"
         className="mt-1.5 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
         value={props.workflowCommitHashFilter}
-        disabled={props.workflowCommitHashOptions.length === 0}
         onChange={(event) =>
           props.onChangeWorkflowCommitHash(event.target.value)
         }
       >
+        <option value={WORKFLOW_COMMIT_ALL_FILTER}>
+          {formatWorkflowCommitOption(WORKFLOW_COMMIT_ALL_FILTER)}
+        </option>
         {props.workflowCommitHashOptions.map((commitHash) => (
           <option key={commitHash} value={commitHash}>
             {props.formatWorkflowCommitHash(commitHash)}
           </option>
         ))}
-        {props.workflowCommitHashOptions.length === 0 ? (
-          <option value="all">No commits</option>
-        ) : null}
       </select>
     </div>
   );

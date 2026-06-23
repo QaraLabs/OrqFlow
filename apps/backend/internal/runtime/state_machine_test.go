@@ -24,7 +24,7 @@ func TestServiceEmptyBootstrapSummaryAndRepositoryErrors(t *testing.T) {
 	if repo.bootstrapStatus == nil || repo.bootstrapStatus.Healthy != true || repo.bootstrapStatus.LastError != ErrNoActiveWorkflow.Error() {
 		t.Fatalf("unexpected bootstrap status: %+v", repo.bootstrapStatus)
 	}
-	if requests, err := service.ListRequests(ctx, true); err != nil || len(requests) != 0 {
+	if requests, err := service.ListRequests(ctx, true, 100); err != nil || len(requests) != 0 {
 		t.Fatalf("unexpected requests=%+v err=%v", requests, err)
 	}
 	summary, err := service.RuntimeSummary(ctx)
@@ -686,11 +686,18 @@ func (r *runtimeTestRepo) ActiveSnapshot(ctx context.Context) (WorkflowSnapshot,
 	return r.benchmarkRepo.ActiveSnapshot(ctx)
 }
 
-func (r *runtimeTestRepo) ListRequests(ctx context.Context, includeCompleted bool) ([]Request, error) {
+func (r *runtimeTestRepo) ListRequests(ctx context.Context, includeCompleted bool, limit int) ([]Request, error) {
 	if r.listErr != nil {
 		return nil, r.listErr
 	}
-	return r.benchmarkRepo.ListRequests(ctx, includeCompleted)
+	return r.benchmarkRepo.ListRequests(ctx, includeCompleted, limit)
+}
+
+func (r *runtimeTestRepo) RequestStatusCounts(ctx context.Context) (RequestStatusCounts, error) {
+	if r.listErr != nil {
+		return RequestStatusCounts{}, r.listErr
+	}
+	return r.benchmarkRepo.RequestStatusCounts(ctx)
 }
 
 func (r *runtimeTestRepo) ClaimReadyExecutions(ctx context.Context, owner string, limit int, leaseExpiresAt time.Time, now time.Time) ([]WorkflowExecution, error) {
@@ -783,7 +790,8 @@ receiver DeployReceiver {
 }
 
 flow DeployFlow {
-  receive DeployReceiver;
+  start DeployReceiver -> done;
+  end ok done;
   returns start.output;
 }
 `

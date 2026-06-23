@@ -1,7 +1,18 @@
 import { MessageSquareText, RefreshCcw, XCircle } from "lucide-react";
+import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
 import type { FlowToken } from "./flow-canvas";
@@ -44,6 +55,60 @@ export function RequestDetailsPanel(props: {
     (execution) => execution.status === "waiting" && execution.waitingTopic,
   );
   const waitingTopic = waitingExecution?.waitingTopic ?? "";
+
+  type RequestCancelActionProps = {
+    label: string;
+    isPending: boolean;
+    onCancel: () => void;
+  };
+
+  function RequestCancelAction(actionProps: RequestCancelActionProps) {
+    const [open, setOpen] = useState(false);
+    return (
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild>
+          <Button
+            variant="destructive"
+            disabled={!canCancel || actionProps.isPending}
+            aria-label={`Open cancel confirmation for request ${request.requestId}`}
+          >
+            <XCircle className="mr-2 h-4 w-4" />
+            {actionProps.label}
+          </Button>
+        </DialogTrigger>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel request?</DialogTitle>
+            <DialogDescription>
+              This stops unfinished work for this request.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button
+                variant="outline"
+                onClick={() => setOpen(false)}
+                aria-label="Dismiss cancel confirmation"
+              >
+                Keep request
+              </Button>
+            </DialogClose>
+            <Button
+              variant="destructive"
+              disabled={actionProps.isPending}
+              aria-label={`Confirm cancel request ${request.requestId}`}
+              onClick={() => {
+                setOpen(false);
+                actionProps.onCancel();
+              }}
+            >
+              Cancel request
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
   return (
     <Stack>
       <section
@@ -100,22 +165,11 @@ export function RequestDetailsPanel(props: {
                 <RefreshCcw className="mr-2 h-4 w-4" />
                 Restart
               </Button>
-              <Button
-                variant="destructive"
-                disabled={!canCancel || props.isPending}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "Cancel this request? This stops unfinished work.",
-                    )
-                  ) {
-                    props.onCancel();
-                  }
-                }}
-              >
-                <XCircle className="mr-2 h-4 w-4" />
-                Cancel
-              </Button>
+              <RequestCancelAction
+                label="Cancel"
+                isPending={props.isPending}
+                onCancel={props.onCancel}
+              />
             </div>
           </div>
         </InfoCard>
@@ -126,22 +180,11 @@ export function RequestDetailsPanel(props: {
               Stop this request if it should no longer continue through the
               workflow.
             </p>
-            <Button
-              variant="destructive"
-              disabled={props.isPending}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    "Cancel this request? This stops unfinished work.",
-                  )
-                ) {
-                  props.onCancel();
-                }
-              }}
-            >
-              <XCircle className="mr-2 h-4 w-4" />
-              Cancel Request
-            </Button>
+            <RequestCancelAction
+              label="Cancel Request"
+              isPending={props.isPending}
+              onCancel={props.onCancel}
+            />
           </div>
         </InfoCard>
       ) : null}

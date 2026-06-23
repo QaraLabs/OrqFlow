@@ -14,6 +14,7 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	t.Setenv("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow_test?sslmode=disable")
 	t.Setenv("ORQFLOW_BACKEND_URL", "https://backend.example.com")
 	t.Setenv("ORQFLOW_BACKENDS", `{"orders":"https://orders.example.com","pricing":"https://pricing.example.com"}`)
+	t.Setenv("ORQFLOW_CONTROL_TOKEN", "control-secret")
 	t.Setenv("ORQFLOW_DEPLOY_TOKEN", "secret")
 	t.Setenv("ORQFLOW_LOG_LEVEL", "debug")
 	t.Setenv("ORQFLOW_ROLE", "worker")
@@ -34,7 +35,7 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	if cfg.ProjectRoot != dir {
 		t.Fatalf("unexpected paths: %+v", cfg)
 	}
-	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.BackendURL != "https://backend.example.com" || cfg.DeployToken != "secret" || cfg.Role != "worker" || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
+	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.BackendURL != "https://backend.example.com" || cfg.ControlToken != "control-secret" || cfg.DeployToken != "secret" || cfg.Role != "worker" || cfg.RuntimeInterval != 25*time.Millisecond || !cfg.OperatorCreateRequestsEnabled {
 		t.Fatalf("unexpected loaded config: %+v", cfg)
 	}
 	if cfg.Backends["default"] != "https://backend.example.com" || cfg.Backends["orders"] != "https://orders.example.com" || cfg.Backends["pricing"] != "https://pricing.example.com" {

@@ -23,6 +23,7 @@ type deployEnvConfig struct {
 	BaseURL           string `env:"ORQFLOW_URL"`
 	APIURL            string `env:"ORQFLOW_API"`
 	Token             string `env:"ORQFLOW_TOKEN"`
+	ControlToken      string `env:"ORQFLOW_CONTROL_TOKEN"`
 	DeployToken       string `env:"ORQFLOW_DEPLOY_TOKEN"`
 	GitHubHeadRef     string `env:"GITHUB_HEAD_REF"`
 	GitHubRefName     string `env:"GITHUB_REF_NAME"`
@@ -57,7 +58,7 @@ func LoadDeploy() (DeployConfig, error) {
 
 	return DeployConfig{
 		BaseURL:    strings.TrimRight(lo.CoalesceOrEmpty(raw.BaseURL, raw.APIURL, "http://127.0.0.1:17400"), "/"),
-		Token:      lo.CoalesceOrEmpty(raw.Token, raw.DeployToken),
+		Token:      lo.CoalesceOrEmpty(raw.Token, raw.ControlToken, raw.DeployToken),
 		Actor:      lo.CoalesceOrEmpty(raw.GitHubActor, raw.GitLabUserLogin, raw.ForgejoActor, raw.GiteaActor, raw.User),
 		Branch:     lo.CoalesceOrEmpty(raw.GitHubHeadRef, raw.GitHubRefName, raw.GitLabRefName, raw.ForgejoRefName, raw.GiteaRefName),
 		CIProvider: deployCIProvider(raw),

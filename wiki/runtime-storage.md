@@ -77,6 +77,8 @@ The active runtime pointer and deployment audit cannot diverge within a successf
 
 `PublishSnapshot` is the lower-level path that writes a snapshot plus active runtime pointer without a deployment audit row.
 
+Snapshot rows are immutable by `snapshot_id`. Rewriting an existing `snapshot_id` with different content is rejected; an identical write is treated as a no-op.
+
 Migrations also take a transaction-level advisory lock before reading and applying migration files. This keeps concurrent app starts from applying the same schema migration twice.
 
 ## Runtime Events
@@ -106,13 +108,22 @@ Runtime transitions append request events to `request_events`. Event type string
 - `receive_message_accepted`
 - `timer_scheduled`
 - `timer_fired`
+- `task_created`
+- `task_completed`
+- `join_waiting`
+- `join_completed`
+- `race_started`
+- `race_won`
+- `race_cancelled`
+- `rollback_started`
+- `rollback_step_completed`
 - `execution_cancelled_by_finish`
 
 The operator API exposes recent events through `/api/v1/operator/runtime` and `/api/v1/operator/stream`, and request-specific recent history through `GET /api/v1/requests/{requestId}`.
 
 ## Schema Overview
 
-Current design-phase schema lives in `apps/backend/db/migrations/001_init.sql`.
+The immutable baseline schema lives in `apps/backend/db/migrations/001_init.sql`.
 
 `requests`:
 
@@ -149,14 +160,14 @@ Current design-phase schema lives in `apps/backend/db/migrations/001_init.sql`.
 
 - deployment id, status, snapshot id, deployment source JSONB, CI JSONB, actor, submitted commit hash, workflow path, snapshot commit hash, creation timestamp.
 
-`schema_migrations` records applied migration files.
+`goose_db_version` records applied migration versions. `goose_migration_checksums` records the applied file name and checksum for each version. Startup fails if an already-applied migration file changes on disk.
 
 ## Indexes
 
 The initial schema includes:
 
 - `idx_requests_updated_at` for general request list ordering.
-- `idx_requests_active_updated_at` partial index for active/non-terminal request scans.
+- `idx_requests_active_updated_at` partial index for active/non-terminal request scans. Cancelled requests are terminal and are excluded.
 - `idx_request_events_request_id_occurred_at` for request detail history.
 - `idx_request_events_occurred_at` for recent global event streams.
 - `idx_workflow_executions_ready` partial index for ready execution claim ordering.
@@ -172,14 +183,18 @@ These indexes match the current operator/runtime query paths. The Postgres e2e s
 
 ## Migration Policy
 
-OrqFlow is still in a design-phase schema model:
+OrqFlow uses goose-backed forward-only migration history:
 
 - generated SQLC files are committed;
 - schema and query changes require regeneration;
-- the current local schema lives in `001_init.sql`;
-- local DB/runtime state can be reset with `task clean APPROVE=y`.
+- `001_init.sql` is the immutable baseline for new databases;
+- SQL migration files must include goose annotations such as `-- +goose Up`;
+- applied migration versions are tracked in `goose_db_version`;
+- applied migration checksums are stored in `goose_migration_checksums`;
+- startup fails when an already-applied migration file changes;
+- new schema changes after the baseline must be added as `002_*` and later forward migrations.
 
-Do not assume production-style forward-only migration history yet. For local development, reset and recreate the Compose volume when schema shape changes.
+Local development can still use `task clean APPROVE=y` to clear Compose state when needed, but committed schema changes should be represented as forward migrations rather than editing an applied migration.
 
 ## Related Pages
 

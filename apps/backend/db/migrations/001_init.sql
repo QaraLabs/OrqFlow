@@ -1,8 +1,4 @@
-CREATE TABLE IF NOT EXISTS schema_migrations (
-  version BIGINT PRIMARY KEY,
-  name TEXT NOT NULL,
-  applied_at TIMESTAMP NOT NULL DEFAULT NOW()
-);
+-- +goose Up
 
 CREATE TABLE IF NOT EXISTS requests (
   request_id TEXT PRIMARY KEY,
@@ -98,7 +94,7 @@ CREATE TABLE IF NOT EXISTS workflow_deployments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_requests_updated_at ON requests(updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_requests_active_updated_at ON requests(updated_at DESC) WHERE status NOT IN ('completed', 'failed');
+CREATE INDEX IF NOT EXISTS idx_requests_active_updated_at ON requests(updated_at DESC) WHERE status NOT IN ('completed', 'failed', 'cancelled');
 CREATE INDEX IF NOT EXISTS idx_request_events_request_id_occurred_at ON request_events(request_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_request_events_occurred_at ON request_events(occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_workflow_executions_ready ON workflow_executions(run_at, created_at) WHERE status = 'ready';
@@ -114,3 +110,13 @@ ALTER TABLE workflow_executions SET (
   autovacuum_vacuum_threshold = 1000,
   autovacuum_analyze_threshold = 1000
 );
+
+-- +goose Down
+
+DROP TABLE IF EXISTS workflow_deployments;
+DROP TABLE IF EXISTS workflow_runtime;
+DROP TABLE IF EXISTS workflow_snapshots;
+DROP TABLE IF EXISTS service_call_results;
+DROP TABLE IF EXISTS workflow_executions;
+DROP TABLE IF EXISTS request_events;
+DROP TABLE IF EXISTS requests;

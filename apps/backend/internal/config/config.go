@@ -17,6 +17,7 @@ type RuntimeConfig struct {
 	BackendURL                    string
 	Backends                      map[string]string
 	DatabaseURL                   string
+	ControlToken                  string
 	DeployToken                   string
 	LogLevel                      string
 	Role                          string
@@ -37,6 +38,7 @@ type runtimeEnvConfig struct {
 	BackendURL                    string        `env:"ORQFLOW_BACKEND_URL,notEmpty" envDefault:"http://127.0.0.1:18080"`
 	BackendsRaw                   string        `env:"ORQFLOW_BACKENDS"`
 	DatabaseURL                   string        `env:"ORQFLOW_DATABASE_URL,notEmpty" envDefault:"postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"`
+	ControlToken                  string        `env:"ORQFLOW_CONTROL_TOKEN"`
 	DeployToken                   string        `env:"ORQFLOW_DEPLOY_TOKEN"`
 	LogLevel                      string        `env:"ORQFLOW_LOG_LEVEL" envDefault:"info"`
 	Role                          string        `env:"ORQFLOW_ROLE,notEmpty" envDefault:"all"`
@@ -73,6 +75,7 @@ func LoadRuntime() (RuntimeConfig, error) {
 		BackendURL:                    raw.BackendURL,
 		Backends:                      backends,
 		DatabaseURL:                   raw.DatabaseURL,
+		ControlToken:                  raw.ControlToken,
 		DeployToken:                   raw.DeployToken,
 		LogLevel:                      raw.LogLevel,
 		Role:                          raw.Role,

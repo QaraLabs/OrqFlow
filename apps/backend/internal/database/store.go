@@ -2,24 +2,28 @@
 package database
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/database/dbgen"
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 	appruntime "github.com/QaraLabs/OrqFlow/apps/backend/internal/runtime"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	"github.com/samber/lo"
 )
 
@@ -58,74 +62,147 @@ func (s *Store) Close() error {
 
 func runMigrations(ctx context.Context, pool *pgxpool.Pool, projectRoot string) error {
 	migrationsDir := filepath.Join(projectRoot, "apps", "backend", "db", "migrations")
+	checksums, err := collectMigrationChecksums(migrationsDir)
+	if err != nil {
+		return err
+	}
+	if err := validateAppliedMigrationChecksums(ctx, pool, checksums); err != nil {
+		return err
+	}
+	db, err := sql.Open("pgx", pool.Config().ConnString())
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = db.Close()
+	}()
+	goose.SetLogger(goose.NopLogger())
+	if err := goose.SetDialect("postgres"); err != nil {
+		return err
+	}
+	if err := goose.UpContext(ctx, db, migrationsDir); err != nil {
+		return err
+	}
+	return recordAppliedMigrationChecksums(ctx, pool, checksums)
+}
+
+type migrationFileChecksum struct {
+	Version  int64
+	Name     string
+	Checksum string
+}
+
+func collectMigrationChecksums(migrationsDir string) (map[int64]migrationFileChecksum, error) {
 	files, err := os.ReadDir(migrationsDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	sort.Slice(files, func(i, j int) bool {
-		return files[i].Name() < files[j].Name()
-	})
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	queries := dbgen.New(tx)
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('orqflow.migrations'))"); err != nil {
-		_ = tx.Rollback(ctx)
-		return err
-	}
-	if err := queries.EnsureSchemaMigrations(ctx); err != nil {
-		_ = tx.Rollback(ctx)
-		return err
-	}
-	applied, err := queries.ListAppliedMigrations(ctx)
-	if err != nil {
-		_ = tx.Rollback(ctx)
-		return err
-	}
-	seen := make(map[int64]bool, len(applied))
-	for _, version := range applied {
-		seen[version] = true
-	}
+	checksums := make(map[int64]migrationFileChecksum)
 	for _, file := range files {
 		if file.IsDir() || !strings.HasSuffix(file.Name(), ".sql") {
 			continue
 		}
-		version, err := migrationVersion(file.Name())
+		version, err := goose.NumericComponent(file.Name())
 		if err != nil {
-			_ = tx.Rollback(ctx)
-			return err
-		}
-		if seen[version] {
-			continue
+			return nil, err
 		}
 		raw, err := os.ReadFile(filepath.Join(migrationsDir, file.Name()))
 		if err != nil {
-			_ = tx.Rollback(ctx)
-			return err
+			return nil, err
 		}
-		if _, err := tx.Exec(ctx, string(raw)); err != nil {
-			_ = tx.Rollback(ctx)
-			return fmt.Errorf("apply migration %s: %w", file.Name(), err)
-		}
-		if err := queries.RecordMigration(ctx, dbgen.RecordMigrationParams{Version: version, Name: file.Name()}); err != nil {
-			_ = tx.Rollback(ctx)
-			return err
+		checksums[version] = migrationFileChecksum{
+			Version:  version,
+			Name:     file.Name(),
+			Checksum: migrationChecksum(raw),
 		}
 	}
-	return tx.Commit(ctx)
+	return checksums, nil
 }
 
-func migrationVersion(name string) (int64, error) {
-	prefix, _, ok := strings.Cut(name, "_")
-	if !ok {
-		prefix = strings.TrimSuffix(name, ".sql")
+func validateAppliedMigrationChecksums(ctx context.Context, pool *pgxpool.Pool, checksums map[int64]migrationFileChecksum) error {
+	if _, err := pool.Exec(ctx, `
+CREATE TABLE IF NOT EXISTS goose_migration_checksums (
+  version_id BIGINT PRIMARY KEY,
+  filename TEXT NOT NULL,
+  checksum TEXT NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`); err != nil {
+		return err
 	}
-	version, err := strconv.ParseInt(prefix, 10, 64)
+	rows, err := pool.Query(ctx, `
+SELECT c.version_id,
+       c.filename,
+       c.checksum
+FROM goose_migration_checksums c
+JOIN goose_db_version v ON v.version_id = c.version_id
+WHERE v.is_applied = true`)
 	if err != nil {
-		return 0, fmt.Errorf("parse migration version %q: %w", name, err)
+		if strings.Contains(err.Error(), "goose_db_version") {
+			return nil
+		}
+		return err
 	}
-	return version, nil
+	defer rows.Close()
+	for rows.Next() {
+		var version int64
+		var filename string
+		var appliedChecksum string
+		if err := rows.Scan(&version, &filename, &appliedChecksum); err != nil {
+			return err
+		}
+		current, ok := checksums[version]
+		if !ok {
+			continue
+		}
+		if current.Name != filename {
+			return fmt.Errorf("migration %03d was applied as %s, found %s", version, filename, current.Name)
+		}
+		if current.Checksum != appliedChecksum {
+			return fmt.Errorf("migration %s checksum mismatch: applied %s, file %s", current.Name, appliedChecksum, current.Checksum)
+		}
+	}
+	return rows.Err()
+}
+
+func recordAppliedMigrationChecksums(ctx context.Context, pool *pgxpool.Pool, checksums map[int64]migrationFileChecksum) error {
+	rows, err := pool.Query(ctx, `SELECT version_id FROM goose_db_version WHERE is_applied = true`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	batch := &pgx.Batch{}
+	for rows.Next() {
+		var version int64
+		if err := rows.Scan(&version); err != nil {
+			return err
+		}
+		current, ok := checksums[version]
+		if !ok {
+			continue
+		}
+		batch.Queue(`
+INSERT INTO goose_migration_checksums (
+  version_id,
+  filename,
+  checksum
+) VALUES (
+  $1,
+  $2,
+  $3
+) ON CONFLICT (version_id) DO UPDATE
+SET filename = EXCLUDED.filename,
+    checksum = EXCLUDED.checksum`, version, current.Name, current.Checksum)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	results := pool.SendBatch(ctx, batch)
+	return results.Close()
+}
+
+func migrationChecksum(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return fmt.Sprintf("%x", sum[:])
 }
 
 func (s *Store) BootstrapEmpty(ctx context.Context, status workflow.RuntimeStatus) error {
@@ -141,22 +218,88 @@ func (s *Store) BootstrapEmpty(ctx context.Context, status workflow.RuntimeStatu
 	})
 }
 
-func (s *Store) ListRequests(ctx context.Context, includeCompleted bool) ([]workflow.Request, error) {
+func (s *Store) ListRequests(ctx context.Context, includeCompleted bool, limit int) ([]workflow.Request, error) {
+	if limit < 0 {
+		limit = 2147483647
+	} else if limit == 0 || limit > operator.MaxPageSize {
+		limit = operator.MaxPageSize
+	}
 	var (
 		rows []dbgen.Request
 		err  error
 	)
 	if includeCompleted {
-		rows, err = s.queries.ListRequests(ctx)
+		rows, err = s.queries.ListRequests(ctx, int32(limit))
 	} else {
-		rows, err = s.queries.ListActiveRequests(ctx)
+		rows, err = s.queries.ListActiveRequests(ctx, int32(limit))
 	}
 	if err != nil {
 		return nil, err
 	}
-	return lo.MapErr(rows, func(row dbgen.Request, _ int) (workflow.Request, error) {
-		return decodeRequest(row)
+	return decodeRequests(rows)
+}
+
+func (s *Store) SearchRequests(ctx context.Context, input operator.SearchInput) (operator.RequestsPage, error) {
+	page := operator.Positive(input.Page, operator.DefaultPage)
+	pageSize := operator.Positive(input.PageSize, operator.DefaultPageSize)
+	if pageSize > operator.MaxPageSize {
+		pageSize = operator.MaxPageSize
+	}
+	params := dbgen.SearchRequestsParams{
+		WorkflowCommitHash: strings.TrimSpace(input.WorkflowCommitHash),
+		Tab:                strings.TrimSpace(input.Tab),
+		RequestSearch:      strings.ToLower(strings.TrimSpace(input.RequestSearch)),
+		ExecutionSearch:    strings.ToLower(strings.TrimSpace(input.ExecutionSearch)),
+		LimitRows:          int32(pageSize),
+		OffsetRows:         int32((page - 1) * pageSize),
+	}
+	rows, err := s.queries.SearchRequests(ctx, params)
+	if err != nil {
+		return operator.RequestsPage{}, err
+	}
+	total, err := s.queries.CountSearchRequests(ctx, dbgen.CountSearchRequestsParams{
+		WorkflowCommitHash: params.WorkflowCommitHash,
+		Tab:                params.Tab,
+		RequestSearch:      params.RequestSearch,
+		ExecutionSearch:    params.ExecutionSearch,
 	})
+	if err != nil {
+		return operator.RequestsPage{}, err
+	}
+	requests, err := decodeRequests(rows)
+	if err != nil {
+		return operator.RequestsPage{}, err
+	}
+	return operator.RequestsPage{Items: requests, Total: int(total), Page: page, PageSize: pageSize}, nil
+}
+
+func (s *Store) RequestStatusCounts(ctx context.Context) (workflow.RequestStatusCounts, error) {
+	row, err := s.queries.RequestStatusCounts(ctx)
+	if err != nil {
+		return workflow.RequestStatusCounts{}, err
+	}
+	return workflow.RequestStatusCounts{Active: int(row.Active), Completed: int(row.Completed), Incident: int(row.Incident)}, nil
+}
+
+func (s *Store) RequestWorkflowCommitSummaries(ctx context.Context) ([]workflow.WorkflowCommitSummary, error) {
+	rows, err := s.queries.RequestWorkflowCommitSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	summaries := make([]workflow.WorkflowCommitSummary, 0, len(rows))
+	for _, row := range rows {
+		summaries = append(summaries, workflow.WorkflowCommitSummary{
+			CommitHash:        row.WorkflowCommitHash,
+			ShortCommitHash:   row.WorkflowShortCommitHash,
+			SourceRef:         row.WorkflowSourceRef,
+			LatestRequestAt:   row.LatestRequestAt.Time,
+			ActiveRequests:    int(row.ActiveRequests),
+			CompletedRequests: int(row.CompletedRequests),
+			IncidentRequests:  int(row.IncidentRequests),
+			TotalRequests:     int(row.TotalRequests),
+		})
+	}
+	return summaries, nil
 }
 
 func (s *Store) ListDeployments(ctx context.Context, limit int) ([]workflow.WorkflowDeploymentSummary, error) {
@@ -349,21 +492,7 @@ func (s *Store) ListRecentEvents(ctx context.Context, limit int) ([]workflow.Req
 
 func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowSnapshot, status workflow.RuntimeStatus) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
-		if err := q.CreateWorkflowSnapshot(ctx, dbgen.CreateWorkflowSnapshotParams{
-			SnapshotID:        snapshot.SnapshotID,
-			CommitHash:        snapshot.CommitHash,
-			ShortCommitHash:   snapshot.ShortCommitHash,
-			SourceRef:         snapshot.SourceRef,
-			SourceGraphHash:   snapshot.SourceGraphHash,
-			SourceGraph:       encode(snapshot.SourceGraph),
-			Revision:          int32(snapshot.Revision),
-			Lifecycle:         string(snapshot.Lifecycle),
-			Definition:        encode(snapshot.Definition),
-			SourceContract:    snapshot.SourceContract,
-			Validation:        encode(snapshot.ValidationIssues),
-			PublishedAt:       pgtype.Timestamp{Time: snapshot.PublishedAt, Valid: true},
-			ContractUpdatedAt: pgtype.Timestamp{Time: snapshot.LastContractUpdatedAt, Valid: true},
-		}); err != nil {
+		if err := ensureWorkflowSnapshot(ctx, q, snapshot); err != nil {
 			return err
 		}
 		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
@@ -384,21 +513,7 @@ func (s *Store) PublishDeployment(ctx context.Context, snapshot workflow.Workflo
 		_ = tx.Rollback(ctx)
 		return err
 	}
-	if err := q.CreateWorkflowSnapshot(ctx, dbgen.CreateWorkflowSnapshotParams{
-		SnapshotID:        snapshot.SnapshotID,
-		CommitHash:        snapshot.CommitHash,
-		ShortCommitHash:   snapshot.ShortCommitHash,
-		SourceRef:         snapshot.SourceRef,
-		SourceGraphHash:   snapshot.SourceGraphHash,
-		SourceGraph:       encode(snapshot.SourceGraph),
-		Revision:          int32(snapshot.Revision),
-		Lifecycle:         string(snapshot.Lifecycle),
-		Definition:        encode(snapshot.Definition),
-		SourceContract:    snapshot.SourceContract,
-		Validation:        encode(snapshot.ValidationIssues),
-		PublishedAt:       pgtype.Timestamp{Time: snapshot.PublishedAt, Valid: true},
-		ContractUpdatedAt: pgtype.Timestamp{Time: snapshot.LastContractUpdatedAt, Valid: true},
-	}); err != nil {
+	if err := ensureWorkflowSnapshot(ctx, q, snapshot); err != nil {
 		_ = tx.Rollback(ctx)
 		return err
 	}
@@ -503,6 +618,59 @@ func (s *Store) getSnapshot(ctx context.Context, snapshotID string) (workflow.Wo
 		return workflow.WorkflowSnapshot{}, err
 	}
 	return decodeSnapshot(row)
+}
+
+func ensureWorkflowSnapshot(ctx context.Context, q *dbgen.Queries, snapshot workflow.WorkflowSnapshot) error {
+	params := workflowSnapshotParams(snapshot)
+	affected, err := q.CreateWorkflowSnapshot(ctx, params)
+	if err != nil {
+		return err
+	}
+	if affected > 0 {
+		return nil
+	}
+	row, err := q.GetWorkflowSnapshot(ctx, snapshot.SnapshotID)
+	if err != nil {
+		return err
+	}
+	if !workflowSnapshotMatches(row, params) {
+		return fmt.Errorf("%w: workflow snapshot %s already exists with different content", workflow.ErrConflict, snapshot.SnapshotID)
+	}
+	return nil
+}
+
+func workflowSnapshotParams(snapshot workflow.WorkflowSnapshot) dbgen.CreateWorkflowSnapshotParams {
+	return dbgen.CreateWorkflowSnapshotParams{
+		SnapshotID:        snapshot.SnapshotID,
+		CommitHash:        snapshot.CommitHash,
+		ShortCommitHash:   snapshot.ShortCommitHash,
+		SourceRef:         snapshot.SourceRef,
+		SourceGraphHash:   snapshot.SourceGraphHash,
+		SourceGraph:       encode(snapshot.SourceGraph),
+		Revision:          int32(snapshot.Revision),
+		Lifecycle:         string(snapshot.Lifecycle),
+		Definition:        encode(snapshot.Definition),
+		SourceContract:    snapshot.SourceContract,
+		Validation:        encode(snapshot.ValidationIssues),
+		PublishedAt:       pgtype.Timestamp{Time: snapshot.PublishedAt, Valid: true},
+		ContractUpdatedAt: pgtype.Timestamp{Time: snapshot.LastContractUpdatedAt, Valid: true},
+	}
+}
+
+func workflowSnapshotMatches(row dbgen.WorkflowSnapshot, params dbgen.CreateWorkflowSnapshotParams) bool {
+	return row.SnapshotID == params.SnapshotID &&
+		row.CommitHash == params.CommitHash &&
+		row.ShortCommitHash == params.ShortCommitHash &&
+		row.SourceRef == params.SourceRef &&
+		row.SourceGraphHash == params.SourceGraphHash &&
+		bytes.Equal(row.SourceGraph, params.SourceGraph) &&
+		row.Revision == params.Revision &&
+		row.Lifecycle == params.Lifecycle &&
+		bytes.Equal(row.Definition, params.Definition) &&
+		row.SourceContract == params.SourceContract &&
+		bytes.Equal(row.Validation, params.Validation) &&
+		row.PublishedAt.Time.Equal(params.PublishedAt.Time) &&
+		row.ContractUpdatedAt.Time.Equal(params.ContractUpdatedAt.Time)
 }
 
 func (s *Store) withTx(ctx context.Context, fn func(*dbgen.Queries) error) error {
@@ -641,6 +809,12 @@ func timePtrTimestamptz(value *time.Time) pgtype.Timestamptz {
 		return pgtype.Timestamptz{}
 	}
 	return pgtype.Timestamptz{Time: *value, Valid: true}
+}
+
+func decodeRequests(rows []dbgen.Request) ([]workflow.Request, error) {
+	return lo.MapErr(rows, func(row dbgen.Request, _ int) (workflow.Request, error) {
+		return decodeRequest(row)
+	})
 }
 
 func decodeRequest(row dbgen.Request) (workflow.Request, error) {

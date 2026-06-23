@@ -3,11 +3,16 @@ package runtime
 import (
 	"context"
 	"time"
+
+	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 )
 
 type Repository interface {
 	BootstrapEmpty(ctx context.Context, status RuntimeStatus) error
-	ListRequests(ctx context.Context, includeCompleted bool) ([]Request, error)
+	ListRequests(ctx context.Context, includeCompleted bool, limit int) ([]Request, error)
+	SearchRequests(ctx context.Context, input operator.SearchInput) (operator.RequestsPage, error)
+	RequestStatusCounts(ctx context.Context) (RequestStatusCounts, error)
+	RequestWorkflowCommitSummaries(ctx context.Context) ([]WorkflowCommitSummary, error)
 	ListDeployments(ctx context.Context, limit int) ([]WorkflowDeploymentSummary, error)
 	GetRequest(ctx context.Context, requestID string) (Request, error)
 	CreateRequest(ctx context.Context, request Request, events []RequestEvent) error

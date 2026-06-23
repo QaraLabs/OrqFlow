@@ -36,9 +36,9 @@ option go_package = "github.com/acme/root;rootv1";
 import "shared.orq" shared;
 
 flow RootFlow {
-  receive shared.ImportedReceiver;
-  step validate = shared.ImportedCube;
-  returns validate.output;
+  start shared.ImportedReceiver -> validate;
+  call validate shared.ImportedCube -> done;
+  end ok done returns validate.output;
 }
 `
 	rootPath := filepath.Join(dir, "root.orq")
@@ -87,7 +87,8 @@ package root.v1;
 import "github.com/QaraLabs/OrqFlow/contracts/shared.orq" shared;
 
 flow RootFlow {
-  receive shared.ImportedReceiver;
+  start shared.ImportedReceiver -> done;
+  end ok done;
 }
 `
 	rootPath := filepath.Join(repo, "workflow.orq")
@@ -139,7 +140,8 @@ package root.v1;
 import "github.com/QaraLabs/OrqFlow/contracts/shared.orq" shared;
 
 flow RootFlow {
-  receive shared.ImportedReceiver;
+  start shared.ImportedReceiver -> done;
+  end ok done;
 }
 `
 
@@ -208,8 +210,9 @@ receiver CreateOrderReceiver {
 }
 
 flow RootFlow {
-  receive CreateOrderReceiver;
-  step validate = steps.ImportedCube;
+  start CreateOrderReceiver -> validate;
+  call validate steps.ImportedCube -> done;
+  end ok done;
 }
 `
 	rootPath := filepath.Join(dir, "root.orq")
@@ -269,8 +272,9 @@ receiver CreateOrderReceiver {
 }
 
 flow RootFlow {
-  receive CreateOrderReceiver;
-  step validate = steps.ImportedCube;
+  start CreateOrderReceiver -> validate;
+  call validate steps.ImportedCube -> done;
+  end ok done;
 }
 `
 	rootPath := filepath.Join(dir, "root.orq")
@@ -319,8 +323,9 @@ package feature.v1;
 import "shared.orq" shared;
 
 flow SharedFlow {
-  receive shared.SharedReceiver;
-  step validate = shared.SharedCube;
+  start shared.SharedReceiver -> validate;
+  call validate shared.SharedCube -> done;
+  end ok done;
 }
 `
 	if err := os.WriteFile(filepath.Join(dir, "feature.orq"), []byte(feature), 0o644); err != nil {
@@ -331,8 +336,9 @@ package root.v1;
 import "feature.orq" feature;
 
 flow RootFlow {
-  receive shared.SharedReceiver;
-  step validate = shared.SharedCube;
+  start shared.SharedReceiver -> validate;
+  call validate shared.SharedCube -> done;
+  end ok done;
 }
 `
 	rootPath := filepath.Join(dir, "root.orq")

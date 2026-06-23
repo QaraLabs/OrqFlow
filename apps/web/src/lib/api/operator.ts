@@ -141,6 +141,16 @@ type RuntimeSummaryResponse = {
     snapshotCommitHash: string;
     createdAt: string;
   }>;
+  workflowCommits?: Array<{
+    commitHash: string;
+    shortCommitHash?: string;
+    sourceRef?: string;
+    latestRequestAt: string;
+    activeRequests: number;
+    completedRequests: number;
+    incidentRequests: number;
+    totalRequests: number;
+  }>;
   activeRequests: number;
   completedRequests: number;
   incidentRequests: number;

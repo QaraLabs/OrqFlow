@@ -37,3 +37,16 @@ func TestLoadDeployFallsBackToDefaults(t *testing.T) {
 		t.Fatalf("unexpected default deploy base URL %q", cfg.BaseURL)
 	}
 }
+
+func TestLoadDeployUsesControlTokenBeforeLegacyDeployToken(t *testing.T) {
+	t.Setenv("ORQFLOW_CONTROL_TOKEN", "control-token")
+	t.Setenv("ORQFLOW_DEPLOY_TOKEN", "deploy-token")
+
+	cfg, err := LoadDeploy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Token != "control-token" {
+		t.Fatalf("unexpected deploy token %q", cfg.Token)
+	}
+}

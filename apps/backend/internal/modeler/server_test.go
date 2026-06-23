@@ -17,8 +17,8 @@ func TestUpdateLayoutBlockReplacesOnlyLayoutBody(t *testing.T) {
 package demo.orders.v1;
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  returns start.output;
+  start CreateOrderReceiver -> finish;
+  end ok finish returns start.output;
 }
 
 layout CreateOrderFlow {
@@ -76,8 +76,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  returns start.output;
+  start CreateOrderReceiver -> done;
+  end ok done returns start.output;
 }
 `) + "\n"
 	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
@@ -264,9 +264,9 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate_order = steps.ValidateOrder -> done;
-  finish done;
+  start CreateOrderReceiver -> validate_order;
+  call validate_order steps.ValidateOrder -> done;
+  end ok done;
 }
 `)+"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -304,8 +304,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  finish done;
+  start CreateOrderReceiver -> done;
+  end ok done;
 }
 `) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "cubes.orq"), []byte(strings.TrimSpace(`syntax = "orq/v1";
@@ -374,8 +374,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  step validate_order = steps.ValidateOrder;
+  start CreateOrderReceiver -> validate_order;
+  call validate_order steps.ValidateOrder;
 }
 `) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "cubes.orq"), []byte(strings.TrimSpace(`syntax = "orq/v1";
@@ -463,7 +463,8 @@ package demo.orders.v1;
 import "github.com/QaraLabs/OrqFlow/contracts/shared.orq" shared;
 
 flow CreateOrderFlow {
-  receive shared.SharedReceiver;
+  start shared.SharedReceiver -> done;
+  end ok done;
 }
 `)+"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -506,7 +507,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
+  start CreateOrderReceiver -> done;
+  end ok done;
 }
 `) + "\n"
 	if err := os.WriteFile(workflowPath, []byte(source), 0o644); err != nil {
@@ -673,8 +675,8 @@ receiver CreateOrderReceiver {
 }
 
 flow CreateOrderFlow {
-  receive CreateOrderReceiver;
-  returns start.output;
+  start CreateOrderReceiver -> finish;
+  end ok finish returns start.output;
 }
 
 layout CreateOrderFlow {
