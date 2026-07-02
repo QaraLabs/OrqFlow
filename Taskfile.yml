@@ -17,8 +17,10 @@ tasks:
       - task --list
 
   setup:
-    desc: Install JS dependencies, build editor LSP, and install editor extensions
+    desc: Install JS dependencies, Go tooling, editor LSP, and editor extensions
     cmds:
+      - task: _setup-go-tools
+      - task: _check-system-tools
       - pnpm install
       - task: _build-orqlsp
       - bash scripts/install-editor-extensions.sh
@@ -178,7 +180,7 @@ tasks:
     cmds:
       - sqlc generate
       - task: _build-orqflow
-      - bash -uc 'scripts/open-url-when-ready.sh "http://localhost:${MODELER_WEB_PORT}/modeler" 90 & open_pid=$!; api_addr="${MODELER_API_ADDR}"; api_url="${MODELER_API_URL}"; web_port="${MODELER_WEB_PORT}"; {{.BIN}}/orqflow modeler --addr "${api_addr}" --no-open "$@" & api_pid=$!; trap "kill ${api_pid} ${open_pid} 2>/dev/null || true; wait ${api_pid} ${open_pid} 2>/dev/null || true" EXIT INT TERM; ORQFLOW_MODELER_PROXY_TARGET="${api_url}" pnpm --filter @orqflow/web exec vite dev --port "${web_port}"' -- {{.CLI_ARGS}}
+      - bash -uc 'scripts/open-url-when-ready.sh "http://localhost:${MODELER_WEB_PORT}/modeler" 90 & open_pid=$!; api_addr="${MODELER_API_ADDR}"; api_url="${MODELER_API_URL}"; web_port="${MODELER_WEB_PORT}"; {{.BIN}}/orqflow modeler --addr "${api_addr}" --no-open "$@" & api_pid=$!; trap "kill ${api_pid} ${open_pid} 2>/dev/null || true; wait ${api_pid} ${open_pid} 2>/dev/null || true" EXIT INT TERM; ORQFLOW_MODELER_PROXY_TARGET="${api_url}" pnpm --filter @orqflow/web exec vite dev --host 0.0.0.0 --port "${web_port}"' -- {{.CLI_ARGS}}
 
   validate:
     vars:
@@ -244,6 +246,59 @@ tasks:
       - task: _build-orqflow
       - task: _build-orqc
       - task: _build-orqlsp
+
+  _check-system-tools:
+    internal: true
+    cmds:
+      - |
+        bash -uc '
+          set -euo pipefail
+          if ! command -v protoc >/dev/null 2>&1; then
+            echo "protoc is required. On Fedora, run: sudo dnf install -y protobuf-compiler protobuf-devel" >&2
+            exit 1
+          fi
+          if ! command -v golangci-lint >/dev/null 2>&1; then
+            echo "golangci-lint is required for task lint/check. On Fedora, run: sudo dnf install -y golangci-lint" >&2
+            exit 1
+          fi
+          proto_include="$(dirname "$(dirname "$(command -v protoc)")")/include"
+          if [ ! -f "${proto_include}/google/protobuf/empty.proto" ] || [ ! -f "${proto_include}/google/protobuf/struct.proto" ]; then
+            echo "protobuf well-known .proto files are required. On Fedora, run: sudo dnf install -y protobuf-devel" >&2
+            exit 1
+          fi
+        '
+
+  _setup-go-tools:
+    internal: true
+    cmds:
+      - |
+        bash -uc '
+          set -euo pipefail
+          gobin="$(go env GOBIN)"
+          if [ -z "${gobin}" ]; then
+            localbin="${HOME}/.local/bin"
+            case ":${PATH}:" in
+              *":${localbin}:"*) gobin="${localbin}" ;;
+              *) gobin="$(go env GOPATH)/bin" ;;
+            esac
+          fi
+          export GOBIN="${gobin}"
+          mkdir -p "${gobin}"
+          case ":${PATH}:" in
+            *":${gobin}:"*) ;;
+            *)
+              echo "${gobin} is not on PATH; add this to your shell profile:" >&2
+              echo "export PATH=\"${gobin}:\$PATH\"" >&2
+              ;;
+          esac
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+          go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@v2.29.0
+          go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@v2.29.0
+          go install mvdan.cc/gofumpt@v0.10.0
+          go install github.com/daixiang0/gci@v0.14.0
+        '
 
   _example-env:
     internal: true
