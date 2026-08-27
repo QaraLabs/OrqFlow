@@ -1,7 +1,6 @@
--- +goose Up
-
 CREATE TABLE IF NOT EXISTS requests (
   request_id TEXT PRIMARY KEY,
+  business_key TEXT NOT NULL DEFAULT '',
   workflow_name TEXT NOT NULL,
   workflow_snapshot_id TEXT NOT NULL,
   workflow_commit_hash TEXT NOT NULL,
@@ -50,9 +49,16 @@ CREATE TABLE IF NOT EXISTS service_call_results (
   request_id TEXT NOT NULL,
   execution_id TEXT NOT NULL,
   block_id TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  input JSONB NOT NULL DEFAULT '{}'::jsonb,
   status TEXT NOT NULL,
   response JSONB,
   error TEXT,
+  worker_id TEXT,
+  lease_token TEXT,
+  lease_expires_at TIMESTAMPTZ,
+  attempt INTEGER NOT NULL DEFAULT 0,
+  available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );
@@ -94,13 +100,15 @@ CREATE TABLE IF NOT EXISTS workflow_deployments (
 );
 
 CREATE INDEX IF NOT EXISTS idx_requests_updated_at ON requests(updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_requests_active_updated_at ON requests(updated_at DESC) WHERE status NOT IN ('completed', 'failed', 'cancelled');
+CREATE INDEX IF NOT EXISTS idx_requests_business_key ON requests(business_key) WHERE business_key <> '';
+CREATE INDEX IF NOT EXISTS idx_requests_status_updated_at ON requests(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_request_events_request_id_occurred_at ON request_events(request_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_request_events_occurred_at ON request_events(occurred_at DESC);
-CREATE INDEX IF NOT EXISTS idx_workflow_executions_ready ON workflow_executions(run_at, created_at) WHERE status = 'ready';
-CREATE INDEX IF NOT EXISTS idx_workflow_executions_expired_leases ON workflow_executions(lease_expires_at) WHERE status = 'leased';
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_status_run_at ON workflow_executions(status, run_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_status_lease_expiry ON workflow_executions(status, lease_expires_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_executions_request ON workflow_executions(request_id);
-CREATE INDEX IF NOT EXISTS idx_workflow_executions_waiting_topic ON workflow_executions(waiting_topic, updated_at) WHERE status = 'waiting';
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_status_waiting_topic ON workflow_executions(status, waiting_topic, updated_at);
+CREATE INDEX IF NOT EXISTS idx_service_jobs_activation ON service_call_results(status, topic, available_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_commit_hash ON workflow_snapshots(commit_hash, published_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_source_graph_hash_revision ON workflow_snapshots(source_graph_hash, revision DESC);
 
@@ -110,13 +118,3 @@ ALTER TABLE workflow_executions SET (
   autovacuum_vacuum_threshold = 1000,
   autovacuum_analyze_threshold = 1000
 );
-
--- +goose Down
-
-DROP TABLE IF EXISTS workflow_deployments;
-DROP TABLE IF EXISTS workflow_runtime;
-DROP TABLE IF EXISTS workflow_snapshots;
-DROP TABLE IF EXISTS service_call_results;
-DROP TABLE IF EXISTS workflow_executions;
-DROP TABLE IF EXISTS request_events;
-DROP TABLE IF EXISTS requests;

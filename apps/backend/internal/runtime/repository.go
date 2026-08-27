@@ -15,13 +15,19 @@ type Repository interface {
 	RequestWorkflowCommitSummaries(ctx context.Context) ([]WorkflowCommitSummary, error)
 	ListDeployments(ctx context.Context, limit int) ([]WorkflowDeploymentSummary, error)
 	GetRequest(ctx context.Context, requestID string) (Request, error)
+	FindWaitingExecutions(ctx context.Context, requestID, businessKey, topic string) ([]WorkflowExecution, error)
 	CreateRequest(ctx context.Context, request Request, events []RequestEvent) error
 	UpdateRequest(ctx context.Context, request Request, events []RequestEvent, expectedRevision int64) error
 	ClaimReadyExecutions(ctx context.Context, owner string, limit int, leaseExpiresAt time.Time, now time.Time) ([]WorkflowExecution, error)
 	ReserveServiceCall(ctx context.Context, result ServiceCallResult) (ServiceCallResult, bool, error)
 	CompleteServiceCall(ctx context.Context, result ServiceCallResult) error
-	RuntimeQueue(ctx context.Context) (RuntimeQueueSummary, error)
-	RuntimeWorkers(ctx context.Context) ([]RuntimeWorkerSummary, error)
+	ActivateServiceJobs(ctx context.Context, workerID string, topics []string, limit int, leaseExpiresAt, now time.Time) ([]ServiceCallResult, error)
+	CompleteServiceJob(ctx context.Context, jobID, leaseToken string, output map[string]any, now time.Time) (ServiceCallResult, error)
+	FailServiceJob(ctx context.Context, jobID, leaseToken, failure string, now time.Time) (ServiceCallResult, error)
+	ExtendServiceJob(ctx context.Context, jobID, leaseToken string, leaseExpiresAt, now time.Time) (ServiceCallResult, error)
+	ReleaseServiceJob(ctx context.Context, jobID, leaseToken string, now time.Time) (ServiceCallResult, error)
+	RetryServiceJob(ctx context.Context, jobID string, availableAt, now time.Time) error
+	ListServiceJobs(ctx context.Context, limit int) ([]ServiceCallResult, error)
 	ListEvents(ctx context.Context, requestID string, limit int) ([]RequestEvent, error)
 	ListRecentEvents(ctx context.Context, limit int) ([]RequestEvent, error)
 	PublishSnapshot(ctx context.Context, snapshot WorkflowSnapshot, status RuntimeStatus) error

@@ -15,8 +15,6 @@ import (
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
-	"github.com/samber/lo"
-	"github.com/spf13/cobra"
 )
 
 type deployContext struct {
@@ -30,47 +28,39 @@ type deployContext struct {
 	CI           workflow.DeploymentCI
 }
 
-func newDeployCommand() *cobra.Command {
-	var (
-		url          string
-		token        string
-		remoteName   string
-		sourceRemote string
-		local        bool
-	)
-
-	cmd := &cobra.Command{
-		Use:   "deploy [workflow.orq]",
-		Short: "Deploy a committed .orq workflow to a running OrqFlow API",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			deployCfg, err := loadDeployContext(url, token, remoteName, sourceRemote, local)
-			if err != nil {
-				return err
-			}
-			var request workflow.CreateDeploymentInput
-			if deployCfg.Local {
-				request, err = deploymentRequestFromLocal(cmd.Context(), args, deployCfg.Actor)
-			} else {
-				request, err = deploymentRequestFromGit(cmd.Context(), args, deployCfg)
-			}
-			if err != nil {
-				return err
-			}
-			deployment, err := postDeployment(cmd.Context(), deployCfg.BaseURL, deployCfg.Token, request)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s as %s\n", deploymentSourceLabel(request.Source), deployment.Snapshot.ShortCommitHash)
-			return nil
-		},
+func runDeploy(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	flags := newFlagSet("deploy", "Usage: orqflow deploy [workflow.orq] [flags]", stderr)
+	url := flags.String("url", "", "OrqFlow API URL (default ORQFLOW_URL, ORQFLOW_API, or http://127.0.0.1:17400)")
+	token := flags.String("token", "", "deployment bearer token (default ORQFLOW_TOKEN, ORQFLOW_CONTROL_TOKEN, or ORQFLOW_DEPLOY_TOKEN)")
+	remoteName := flags.String("remote", "origin", "git remote name")
+	sourceRemote := flags.String("source", "", "override git remote URL sent to the OrqFlow server")
+	local := flags.Bool("local", false, "deploy current local workflow file content without requiring a clean git commit")
+	help, err := parseFlags(flags, args)
+	if err != nil || help {
+		return err
 	}
-	cmd.Flags().StringVar(&url, "url", "", "OrqFlow API URL (default ORQFLOW_URL, ORQFLOW_API, or http://127.0.0.1:17400)")
-	cmd.Flags().StringVar(&token, "token", "", "deployment bearer token (default ORQFLOW_TOKEN, ORQFLOW_CONTROL_TOKEN, or ORQFLOW_DEPLOY_TOKEN)")
-	cmd.Flags().StringVar(&remoteName, "remote", "origin", "git remote name")
-	cmd.Flags().StringVar(&sourceRemote, "source", "", "override git remote URL sent to the OrqFlow server")
-	cmd.Flags().BoolVar(&local, "local", false, "deploy current local workflow file content without requiring a clean git commit")
-	return cmd
+	if flags.NArg() > 1 {
+		return fmt.Errorf("deploy accepts at most one workflow path")
+	}
+	deployCfg, err := loadDeployContext(*url, *token, *remoteName, *sourceRemote, *local)
+	if err != nil {
+		return err
+	}
+	var request workflow.CreateDeploymentInput
+	if deployCfg.Local {
+		request, err = deploymentRequestFromLocal(ctx, flags.Args(), deployCfg.Actor)
+	} else {
+		request, err = deploymentRequestFromGit(ctx, flags.Args(), deployCfg)
+	}
+	if err != nil {
+		return err
+	}
+	deployment, err := postDeployment(ctx, deployCfg.BaseURL, deployCfg.Token, request)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Deployed %s as %s\n", deploymentSourceLabel(request.Source), deployment.Snapshot.ShortCommitHash)
+	return nil
 }
 
 func loadDeployContext(flagURL, flagToken, remoteName, sourceRemote string, local bool) (deployContext, error) {
@@ -78,9 +68,15 @@ func loadDeployContext(flagURL, flagToken, remoteName, sourceRemote string, loca
 	if err != nil {
 		return deployContext{}, err
 	}
+	if flagURL == "" {
+		flagURL = raw.BaseURL
+	}
+	if flagToken == "" {
+		flagToken = raw.Token
+	}
 	return deployContext{
-		BaseURL:      strings.TrimRight(lo.CoalesceOrEmpty(flagURL, raw.BaseURL), "/"),
-		Token:        lo.CoalesceOrEmpty(flagToken, raw.Token),
+		BaseURL:      strings.TrimRight(flagURL, "/"),
+		Token:        flagToken,
 		RemoteName:   remoteName,
 		SourceRemote: sourceRemote,
 		Local:        local,

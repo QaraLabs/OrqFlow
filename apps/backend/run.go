@@ -1,8 +1,13 @@
 // Package backend exposes the OrqFlow backend entrypoint.
 package backend
 
-import internalcmd "github.com/QaraLabs/OrqFlow/apps/backend/internal/cmd"
+import (
+	"context"
+	"os"
+
+	internalcmd "github.com/QaraLabs/OrqFlow/apps/backend/internal/cmd"
+)
 
 func Execute() error {
-	return internalcmd.NewRootCommand().Execute()
+	return internalcmd.Execute(context.Background(), os.Args[1:], os.Stdout, os.Stderr)
 }

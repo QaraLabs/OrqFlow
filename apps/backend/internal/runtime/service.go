@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,19 +13,11 @@ import (
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
-	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 	"github.com/google/uuid"
 )
 
-type TopicExecutor interface {
-	Execute(ctx context.Context, version WorkflowSnapshot, request Request, execution ExecutionState, block BlockSpec) (map[string]any, error)
-	Topics(definition WorkflowDefinition) []string
-}
-
 type Service struct {
 	repo              Repository
-	executor          TopicExecutor
-	logEntriesFn      func() []LogEntry
 	mu                sync.Mutex
 	locks             map[string]*sync.Mutex
 	workerID          string
@@ -40,7 +31,6 @@ const (
 	requestEventHistoryLimit = 100
 	runtimeRecentEventLimit  = 50
 	runtimeDeploymentLimit   = 50
-	topicUsageRequestLimit   = -1
 	defaultWorkerBatchSize   = 32
 	defaultWorkerConcurrency = 4
 	defaultWorkerLeaseTTL    = 30 * time.Second
@@ -53,12 +43,8 @@ const (
 	OperatorActionRestart OperatorActionType = "restart"
 )
 
-func NewService(repo Repository, executor TopicExecutor) *Service {
-	return &Service{repo: repo, executor: executor, locks: map[string]*sync.Mutex{}, workerID: uuid.NewString(), workerBatch: defaultWorkerBatchSize, workerConcurrency: defaultWorkerConcurrency, leaseTTL: defaultWorkerLeaseTTL}
-}
-
-func (s *Service) SetRuntimeProviders(logEntriesFn func() []LogEntry) {
-	s.logEntriesFn = logEntriesFn
+func NewService(repo Repository) *Service {
+	return &Service{repo: repo, locks: map[string]*sync.Mutex{}, workerID: uuid.NewString(), workerBatch: defaultWorkerBatchSize, workerConcurrency: defaultWorkerConcurrency, leaseTTL: defaultWorkerLeaseTTL}
 }
 
 func (s *Service) ConfigureWorker(workerID string, batchSize int, concurrency int, leaseTTL time.Duration) {
@@ -76,13 +62,6 @@ func (s *Service) ConfigureWorker(workerID string, batchSize int, concurrency in
 	}
 }
 
-func (s *Service) RecentLogs() []LogEntry {
-	if s.logEntriesFn == nil {
-		return nil
-	}
-	return s.logEntriesFn()
-}
-
 func (s *Service) BootstrapEmpty(ctx context.Context) error {
 	return s.repo.BootstrapEmpty(ctx, RuntimeStatus{
 		ObservedAt: time.Now().UTC(),
@@ -92,6 +71,10 @@ func (s *Service) BootstrapEmpty(ctx context.Context) error {
 }
 
 func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, correlationID string) (Request, error) {
+	return s.CreateRequestWithBusinessKey(ctx, payload, "", correlationID)
+}
+
+func (s *Service) CreateRequestWithBusinessKey(ctx context.Context, payload map[string]any, businessKey, correlationID string) (Request, error) {
 	snapshot, err := s.repo.ActiveSnapshot(ctx)
 	if err != nil {
 		return Request{}, err
@@ -121,6 +104,7 @@ func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, cor
 	SetWorkflowSystemMetadata(contextState, snapshot)
 	request := Request{
 		RequestID:               requestID,
+		BusinessKey:             strings.TrimSpace(businessKey),
 		WorkflowName:            snapshot.Definition.Name,
 		WorkflowSnapshotID:      snapshot.SnapshotID,
 		WorkflowCommitHash:      snapshot.CommitHash,
@@ -143,6 +127,73 @@ func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, cor
 	events := []RequestEvent{newTransitionEvent(now, requestID, executionID, workflow.EventTypeRequestCreated, "request created on active workflow", workflow.NewEventPayload(workflow.PayloadWorkflowCommitHash(snapshot.CommitHash)), correlationID)}
 	events = append(events, newTransitionEvent(now, requestID, executionID, workflow.EventTypeStepActivated, "start block activated", workflow.NewEventPayload(workflow.PayloadBlockID(start.ID)), correlationID))
 	if err := s.repo.CreateRequest(ctx, request, events); err != nil {
+		return Request{}, err
+	}
+	return request, nil
+}
+
+func (s *Service) CorrelateMessage(ctx context.Context, requestID, businessKey, topic string, payload map[string]any, correlationID string) (Request, error) {
+	executions, err := s.repo.FindWaitingExecutions(ctx, strings.TrimSpace(requestID), strings.TrimSpace(businessKey), strings.TrimSpace(topic))
+	if err != nil {
+		return Request{}, err
+	}
+	if len(executions) == 0 {
+		return Request{}, ErrNotFound
+	}
+	if len(executions) != 1 {
+		return Request{}, ErrConflict
+	}
+	return s.HandleReceive(ctx, executions[0].RequestID, executions[0].ExecutionID, topic, payload, correlationID)
+}
+
+func (s *Service) UpdateVariables(ctx context.Context, requestID string, input workflow.UpdateVariablesInput, correlationID string) (Request, error) {
+	lock := s.lock(requestID)
+	request, err := func() (Request, error) {
+		lock.Lock()
+		defer lock.Unlock()
+		request, err := s.repo.GetRequest(ctx, requestID)
+		if err != nil {
+			return Request{}, err
+		}
+		if input.ExpectedRevision != 0 && input.ExpectedRevision != request.Revision {
+			return Request{}, ErrConflict
+		}
+		if err := ValidateUserContextMutations(input.Set); err != nil {
+			return Request{}, err
+		}
+		for path, value := range input.Set {
+			if err := Set(request.Context, path, value); err != nil {
+				return Request{}, err
+			}
+		}
+		for _, path := range input.Delete {
+			if _, ok := workflow.Get(request.Context, path); !ok {
+				continue
+			}
+			if err := workflow.Delete(request.Context, path); err != nil {
+				return Request{}, err
+			}
+		}
+		now := time.Now().UTC()
+		expectedRevision := request.Revision
+		request.Revision++
+		request.UpdatedAt = now
+		event := newTransitionEvent(now, request.RequestID, "", workflow.EventTypeVariablesUpdated, "request variables updated", nil, correlationID)
+		if err := s.repo.UpdateRequest(ctx, request, []RequestEvent{event}, expectedRevision); err != nil {
+			return Request{}, err
+		}
+		return request, nil
+	}()
+	if err != nil {
+		return Request{}, err
+	}
+	if request.Status == RequestStatusActive {
+		if err := s.AdvanceRequest(ctx, requestID); err != nil {
+			return Request{}, err
+		}
+	}
+	request, err = s.GetRequest(ctx, requestID)
+	if err != nil {
 		return Request{}, err
 	}
 	return request, nil
@@ -179,14 +230,17 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 	workflowCommits, _ := s.repo.RequestWorkflowCommitSummaries(ctx)
 	deployments, _ := s.repo.ListDeployments(ctx, runtimeDeploymentLimit)
 	recentEvents, _ := s.repo.ListRecentEvents(ctx, runtimeRecentEventLimit)
-	recentLogs := []LogEntry{}
-	if s.logEntriesFn != nil {
-		recentLogs = s.logEntriesFn()
-	}
 	serviceTopics := []string{}
 	definition := activeSnapshot.Definition
 	if !noActiveWorkflow {
-		serviceTopics = s.executor.Topics(activeSnapshot.Definition)
+		seen := map[string]bool{}
+		for _, block := range definition.Blocks {
+			if block.Kind == BlockKindService && block.Topic != "" && !seen[block.Topic] {
+				seen[block.Topic] = true
+				serviceTopics = append(serviceTopics, block.Topic)
+			}
+		}
+		sort.Strings(serviceTopics)
 	} else {
 		definition.Blocks = []BlockSpec{}
 	}
@@ -200,7 +254,6 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 		IncidentRequests:   counts.Incident,
 		ServiceTopics:      serviceTopics,
 		RecentEvents:       recentEvents,
-		RecentLogs:         recentLogs,
 		WorkflowDefinition: definition,
 		WorkflowValidation: status.ValidationIssues,
 	}, nil
@@ -416,112 +469,6 @@ func (s *Service) ApplyOperatorAction(ctx context.Context, requestID string, act
 	return request, nil
 }
 
-func (s *Service) TeleportRequest(ctx context.Context, requestID string, input TeleportInput, correlationID string) (Request, error) {
-	if input.TargetBlockID == "" {
-		return Request{}, ErrInvalidOperator
-	}
-	lock := s.lock(requestID)
-	lock.Lock()
-	defer lock.Unlock()
-
-	request, err := s.repo.GetRequest(ctx, requestID)
-	if err != nil {
-		return Request{}, err
-	}
-	var snapshot WorkflowSnapshot
-	switch {
-	case input.TargetWorkflowSnapshotID != "":
-		snapshot, err = s.repo.WorkflowSnapshot(ctx, input.TargetWorkflowSnapshotID)
-	case input.TargetWorkflowCommitHash != "":
-		snapshot, err = s.repo.WorkflowSnapshotByCommitHash(ctx, input.TargetWorkflowCommitHash)
-	case request.WorkflowSnapshotID != "":
-		snapshot, err = s.repo.WorkflowSnapshot(ctx, request.WorkflowSnapshotID)
-	default:
-		snapshot, err = s.repo.WorkflowSnapshotByCommitHash(ctx, request.WorkflowCommitHash)
-	}
-	if err != nil {
-		return Request{}, err
-	}
-	blockByID := snapshot.Definition.BlockMap()
-	block, ok := blockByID[input.TargetBlockID]
-	if !ok || block.Kind == BlockKindStart {
-		return Request{}, ErrInvalidOperator
-	}
-	now := time.Now().UTC()
-	executionID := uuid.NewString()
-	for idx := range request.ActiveExecutions {
-		request.ActiveExecutions[idx].Status = ExecutionStatusCancelled
-		request.ActiveExecutions[idx].UpdatedAt = now
-	}
-	request.ActiveExecutions = append(request.ActiveExecutions, ExecutionState{ExecutionID: executionID, BlockID: input.TargetBlockID, Status: ExecutionStatusActive, StartedAt: now, UpdatedAt: now})
-	request.ActiveExecutions = filterActiveExecutions(request.ActiveExecutions)
-	request.WorkflowName = snapshot.Definition.Name
-	request.WorkflowSnapshotID = snapshot.SnapshotID
-	request.WorkflowCommitHash = snapshot.CommitHash
-	request.WorkflowShortCommitHash = snapshot.ShortCommitHash
-	request.WorkflowSourceRef = snapshot.SourceRef
-	request.Status = RequestStatusActive
-	request.Incident = nil
-	SetWorkflowSystemMetadata(request.Context, snapshot)
-	request.Blocks[input.TargetBlockID] = BlockState{BlockID: input.TargetBlockID, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: ptr(now)}
-	request.Revision++
-	request.UpdatedAt = now
-	events := []RequestEvent{newTransitionEvent(now, requestID, executionID, workflow.EventTypeRequestTeleported, "operator teleported request", workflow.NewEventPayload(workflow.PayloadTargetWorkflowCommitHash(snapshot.CommitHash), workflow.PayloadTargetBlockID(input.TargetBlockID)), correlationID)}
-	if err := s.repo.UpdateRequest(ctx, request, events, request.Revision-1); err != nil {
-		return Request{}, err
-	}
-	return request, nil
-}
-
-func (s *Service) TopicUsages(ctx context.Context) ([]TopicUsage, error) {
-	activeSnapshot, err := s.repo.ActiveSnapshot(ctx)
-	if errors.Is(err, ErrNoActiveWorkflow) {
-		return []TopicUsage{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	usages := topicDeclarations(activeSnapshot.SourceContract)
-	requests, err := s.repo.ListRequests(ctx, false, topicUsageRequestLimit)
-	if err != nil {
-		return nil, err
-	}
-	for _, request := range requests {
-		snapshot, err := s.workflowForRequest(ctx, request)
-		if err != nil {
-			return nil, err
-		}
-		blocks := snapshot.Definition.BlockMap()
-		for _, execution := range request.ActiveExecutions {
-			block := blocks[execution.BlockID]
-			if block.Topic == "" {
-				continue
-			}
-			usage := usages[block.Topic]
-			if usage.Topic == "" {
-				usage = TopicUsage{Topic: block.Topic, Kind: string(block.Kind), Name: block.Title, Backend: block.Backend, Deprecated: block.Deprecated}
-			}
-			if usage.Backend == "" {
-				usage.Backend = block.Backend
-			}
-			usage.ActiveRequests++
-			if execution.Status == ExecutionStatusWaiting {
-				usage.WaitingRequests++
-			}
-			usage.WorkflowCommitHashes = appendUnique(usage.WorkflowCommitHashes, request.WorkflowCommitHash)
-			usages[block.Topic] = usage
-		}
-	}
-	items := make([]TopicUsage, 0, len(usages))
-	for _, usage := range usages {
-		usage.SafeToRemove = usage.ActiveRequests == 0
-		sort.Strings(usage.WorkflowCommitHashes)
-		items = append(items, usage)
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Topic < items[j].Topic })
-	return items, nil
-}
-
 func (s *Service) ActiveWorkflow(ctx context.Context) (WorkflowSnapshot, error) {
 	return s.repo.ActiveSnapshot(ctx)
 }
@@ -532,14 +479,6 @@ func (s *Service) WorkflowByCommitHash(ctx context.Context, commitHash string) (
 
 func (s *Service) RuntimeStatus(ctx context.Context) (RuntimeStatus, error) {
 	return s.repo.RuntimeStatus(ctx)
-}
-
-func (s *Service) RuntimeQueue(ctx context.Context) (RuntimeQueueSummary, error) {
-	return s.repo.RuntimeQueue(ctx)
-}
-
-func (s *Service) RuntimeWorkers(ctx context.Context) ([]RuntimeWorkerSummary, error) {
-	return s.repo.RuntimeWorkers(ctx)
 }
 
 func (s *Service) publishWorkflowForTest(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) (WorkflowSnapshot, error) {
@@ -727,30 +666,6 @@ func (s *Service) workflowForRequest(ctx context.Context, request Request) (Work
 		}
 	}
 	return s.repo.WorkflowSnapshotByCommitHash(ctx, request.WorkflowCommitHash)
-}
-
-func topicDeclarations(sourceContract string) map[string]TopicUsage {
-	usages := map[string]TopicUsage{}
-	doc, err := orqcontract.ParseBytes([]byte(sourceContract))
-	if err != nil {
-		return usages
-	}
-	for _, receiver := range doc.Receivers {
-		topic := kebab(receiver.Name)
-		usages[topic] = TopicUsage{Topic: topic, Kind: "receiver", Name: receiver.Name, Backend: orqcontract.ResolveBackend(doc, receiver.Backend), Deprecated: receiver.Deprecated}
-	}
-	for _, cube := range doc.Cubes {
-		topic := kebab(cube.Name)
-		usages[topic] = TopicUsage{Topic: topic, Kind: "cube", Name: cube.Name, Backend: orqcontract.ResolveBackend(doc, cube.Backend), Deprecated: cube.Deprecated}
-	}
-	return usages
-}
-
-func appendUnique(items []string, value string) []string {
-	if slices.Contains(items, value) {
-		return items
-	}
-	return append(items, value)
 }
 
 func kebab(name string) string {

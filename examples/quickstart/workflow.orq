@@ -1,0 +1,20 @@
+syntax = "orq/v1"
+
+package examples.quickstart.v1
+
+command StartGreeting {
+  name: string = 1
+}
+
+receiver StartGreetingReceiver {
+  accepts StartGreeting
+}
+
+flow GreetingFlow {
+  start StartGreetingReceiver -> prepare;
+  set prepare {
+    greeting = "Hello from OrqFlow";
+    recipient = ${name};
+  } -> done;
+  end ok done;
+}

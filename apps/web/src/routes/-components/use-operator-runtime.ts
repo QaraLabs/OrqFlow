@@ -3,6 +3,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   REQUEST_PAGE_SIZE,
   useCreateOperatorRequestMutation,
+  useJobsQuery,
   useOperatorActionMutation,
   useRequestDetailsQuery,
   useRequestMessageMutation,
@@ -80,6 +81,7 @@ export function useOperatorRuntime(props: {
   const executionFilterDeferred = useDeferredValue(executionFilter);
 
   const runtime = useRuntimeQuery();
+  const jobs = useJobsQuery();
   const requests = useRequestsQuery();
   const allRequests = useMemo(() => requests.data ?? [], [requests.data]);
   const commitOptions = useMemo(
@@ -187,6 +189,11 @@ export function useOperatorRuntime(props: {
           errorUpdatedAt: selectedWorkflowQuery.errorUpdatedAt,
         },
         {
+          label: "Jobs",
+          error: jobs.error,
+          errorUpdatedAt: jobs.errorUpdatedAt,
+        },
+        {
           label: "Requests",
           error: requests.error,
           errorUpdatedAt: requests.errorUpdatedAt,
@@ -206,6 +213,8 @@ export function useOperatorRuntime(props: {
       pagedRequests.error,
       pagedRequests.errorUpdatedAt,
       props.detailRequestId,
+      jobs.error,
+      jobs.errorUpdatedAt,
       requestDetails.error,
       requestDetails.errorUpdatedAt,
       requests.error,
@@ -344,6 +353,7 @@ export function useOperatorRuntime(props: {
     detailRequest,
     effectiveWorkflowCommitHashFilter,
     executionFilter,
+    jobs,
     isRequestActionPending:
       operatorAction.isPending || receiveMessage.isPending,
     isWorkbenchOpen,

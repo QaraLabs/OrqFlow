@@ -6,18 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/spf13/cobra"
 )
 
 func TestRootCommandNoArgsPrintsHelp(t *testing.T) {
-	cmd := newRootCommand()
-	cmd.SilenceUsage = true
 	var output bytes.Buffer
-	cmd.SetOut(&output)
-	cmd.SetErr(&bytes.Buffer{})
-
-	if err := cmd.Execute(); err != nil {
+	if err := run(nil, &output, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := output.String(); !strings.Contains(got, "Compile Orq Contract files") || !strings.Contains(got, "check") {
@@ -36,14 +29,8 @@ func TestCheckCommandAcceptsPositionalAndLegacyFlagInput(t *testing.T) {
 		{name: "legacy flag", args: []string{"--in", workflowPath}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd := newCheckCommand()
-			cmd.SilenceUsage = true
 			var output bytes.Buffer
-			cmd.SetOut(&output)
-			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs(tt.args)
-
-			if err := cmd.Execute(); err != nil {
+			if err := runCheck(tt.args, &output, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(output.String(), "contract demo.orders.v1 is valid") {
@@ -54,12 +41,7 @@ func TestCheckCommandAcceptsPositionalAndLegacyFlagInput(t *testing.T) {
 }
 
 func TestCheckCommandRejectsPositionalAndLegacyFlagConflict(t *testing.T) {
-	cmd := newCheckCommand()
-	cmd.SilenceUsage = true
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"workflow.orq", "--in", "other.orq"})
-
-	err := cmd.Execute()
+	err := runCheck([]string{"workflow.orq", "--in", "other.orq"}, &bytes.Buffer{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "positional workflow.orq or --in") {
 		t.Fatalf("expected input conflict error, got %v", err)
 	}
@@ -68,7 +50,7 @@ func TestCheckCommandRejectsPositionalAndLegacyFlagConflict(t *testing.T) {
 func TestGenerateInputResolutionSupportsDefaultsFlagsAndConflicts(t *testing.T) {
 	workflowPath := filepath.Join("examples", "orders-mini", "workflow.orq")
 
-	input, out, err := resolveOrqcGenerateInputs(testOrqcCommandWithFlags(t), []string{workflowPath}, "", "")
+	input, out, err := resolveOrqcGenerateInputs([]string{workflowPath}, "", "", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,14 +58,7 @@ func TestGenerateInputResolutionSupportsDefaultsFlagsAndConflicts(t *testing.T) 
 		t.Fatalf("unexpected positional generate resolution: input=%q out=%q", input, out)
 	}
 
-	flagOnly := testOrqcCommandWithFlags(t)
-	if err := flagOnly.Flags().Set("in", workflowPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := flagOnly.Flags().Set("out", "custom-gen"); err != nil {
-		t.Fatal(err)
-	}
-	input, out, err = resolveOrqcGenerateInputs(flagOnly, nil, workflowPath, "custom-gen")
+	input, out, err = resolveOrqcGenerateInputs(nil, workflowPath, "custom-gen", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,11 +66,7 @@ func TestGenerateInputResolutionSupportsDefaultsFlagsAndConflicts(t *testing.T) 
 		t.Fatalf("unexpected flag generate resolution: input=%q out=%q", input, out)
 	}
 
-	conflict := testOrqcCommandWithFlags(t)
-	if err := conflict.Flags().Set("out", "flag-gen"); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = resolveOrqcGenerateInputs(conflict, []string{workflowPath, "pos-gen"}, "", "flag-gen")
+	_, _, err = resolveOrqcGenerateInputs([]string{workflowPath, "pos-gen"}, "", "flag-gen", false, true)
 	if err == nil || !strings.Contains(err.Error(), "positional outdir or --out") {
 		t.Fatalf("expected output conflict error, got %v", err)
 	}
@@ -113,14 +84,8 @@ func TestCompatibilityCommandAcceptsPositionalAndLegacyFlags(t *testing.T) {
 		{name: "legacy flags", args: []string{"--old", oldPath, "--new", newPath}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd := newCompatibilityCommand()
-			cmd.SilenceUsage = true
 			var output bytes.Buffer
-			cmd.SetOut(&output)
-			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs(tt.args)
-
-			if err := cmd.Execute(); err != nil {
+			if err := runCompatibility(tt.args, &output, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(output.String(), "is backward compatible") {
@@ -131,18 +96,13 @@ func TestCompatibilityCommandAcceptsPositionalAndLegacyFlags(t *testing.T) {
 }
 
 func TestCompatibilityCommandRejectsPositionalAndLegacyFlagConflict(t *testing.T) {
-	cmd := newCompatibilityCommand()
-	cmd.SilenceUsage = true
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"old.orq", "new.orq", "--new", "other.orq"})
-
-	err := cmd.Execute()
+	err := runCompatibility([]string{"old.orq", "new.orq", "--new", "other.orq"}, &bytes.Buffer{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "positional new.orq or --new") {
 		t.Fatalf("expected new workflow conflict error, got %v", err)
 	}
 }
 
-func TestCompatibilityCommandReportsRoutingAndTaskBreaks(t *testing.T) {
+func TestCompatibilityCommandReportsTaskBreaks(t *testing.T) {
 	baseline := compatibilityContract()
 	tests := []struct {
 		name    string
@@ -150,24 +110,11 @@ func TestCompatibilityCommandReportsRoutingAndTaskBreaks(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "backend source remap",
-			next: strings.Replace(baseline, `backends {
-  orders = order, legacy_order @default;
-  pricing;
-}`, `backends {
-  orders = order @default;
-  pricing = legacy_order;
-}`, 1),
-			wantErr: "backend source alias legacy_order remapped from orders to pricing",
-		},
-		{
 			name: "task output change",
 			next: strings.Replace(baseline, `task ReviewOrder {
-  backend = orders;
   input CreateOrder;
   output CreateOrder;
 }`, `task ReviewOrder {
-  backend = orders;
   input CreateOrder;
   output OrderCreated;
 }`, 1),
@@ -178,12 +125,7 @@ func TestCompatibilityCommandReportsRoutingAndTaskBreaks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			oldPath := writeContractContent(t, baseline)
 			newPath := writeContractContent(t, tt.next)
-			cmd := newCompatibilityCommand()
-			cmd.SilenceUsage = true
-			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs([]string{oldPath, newPath})
-
-			err := cmd.Execute()
+			err := runCompatibility([]string{oldPath, newPath}, &bytes.Buffer{}, &bytes.Buffer{})
 			if err == nil {
 				t.Fatal("expected compatibility error")
 			}
@@ -192,14 +134,6 @@ func TestCompatibilityCommandReportsRoutingAndTaskBreaks(t *testing.T) {
 			}
 		})
 	}
-}
-
-func testOrqcCommandWithFlags(t *testing.T) *cobra.Command {
-	t.Helper()
-	cmd := &cobra.Command{}
-	cmd.Flags().String("in", "", "")
-	cmd.Flags().String("out", "", "")
-	return cmd
 }
 
 func writeContract(t *testing.T) string {
@@ -232,11 +166,6 @@ func compatibilityContract() string {
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
 
-backends {
-  orders = order, legacy_order @default;
-  pricing;
-}
-
 command CreateOrder {
   customer_id: string = 1;
 }
@@ -246,19 +175,16 @@ event OrderCreated {
 }
 
 receiver CreateOrderReceiver {
-  backend = orders;
   accepts CreateOrder;
   returns OrderCreated;
 }
 
 cube ValidateOrder {
-  backend = orders;
   input CreateOrder;
   output CreateOrder;
 }
 
 task ReviewOrder {
-  backend = orders;
   input CreateOrder;
   output CreateOrder;
 }

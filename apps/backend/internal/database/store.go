@@ -2,10 +2,7 @@
 package database
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,12 +16,10 @@ import (
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 	appruntime "github.com/QaraLabs/OrqFlow/apps/backend/internal/runtime"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
-	"github.com/samber/lo"
 )
 
 type Store struct {
@@ -61,157 +56,32 @@ func (s *Store) Close() error {
 }
 
 func runMigrations(ctx context.Context, pool *pgxpool.Pool, projectRoot string) error {
-	migrationsDir := filepath.Join(projectRoot, "apps", "backend", "db", "migrations")
-	checksums, err := collectMigrationChecksums(migrationsDir)
+	raw, err := os.ReadFile(filepath.Join(projectRoot, "apps", "backend", "db", "migrations", "001_init.sql"))
 	if err != nil {
 		return err
 	}
-	if err := validateAppliedMigrationChecksums(ctx, pool, checksums); err != nil {
-		return err
-	}
-	db, err := sql.Open("pgx", pool.Config().ConnString())
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_ = db.Close()
-	}()
-	goose.SetLogger(goose.NopLogger())
-	if err := goose.SetDialect("postgres"); err != nil {
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "orqflow.schema"); err != nil {
 		return err
 	}
-	if err := goose.UpContext(ctx, db, migrationsDir); err != nil {
+	if _, err := tx.Exec(ctx, string(raw)); err != nil {
 		return err
 	}
-	return recordAppliedMigrationChecksums(ctx, pool, checksums)
-}
-
-type migrationFileChecksum struct {
-	Version  int64
-	Name     string
-	Checksum string
-}
-
-func collectMigrationChecksums(migrationsDir string) (map[int64]migrationFileChecksum, error) {
-	files, err := os.ReadDir(migrationsDir)
-	if err != nil {
-		return nil, err
-	}
-	checksums := make(map[int64]migrationFileChecksum)
-	for _, file := range files {
-		if file.IsDir() || !strings.HasSuffix(file.Name(), ".sql") {
-			continue
-		}
-		version, err := goose.NumericComponent(file.Name())
-		if err != nil {
-			return nil, err
-		}
-		raw, err := os.ReadFile(filepath.Join(migrationsDir, file.Name()))
-		if err != nil {
-			return nil, err
-		}
-		checksums[version] = migrationFileChecksum{
-			Version:  version,
-			Name:     file.Name(),
-			Checksum: migrationChecksum(raw),
-		}
-	}
-	return checksums, nil
-}
-
-func validateAppliedMigrationChecksums(ctx context.Context, pool *pgxpool.Pool, checksums map[int64]migrationFileChecksum) error {
-	if _, err := pool.Exec(ctx, `
-CREATE TABLE IF NOT EXISTS goose_migration_checksums (
-  version_id BIGINT PRIMARY KEY,
-  filename TEXT NOT NULL,
-  checksum TEXT NOT NULL,
-  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`); err != nil {
-		return err
-	}
-	rows, err := pool.Query(ctx, `
-SELECT c.version_id,
-       c.filename,
-       c.checksum
-FROM goose_migration_checksums c
-JOIN goose_db_version v ON v.version_id = c.version_id
-WHERE v.is_applied = true`)
-	if err != nil {
-		if strings.Contains(err.Error(), "goose_db_version") {
-			return nil
-		}
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var version int64
-		var filename string
-		var appliedChecksum string
-		if err := rows.Scan(&version, &filename, &appliedChecksum); err != nil {
-			return err
-		}
-		current, ok := checksums[version]
-		if !ok {
-			continue
-		}
-		if current.Name != filename {
-			return fmt.Errorf("migration %03d was applied as %s, found %s", version, filename, current.Name)
-		}
-		if current.Checksum != appliedChecksum {
-			return fmt.Errorf("migration %s checksum mismatch: applied %s, file %s", current.Name, appliedChecksum, current.Checksum)
-		}
-	}
-	return rows.Err()
-}
-
-func recordAppliedMigrationChecksums(ctx context.Context, pool *pgxpool.Pool, checksums map[int64]migrationFileChecksum) error {
-	rows, err := pool.Query(ctx, `SELECT version_id FROM goose_db_version WHERE is_applied = true`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	batch := &pgx.Batch{}
-	for rows.Next() {
-		var version int64
-		if err := rows.Scan(&version); err != nil {
-			return err
-		}
-		current, ok := checksums[version]
-		if !ok {
-			continue
-		}
-		batch.Queue(`
-INSERT INTO goose_migration_checksums (
-  version_id,
-  filename,
-  checksum
-) VALUES (
-  $1,
-  $2,
-  $3
-) ON CONFLICT (version_id) DO UPDATE
-SET filename = EXCLUDED.filename,
-    checksum = EXCLUDED.checksum`, version, current.Name, current.Checksum)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	results := pool.SendBatch(ctx, batch)
-	return results.Close()
-}
-
-func migrationChecksum(raw []byte) string {
-	sum := sha256.Sum256(raw)
-	return fmt.Sprintf("%x", sum[:])
+	return tx.Commit(ctx)
 }
 
 func (s *Store) BootstrapEmpty(ctx context.Context, status workflow.RuntimeStatus) error {
-	if _, err := s.queries.RuntimeStatus(ctx); err == nil {
+	if _, err := s.queries.RuntimeStatus(ctx, workflow.DefaultRuntimeName); err == nil {
 		return nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
 	return s.queries.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+		RuntimeName:      workflow.DefaultRuntimeName,
 		ActiveSnapshotID: pgtype.Text{},
 		ActiveCommitHash: pgtype.Text{},
 		Status:           encode(status),
@@ -231,7 +101,10 @@ func (s *Store) ListRequests(ctx context.Context, includeCompleted bool, limit i
 	if includeCompleted {
 		rows, err = s.queries.ListRequests(ctx, int32(limit))
 	} else {
-		rows, err = s.queries.ListActiveRequests(ctx, int32(limit))
+		rows, err = s.queries.ListActiveRequests(ctx, dbgen.ListActiveRequestsParams{
+			TerminalStatuses: requestTerminalStatuses(),
+			LimitRows:        int32(limit),
+		})
 	}
 	if err != nil {
 		return nil, err
@@ -247,7 +120,13 @@ func (s *Store) SearchRequests(ctx context.Context, input operator.SearchInput) 
 	}
 	params := dbgen.SearchRequestsParams{
 		WorkflowCommitHash: strings.TrimSpace(input.WorkflowCommitHash),
+		AllFilter:          operator.SearchAll,
 		Tab:                strings.TrimSpace(input.Tab),
+		ActiveTab:          operator.SearchTabActive,
+		IncidentsTab:       operator.SearchTabIncidents,
+		HistoryTab:         operator.SearchTabHistory,
+		IncidentStatus:     string(workflow.RequestStatusIncidentRestartable),
+		TerminalStatuses:   requestTerminalStatuses(),
 		RequestSearch:      strings.ToLower(strings.TrimSpace(input.RequestSearch)),
 		ExecutionSearch:    strings.ToLower(strings.TrimSpace(input.ExecutionSearch)),
 		LimitRows:          int32(pageSize),
@@ -259,7 +138,13 @@ func (s *Store) SearchRequests(ctx context.Context, input operator.SearchInput) 
 	}
 	total, err := s.queries.CountSearchRequests(ctx, dbgen.CountSearchRequestsParams{
 		WorkflowCommitHash: params.WorkflowCommitHash,
+		AllFilter:          params.AllFilter,
 		Tab:                params.Tab,
+		ActiveTab:          params.ActiveTab,
+		IncidentsTab:       params.IncidentsTab,
+		HistoryTab:         params.HistoryTab,
+		IncidentStatus:     params.IncidentStatus,
+		TerminalStatuses:   params.TerminalStatuses,
 		RequestSearch:      params.RequestSearch,
 		ExecutionSearch:    params.ExecutionSearch,
 	})
@@ -274,7 +159,11 @@ func (s *Store) SearchRequests(ctx context.Context, input operator.SearchInput) 
 }
 
 func (s *Store) RequestStatusCounts(ctx context.Context) (workflow.RequestStatusCounts, error) {
-	row, err := s.queries.RequestStatusCounts(ctx)
+	row, err := s.queries.RequestStatusCounts(ctx, dbgen.RequestStatusCountsParams{
+		ActiveStatus:     string(workflow.RequestStatusActive),
+		TerminalStatuses: requestTerminalStatuses(),
+		IncidentStatus:   string(workflow.RequestStatusIncidentRestartable),
+	})
 	if err != nil {
 		return workflow.RequestStatusCounts{}, err
 	}
@@ -282,7 +171,10 @@ func (s *Store) RequestStatusCounts(ctx context.Context) (workflow.RequestStatus
 }
 
 func (s *Store) RequestWorkflowCommitSummaries(ctx context.Context) ([]workflow.WorkflowCommitSummary, error) {
-	rows, err := s.queries.RequestWorkflowCommitSummaries(ctx)
+	rows, err := s.queries.RequestWorkflowCommitSummaries(ctx, dbgen.RequestWorkflowCommitSummariesParams{
+		TerminalStatuses: requestTerminalStatuses(),
+		IncidentStatus:   string(workflow.RequestStatusIncidentRestartable),
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -310,9 +202,14 @@ func (s *Store) ListDeployments(ctx context.Context, limit int) ([]workflow.Work
 	if err != nil {
 		return nil, err
 	}
-	return lo.MapErr(rows, func(row dbgen.WorkflowDeployment, _ int) (workflow.WorkflowDeploymentSummary, error) {
-		return decodeDeploymentSummary(row)
-	})
+	deployments := make([]workflow.WorkflowDeploymentSummary, len(rows))
+	for i, row := range rows {
+		deployments[i], err = decodeDeploymentSummary(row)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return deployments, nil
 }
 
 func (s *Store) GetRequest(ctx context.Context, requestID string) (workflow.Request, error) {
@@ -326,10 +223,28 @@ func (s *Store) GetRequest(ctx context.Context, requestID string) (workflow.Requ
 	return decodeRequest(row)
 }
 
+func (s *Store) FindWaitingExecutions(ctx context.Context, requestID, businessKey, topic string) ([]workflow.WorkflowExecution, error) {
+	rows, err := s.queries.FindWaitingExecutions(ctx, dbgen.FindWaitingExecutionsParams{
+		WaitingStatuses: []string{string(workflow.WorkflowExecutionStatusWaiting), string(workflow.WorkflowExecutionStatusReady)},
+		RequestID:       requestID,
+		BusinessKey:     businessKey,
+		Topic:           pgtype.Text{String: topic, Valid: topic != ""},
+	})
+	if err != nil {
+		return nil, err
+	}
+	executions := make([]workflow.WorkflowExecution, 0, len(rows))
+	for _, row := range rows {
+		executions = append(executions, decodeWorkflowExecution(row))
+	}
+	return executions, nil
+}
+
 func (s *Store) CreateRequest(ctx context.Context, request workflow.Request, events []workflow.RequestEvent) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
 		if err := q.CreateRequest(ctx, dbgen.CreateRequestParams{
 			RequestID:               request.RequestID,
+			BusinessKey:             request.BusinessKey,
 			WorkflowName:            request.WorkflowName,
 			WorkflowSnapshotID:      request.WorkflowSnapshotID,
 			WorkflowCommitHash:      request.WorkflowCommitHash,
@@ -358,6 +273,7 @@ func (s *Store) UpdateRequest(ctx context.Context, request workflow.Request, eve
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
 		affected, err := q.UpdateRequest(ctx, dbgen.UpdateRequestParams{
 			RequestID:               request.RequestID,
+			BusinessKey:             request.BusinessKey,
 			WorkflowName:            request.WorkflowName,
 			WorkflowSnapshotID:      request.WorkflowSnapshotID,
 			WorkflowCommitHash:      request.WorkflowCommitHash,
@@ -391,6 +307,8 @@ func (s *Store) ClaimReadyExecutions(ctx context.Context, owner string, limit in
 		limit = 1
 	}
 	rows, err := s.queries.ClaimReadyWorkflowExecutions(ctx, dbgen.ClaimReadyWorkflowExecutionsParams{
+		ReadyStatus:    string(workflow.WorkflowExecutionStatusReady),
+		LeasedStatus:   string(workflow.WorkflowExecutionStatusLeased),
 		LeaseOwner:     pgtype.Text{String: owner, Valid: owner != ""},
 		LeaseExpiresAt: pgtype.Timestamptz{Time: leaseExpiresAt, Valid: true},
 		Now:            pgtype.Timestamptz{Time: now, Valid: true},
@@ -412,6 +330,8 @@ func (s *Store) ReserveServiceCall(ctx context.Context, result workflow.ServiceC
 		RequestID:      result.RequestID,
 		ExecutionID:    result.ExecutionID,
 		BlockID:        result.BlockID,
+		Topic:          result.Topic,
+		Input:          encode(result.Input),
 		Status:         string(result.Status),
 		Response:       encode(result.Response),
 		Error:          pgtype.Text{String: result.Error, Valid: result.Error != ""},
@@ -434,38 +354,122 @@ func (s *Store) CompleteServiceCall(ctx context.Context, result workflow.Service
 	})
 }
 
-func (s *Store) RuntimeQueue(ctx context.Context) (workflow.RuntimeQueueSummary, error) {
-	rows, err := s.queries.RuntimeQueueStatusCounts(ctx)
-	if err != nil {
-		return workflow.RuntimeQueueSummary{}, err
+func (s *Store) ActivateServiceJobs(ctx context.Context, workerID string, topics []string, limit int, leaseExpiresAt, now time.Time) ([]workflow.ServiceCallResult, error) {
+	if limit < 1 {
+		limit = 1
 	}
-	summary := workflow.RuntimeQueueSummary{Statuses: make([]workflow.RuntimeQueueStatus, 0, len(rows))}
-	for _, row := range rows {
-		summary.Statuses = append(summary.Statuses, workflow.RuntimeQueueStatus{
-			Status:          workflow.WorkflowExecutionStatus(row.Status),
-			Count:           int(row.Count),
-			OldestRunAt:     anyTimePtr(row.OldestRunAt),
-			NextLeaseExpiry: anyTimePtr(row.NextLeaseExpiry),
-		})
-	}
-	return summary, nil
-}
-
-func (s *Store) RuntimeWorkers(ctx context.Context) ([]workflow.RuntimeWorkerSummary, error) {
-	rows, err := s.queries.RuntimeWorkerLeases(ctx)
+	rows, err := s.queries.ActivateServiceJobs(ctx, dbgen.ActivateServiceJobsParams{
+		WaitingExecutionStatus: string(workflow.WorkflowExecutionStatusWaiting),
+		AvailableStatus:        string(workflow.ServiceCallStatusAvailable),
+		LeasedStatus:           string(workflow.ServiceCallStatusLeased),
+		WorkerID:               pgtype.Text{String: workerID, Valid: workerID != ""},
+		LeaseToken:             pgtype.Text{String: uuid.NewString(), Valid: true},
+		LeaseExpiresAt:         pgtype.Timestamptz{Time: leaseExpiresAt, Valid: true},
+		Now:                    pgtype.Timestamptz{Time: now, Valid: true},
+		Topics:                 topics,
+		LimitRows:              int32(limit),
+	})
 	if err != nil {
 		return nil, err
 	}
-	workers := make([]workflow.RuntimeWorkerSummary, 0, len(rows))
+	jobs := make([]workflow.ServiceCallResult, 0, len(rows))
 	for _, row := range rows {
-		workers = append(workers, workflow.RuntimeWorkerSummary{
-			WorkerID:        row.LeaseOwner.String,
-			LeasedCount:     int(row.LeasedCount),
-			LastSeenAt:      anyTime(row.LastSeenAt),
-			NextLeaseExpiry: anyTimePtr(row.NextLeaseExpiry),
-		})
+		jobs = append(jobs, decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt))
 	}
-	return workers, nil
+	return jobs, nil
+}
+
+func (s *Store) CompleteServiceJob(ctx context.Context, jobID, leaseToken string, output map[string]any, now time.Time) (workflow.ServiceCallResult, error) {
+	row, err := s.queries.CompleteServiceJob(ctx, dbgen.CompleteServiceJobParams{
+		IdempotencyKey:  jobID,
+		LeaseToken:      pgtype.Text{String: leaseToken, Valid: leaseToken != ""},
+		Response:        encode(output),
+		Now:             pgtype.Timestamptz{Time: now, Valid: true},
+		CompletedStatus: string(workflow.ServiceCallStatusCompleted),
+		LeasedStatus:    string(workflow.ServiceCallStatusLeased),
+		WaitingStatus:   string(workflow.WorkflowExecutionStatusWaiting),
+		ReadyStatus:     string(workflow.WorkflowExecutionStatusReady),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.terminalServiceJob(ctx, jobID, leaseToken, workflow.ServiceCallStatusCompleted)
+	}
+	if err != nil {
+		return workflow.ServiceCallResult{}, err
+	}
+	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt), nil
+}
+
+func (s *Store) FailServiceJob(ctx context.Context, jobID, leaseToken, failure string, now time.Time) (workflow.ServiceCallResult, error) {
+	row, err := s.queries.FailServiceJob(ctx, dbgen.FailServiceJobParams{
+		IdempotencyKey: jobID,
+		LeaseToken:     pgtype.Text{String: leaseToken, Valid: leaseToken != ""},
+		Error:          pgtype.Text{String: failure, Valid: failure != ""},
+		Now:            pgtype.Timestamptz{Time: now, Valid: true},
+		FailedStatus:   string(workflow.ServiceCallStatusFailed),
+		LeasedStatus:   string(workflow.ServiceCallStatusLeased),
+		WaitingStatus:  string(workflow.WorkflowExecutionStatusWaiting),
+		ReadyStatus:    string(workflow.WorkflowExecutionStatusReady),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.terminalServiceJob(ctx, jobID, leaseToken, workflow.ServiceCallStatusFailed)
+	}
+	if err != nil {
+		return workflow.ServiceCallResult{}, err
+	}
+	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt), nil
+}
+
+func (s *Store) terminalServiceJob(ctx context.Context, jobID, leaseToken string, status workflow.ServiceCallStatus) (workflow.ServiceCallResult, error) {
+	row, err := s.queries.GetServiceJob(ctx, jobID)
+	if err != nil {
+		return workflow.ServiceCallResult{}, workflow.ErrConflict
+	}
+	job := decodeDBServiceJob(row)
+	if job.Status != status || job.LeaseToken != leaseToken {
+		return workflow.ServiceCallResult{}, workflow.ErrConflict
+	}
+	return job, nil
+}
+
+func (s *Store) ExtendServiceJob(ctx context.Context, jobID, leaseToken string, leaseExpiresAt, now time.Time) (workflow.ServiceCallResult, error) {
+	row, err := s.queries.ExtendServiceJob(ctx, dbgen.ExtendServiceJobParams{IdempotencyKey: jobID, LeaseToken: pgtype.Text{String: leaseToken, Valid: leaseToken != ""}, LeaseExpiresAt: pgtype.Timestamptz{Time: leaseExpiresAt, Valid: true}, Now: pgtype.Timestamptz{Time: now, Valid: true}, LeasedStatus: string(workflow.ServiceCallStatusLeased)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.ServiceCallResult{}, workflow.ErrConflict
+	}
+	if err != nil {
+		return workflow.ServiceCallResult{}, err
+	}
+	return decodeDBServiceJob(row), nil
+}
+
+func (s *Store) ReleaseServiceJob(ctx context.Context, jobID, leaseToken string, now time.Time) (workflow.ServiceCallResult, error) {
+	row, err := s.queries.ReleaseServiceJob(ctx, dbgen.ReleaseServiceJobParams{IdempotencyKey: jobID, LeaseToken: pgtype.Text{String: leaseToken, Valid: leaseToken != ""}, Now: pgtype.Timestamptz{Time: now, Valid: true}, AvailableStatus: string(workflow.ServiceCallStatusAvailable), LeasedStatus: string(workflow.ServiceCallStatusLeased)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.ServiceCallResult{}, workflow.ErrConflict
+	}
+	if err != nil {
+		return workflow.ServiceCallResult{}, err
+	}
+	return decodeDBServiceJob(row), nil
+}
+
+func (s *Store) RetryServiceJob(ctx context.Context, jobID string, availableAt, now time.Time) error {
+	return s.queries.RetryServiceJob(ctx, dbgen.RetryServiceJobParams{IdempotencyKey: jobID, AvailableAt: pgtype.Timestamptz{Time: availableAt, Valid: true}, Now: pgtype.Timestamptz{Time: now, Valid: true}, AvailableStatus: string(workflow.ServiceCallStatusAvailable), FailedStatus: string(workflow.ServiceCallStatusFailed)})
+}
+
+func (s *Store) ListServiceJobs(ctx context.Context, limit int) ([]workflow.ServiceCallResult, error) {
+	if limit < 1 {
+		limit = 100
+	}
+	rows, err := s.queries.ListServiceJobs(ctx, int32(limit))
+	if err != nil {
+		return nil, err
+	}
+	jobs := make([]workflow.ServiceCallResult, 0, len(rows))
+	for _, row := range rows {
+		jobs = append(jobs, decodeDBServiceJob(row))
+	}
+	return jobs, nil
 }
 
 func (s *Store) ListEvents(ctx context.Context, requestID string, limit int) ([]workflow.RequestEvent, error) {
@@ -496,6 +500,7 @@ func (s *Store) PublishSnapshot(ctx context.Context, snapshot workflow.WorkflowS
 			return err
 		}
 		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+			RuntimeName:      workflow.DefaultRuntimeName,
 			ActiveSnapshotID: pgtype.Text{String: snapshot.SnapshotID, Valid: true},
 			ActiveCommitHash: pgtype.Text{String: snapshot.CommitHash, Valid: true},
 			Status:           encode(status),
@@ -509,7 +514,7 @@ func (s *Store) PublishDeployment(ctx context.Context, snapshot workflow.Workflo
 		return err
 	}
 	q := s.queries.WithTx(tx)
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('orqflow.deploy.default'))"); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "orqflow.deploy."+workflow.DefaultRuntimeName); err != nil {
 		_ = tx.Rollback(ctx)
 		return err
 	}
@@ -518,6 +523,7 @@ func (s *Store) PublishDeployment(ctx context.Context, snapshot workflow.Workflo
 		return err
 	}
 	if err := q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+		RuntimeName:      workflow.DefaultRuntimeName,
 		ActiveSnapshotID: pgtype.Text{String: snapshot.SnapshotID, Valid: true},
 		ActiveCommitHash: pgtype.Text{String: snapshot.CommitHash, Valid: true},
 		Status:           encode(status),
@@ -564,7 +570,7 @@ func (s *Store) LatestSnapshotRevision(ctx context.Context, sourceGraphHash stri
 }
 
 func (s *Store) ActiveSnapshot(ctx context.Context) (workflow.WorkflowSnapshot, error) {
-	snapshotID, err := s.queries.ActiveSnapshotID(ctx)
+	snapshotID, err := s.queries.ActiveSnapshotID(ctx, workflow.DefaultRuntimeName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.WorkflowSnapshot{}, workflow.ErrNoActiveWorkflow
 	}
@@ -579,7 +585,7 @@ func (s *Store) ActiveSnapshot(ctx context.Context) (workflow.WorkflowSnapshot, 
 
 func (s *Store) UpdateRuntimeStatus(ctx context.Context, status workflow.RuntimeStatus) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
-		snapshotID, err := q.ActiveSnapshotID(ctx)
+		snapshotID, err := q.ActiveSnapshotID(ctx, workflow.DefaultRuntimeName)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return workflow.ErrNoActiveWorkflow
 		}
@@ -587,6 +593,7 @@ func (s *Store) UpdateRuntimeStatus(ctx context.Context, status workflow.Runtime
 			return err
 		}
 		return q.UpsertWorkflowRuntime(ctx, dbgen.UpsertWorkflowRuntimeParams{
+			RuntimeName:      workflow.DefaultRuntimeName,
 			ActiveSnapshotID: snapshotID,
 			ActiveCommitHash: pgtype.Text{String: status.CommitHash, Valid: status.CommitHash != ""},
 			Status:           encode(status),
@@ -595,7 +602,7 @@ func (s *Store) UpdateRuntimeStatus(ctx context.Context, status workflow.Runtime
 }
 
 func (s *Store) RuntimeStatus(ctx context.Context) (workflow.RuntimeStatus, error) {
-	raw, err := s.queries.RuntimeStatus(ctx)
+	raw, err := s.queries.RuntimeStatus(ctx, workflow.DefaultRuntimeName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workflow.RuntimeStatus{}, workflow.ErrNoActiveWorkflow
 	}
@@ -621,22 +628,8 @@ func (s *Store) getSnapshot(ctx context.Context, snapshotID string) (workflow.Wo
 }
 
 func ensureWorkflowSnapshot(ctx context.Context, q *dbgen.Queries, snapshot workflow.WorkflowSnapshot) error {
-	params := workflowSnapshotParams(snapshot)
-	affected, err := q.CreateWorkflowSnapshot(ctx, params)
-	if err != nil {
-		return err
-	}
-	if affected > 0 {
-		return nil
-	}
-	row, err := q.GetWorkflowSnapshot(ctx, snapshot.SnapshotID)
-	if err != nil {
-		return err
-	}
-	if !workflowSnapshotMatches(row, params) {
-		return fmt.Errorf("%w: workflow snapshot %s already exists with different content", workflow.ErrConflict, snapshot.SnapshotID)
-	}
-	return nil
+	_, err := q.CreateWorkflowSnapshot(ctx, workflowSnapshotParams(snapshot))
+	return err
 }
 
 func workflowSnapshotParams(snapshot workflow.WorkflowSnapshot) dbgen.CreateWorkflowSnapshotParams {
@@ -655,22 +648,6 @@ func workflowSnapshotParams(snapshot workflow.WorkflowSnapshot) dbgen.CreateWork
 		PublishedAt:       pgtype.Timestamp{Time: snapshot.PublishedAt, Valid: true},
 		ContractUpdatedAt: pgtype.Timestamp{Time: snapshot.LastContractUpdatedAt, Valid: true},
 	}
-}
-
-func workflowSnapshotMatches(row dbgen.WorkflowSnapshot, params dbgen.CreateWorkflowSnapshotParams) bool {
-	return row.SnapshotID == params.SnapshotID &&
-		row.CommitHash == params.CommitHash &&
-		row.ShortCommitHash == params.ShortCommitHash &&
-		row.SourceRef == params.SourceRef &&
-		row.SourceGraphHash == params.SourceGraphHash &&
-		bytes.Equal(row.SourceGraph, params.SourceGraph) &&
-		row.Revision == params.Revision &&
-		row.Lifecycle == params.Lifecycle &&
-		bytes.Equal(row.Definition, params.Definition) &&
-		row.SourceContract == params.SourceContract &&
-		bytes.Equal(row.Validation, params.Validation) &&
-		row.PublishedAt.Time.Equal(params.PublishedAt.Time) &&
-		row.ContractUpdatedAt.Time.Equal(params.ContractUpdatedAt.Time)
 }
 
 func (s *Store) withTx(ctx context.Context, fn func(*dbgen.Queries) error) error {
@@ -713,11 +690,29 @@ func syncWorkflowExecutions(ctx context.Context, q *dbgen.Queries, request workf
 			RequestID: request.RequestID,
 			Status:    string(status),
 			UpdatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+			LiveStatuses: []string{
+				string(workflow.WorkflowExecutionStatusReady),
+				string(workflow.WorkflowExecutionStatusLeased),
+				string(workflow.WorkflowExecutionStatusWaiting),
+			},
+		}); err != nil {
+			return err
+		}
+		if err := q.CancelRequestServiceJobs(ctx, dbgen.CancelRequestServiceJobsParams{
+			RequestID:       request.RequestID,
+			UpdatedAt:       pgtype.Timestamptz{Time: now, Valid: true},
+			CancelledStatus: string(workflow.ServiceCallStatusCancelled),
+			LiveStatuses: []string{
+				string(workflow.ServiceCallStatusAvailable),
+				string(workflow.ServiceCallStatusLeased),
+			},
 		}); err != nil {
 			return err
 		}
 	}
+	activeExecutionIDs := make([]string, 0, len(request.ActiveExecutions))
 	for _, execution := range request.ActiveExecutions {
+		activeExecutionIDs = append(activeExecutionIDs, execution.ExecutionID)
 		queue := workflowExecutionFromRequest(request, execution, now)
 		if err := q.UpsertWorkflowExecution(ctx, dbgen.UpsertWorkflowExecutionParams{
 			ExecutionID:        queue.ExecutionID,
@@ -733,11 +728,33 @@ func syncWorkflowExecutions(ctx context.Context, q *dbgen.Queries, request workf
 			IdempotencyKey:     queue.IdempotencyKey,
 			CreatedAt:          pgtype.Timestamptz{Time: queue.CreatedAt, Valid: true},
 			UpdatedAt:          pgtype.Timestamptz{Time: queue.UpdatedAt, Valid: true},
+			ClearLeaseStatuses: []string{
+				string(workflow.WorkflowExecutionStatusReady),
+				string(workflow.WorkflowExecutionStatusWaiting),
+				string(workflow.WorkflowExecutionStatusCompleted),
+				string(workflow.WorkflowExecutionStatusCancelled),
+				string(workflow.WorkflowExecutionStatusIncident),
+			},
 		}); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := q.CancelMissingRequestWorkflowExecutions(ctx, dbgen.CancelMissingRequestWorkflowExecutionsParams{
+		RequestID:          request.RequestID,
+		CancelledStatus:    string(workflow.WorkflowExecutionStatusCancelled),
+		UpdatedAt:          pgtype.Timestamptz{Time: now, Valid: true},
+		LiveStatuses:       []string{string(workflow.WorkflowExecutionStatusReady), string(workflow.WorkflowExecutionStatusLeased), string(workflow.WorkflowExecutionStatusWaiting)},
+		ActiveExecutionIds: activeExecutionIDs,
+	}); err != nil {
+		return err
+	}
+	return q.CancelServiceJobsForCancelledExecutions(ctx, dbgen.CancelServiceJobsForCancelledExecutionsParams{
+		RequestID:                request.RequestID,
+		CancelledExecutionStatus: string(workflow.WorkflowExecutionStatusCancelled),
+		CancelledStatus:          string(workflow.ServiceCallStatusCancelled),
+		UpdatedAt:                pgtype.Timestamptz{Time: now, Valid: true},
+		LiveStatuses:             []string{string(workflow.ServiceCallStatusAvailable), string(workflow.ServiceCallStatusLeased)},
+	})
 }
 
 func terminalWorkflowExecutionStatus(status workflow.RequestStatus) (workflow.WorkflowExecutionStatus, bool) {
@@ -750,6 +767,14 @@ func terminalWorkflowExecutionStatus(status workflow.RequestStatus) (workflow.Wo
 		return workflow.WorkflowExecutionStatusIncident, true
 	default:
 		return "", false
+	}
+}
+
+func requestTerminalStatuses() []string {
+	return []string{
+		string(workflow.RequestStatusCompleted),
+		string(workflow.RequestStatusFailed),
+		string(workflow.RequestStatusCancelled),
 	}
 }
 
@@ -812,14 +837,21 @@ func timePtrTimestamptz(value *time.Time) pgtype.Timestamptz {
 }
 
 func decodeRequests(rows []dbgen.Request) ([]workflow.Request, error) {
-	return lo.MapErr(rows, func(row dbgen.Request, _ int) (workflow.Request, error) {
-		return decodeRequest(row)
-	})
+	requests := make([]workflow.Request, len(rows))
+	for i, row := range rows {
+		request, err := decodeRequest(row)
+		if err != nil {
+			return nil, err
+		}
+		requests[i] = request
+	}
+	return requests, nil
 }
 
 func decodeRequest(row dbgen.Request) (workflow.Request, error) {
 	request := workflow.Request{
 		RequestID:               row.RequestID,
+		BusinessKey:             row.BusinessKey,
 		WorkflowName:            row.WorkflowName,
 		WorkflowSnapshotID:      row.WorkflowSnapshotID,
 		WorkflowCommitHash:      row.WorkflowCommitHash,
@@ -879,8 +911,17 @@ func decodeDeploymentSummary(row dbgen.WorkflowDeployment) (workflow.WorkflowDep
 			return workflow.WorkflowDeploymentSummary{}, fmt.Errorf("decode workflow deployment source: %w", err)
 		}
 	}
-	commitHash := lo.CoalesceOrEmpty(row.SnapshotCommitHash, row.CommitHash, source.CommitHash)
-	shortCommitHash := lo.CoalesceOrEmpty(source.ShortCommitHash, workflow.ShortCommit(commitHash))
+	commitHash := row.SnapshotCommitHash
+	if commitHash == "" {
+		commitHash = row.CommitHash
+	}
+	if commitHash == "" {
+		commitHash = source.CommitHash
+	}
+	shortCommitHash := source.ShortCommitHash
+	if shortCommitHash == "" {
+		shortCommitHash = workflow.ShortCommit(commitHash)
+	}
 	return workflow.WorkflowDeploymentSummary{
 		DeploymentID:       row.DeploymentID,
 		Status:             workflow.WorkflowDeploymentStatus(row.Status),
@@ -895,7 +936,10 @@ func decodeDeploymentSummary(row dbgen.WorkflowDeployment) (workflow.WorkflowDep
 }
 
 func deploymentSourceRef(source workflow.DeploymentSource, workflowPath string) string {
-	path := lo.CoalesceOrEmpty(source.Path, workflowPath)
+	path := source.Path
+	if path == "" {
+		path = workflowPath
+	}
 	switch source.Type {
 	case "local":
 		return workflow.SourcePrefixLocal + path
@@ -927,18 +971,33 @@ func decodeWorkflowExecution(row dbgen.WorkflowExecution) workflow.WorkflowExecu
 
 func decodeServiceCallResult(row dbgen.UpsertServiceCallResultRow) workflow.ServiceCallResult {
 	var response map[string]any
+	var input map[string]any
 	_ = json.Unmarshal(row.Response, &response)
+	_ = json.Unmarshal(row.Input, &input)
 	return workflow.ServiceCallResult{
 		IdempotencyKey: row.IdempotencyKey,
 		RequestID:      row.RequestID,
 		ExecutionID:    row.ExecutionID,
 		BlockID:        row.BlockID,
+		Topic:          row.Topic,
+		Input:          input,
 		Status:         workflow.ServiceCallStatus(row.Status),
 		Response:       response,
 		Error:          row.Error.String,
 		CreatedAt:      row.CreatedAt.Time,
 		UpdatedAt:      row.UpdatedAt.Time,
 	}
+}
+
+func decodeDBServiceJob(row dbgen.ServiceCallResult) workflow.ServiceCallResult {
+	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt)
+}
+
+func decodeServiceJob(jobID, requestID, executionID, blockID, topic string, input []byte, status string, response []byte, failure, workerID, leaseToken pgtype.Text, leaseExpiresAt pgtype.Timestamptz, attempt int32, availableAt, createdAt, updatedAt pgtype.Timestamptz) workflow.ServiceCallResult {
+	job := workflow.ServiceCallResult{IdempotencyKey: jobID, RequestID: requestID, ExecutionID: executionID, BlockID: blockID, Topic: topic, Status: workflow.ServiceCallStatus(status), Error: failure.String, WorkerID: workerID.String, LeaseToken: leaseToken.String, LeaseExpiresAt: timestamptzPtr(leaseExpiresAt), Attempt: int(attempt), AvailableAt: availableAt.Time, CreatedAt: createdAt.Time, UpdatedAt: updatedAt.Time}
+	_ = json.Unmarshal(input, &job.Input)
+	_ = json.Unmarshal(response, &job.Response)
+	return job
 }
 
 func timestamptzPtr(value pgtype.Timestamptz) *time.Time {

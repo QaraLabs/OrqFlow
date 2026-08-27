@@ -13,29 +13,22 @@ import (
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/database"
-	"github.com/QaraLabs/OrqFlow/apps/backend/internal/executor"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/httpapi"
 	appruntime "github.com/QaraLabs/OrqFlow/apps/backend/internal/runtime"
-	"github.com/QaraLabs/OrqFlow/apps/backend/internal/system"
 )
 
 type Runtime struct {
 	Config     config.RuntimeConfig
 	Logger     *slog.Logger
-	LogBuffer  *system.LogBuffer
 	Store      *database.Store
 	Service    *appruntime.Service
 	HTTPServer *http.Server
 }
 
-const (
-	logBufferCapacity = 200
-	shutdownTimeout   = 5 * time.Second
-)
+const shutdownTimeout = 5 * time.Second
 
 func Build(ctx context.Context, cfg config.RuntimeConfig) (*Runtime, error) {
-	logBuffer := system.NewLogBuffer(logBufferCapacity)
-	logger := slog.New(system.NewBufferHandler(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: parseLogLevel(cfg.LogLevel)}), logBuffer))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: parseLogLevel(cfg.LogLevel)}))
 	store, err := database.Open(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -46,15 +39,13 @@ func Build(ctx context.Context, cfg config.RuntimeConfig) (*Runtime, error) {
 			_ = store.Close()
 		}
 	}()
-	serviceExecutor := executor.NewHTTPServiceExecutorWithBackends(cfg.Backends)
-	service := appruntime.NewService(store, serviceExecutor)
+	service := appruntime.NewService(store)
 	service.ConfigureWorker(cfg.WorkerID, cfg.WorkerBatchSize, cfg.WorkerConcurrency, cfg.WorkerLeaseTTL)
-	service.SetRuntimeProviders(logBuffer.Entries)
 	if err := service.BootstrapEmpty(ctx); err != nil {
 		return nil, err
 	}
-	handler := httpapi.New(service, httpapi.Options{OperatorCreateRequestsEnabled: cfg.OperatorCreateRequestsEnabled, ControlToken: cfg.ControlToken, DeployToken: cfg.DeployToken, WebDir: webDistDir(cfg.ProjectRoot)})
-	runtime := &Runtime{Config: cfg, Logger: logger, LogBuffer: logBuffer, Store: store, Service: service, HTTPServer: &http.Server{Addr: cfg.HTTPAddr, Handler: handler}}
+	handler := httpapi.New(service, httpapi.Options{OperatorCreateRequestsEnabled: cfg.OperatorCreateRequestsEnabled, ControlToken: cfg.ControlToken, DeployToken: cfg.DeployToken, WorkerToken: cfg.WorkerToken, WebDir: webDistDir(cfg.ProjectRoot)})
+	runtime := &Runtime{Config: cfg, Logger: logger, Store: store, Service: service, HTTPServer: &http.Server{Addr: cfg.HTTPAddr, Handler: handler}}
 	success = true
 	return runtime, nil
 }
@@ -81,10 +72,10 @@ func (r *Runtime) Serve(ctx context.Context) error {
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	r.Logger.Info("starting OrqFlow runtime", "fn", fn, "role", r.Config.Role, "httpAddr", r.Config.HTTPAddr, "busyPollInterval", r.Config.WorkerBusyPollInterval, "idlePollInterval", r.Config.WorkerIdlePollInterval)
-	if r.Config.Role == "all" || r.Config.Role == "worker" {
+	if r.Config.Role == "all" || r.Config.Role == "engine" {
 		go runner(ctx, r.Service, r.Config.WorkerIdlePollInterval, r.Config.WorkerBusyPollInterval)
 	}
-	if r.Config.Role == "worker" {
+	if r.Config.Role == "engine" {
 		<-ctx.Done()
 		return nil
 	}

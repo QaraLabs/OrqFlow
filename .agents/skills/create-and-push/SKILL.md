@@ -18,7 +18,7 @@ Use this skill to publish completed local work. Respect dirty worktrees: never r
    - Run `task fmt` when `Taskfile.yml` exists.
    - Run `task lint`.
    - Run `task test`.
-   - If the user requested e2e, or the change touches DB/runtime/process boundaries where e2e is the proof, run `task test:e2e` when available.
+   - If the user requested e2e, or the change touches DB/runtime/process boundaries where e2e is the proof, use the documented tagged command: `task generate` then `go test -tags=e2e ./apps/backend/internal/app ./apps/backend/internal/database`.
    - If formatting changed files, inspect `git diff --stat` again before committing.
 4. Commit:
    - Stage only the intended files unless the user explicitly asked to commit everything.

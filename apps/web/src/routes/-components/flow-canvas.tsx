@@ -1,16 +1,14 @@
 import type {
-  Connection,
   Edge,
   EdgeProps,
   EdgeTypes,
   Node,
-  NodeChange,
   NodeProps,
   NodeTypes,
   ReactFlowInstance,
   Viewport,
 } from "@xyflow/react";
-import type { CSSProperties, DragEvent } from "react";
+import type { CSSProperties } from "react";
 
 import {
   Background,
@@ -23,7 +21,7 @@ import {
   Position,
   ReactFlow,
 } from "@xyflow/react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import {
   BaseNode,
@@ -36,7 +34,6 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { RoutedHandle } from "./flow-layout";
-import type { PaletteBlockKind } from "./modeler-flow-graph";
 import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
 import type { WorkflowBlock } from "./types";
 
@@ -47,12 +44,7 @@ import {
   isCompactBlockKind,
   isGatewayBlockKind,
 } from "./block-metadata";
-import { layoutBlocks, routeEdges, snap } from "./flow-layout";
-import {
-  clearModelerBlockDrag,
-  currentModelerBlockDrag,
-  MODELER_BLOCK_DRAG_MIME,
-} from "./modeler-flow-graph";
+import { layoutBlocks, routeEdges } from "./flow-layout";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 1.7;
@@ -88,7 +80,6 @@ type WorkflowNodeData = {
   sourceHandles: RoutedHandle[];
   targetHandles: RoutedHandle[];
   tokens: FlowToken[];
-  mode: "readonly" | "modeler";
   now?: string;
 };
 
@@ -113,19 +104,10 @@ type WorkflowEdgeData = {
     y2: number;
   };
   hovered: boolean;
-  editable: boolean;
   onHoverChange?: (hovered: boolean) => void;
-  onSelect?: () => void;
 };
 
 type WorkflowEdge = Edge<WorkflowEdgeData, "workflow">;
-type DragPosition = { x: number; y: number };
-type EdgeSelection = {
-  edgeId: string;
-  from: string;
-  to: string;
-  annotation: string;
-};
 type FlowTypesRegistry = {
   nodeTypes: NodeTypes;
   edgeTypes: EdgeTypes;
@@ -136,27 +118,11 @@ type FlowCanvasSharedProps = {
   framed?: boolean;
 };
 
-type RuntimeFlowCanvasProps = FlowCanvasSharedProps & {
+export type RuntimeFlowCanvasProps = FlowCanvasSharedProps & {
   tokens?: FlowToken[];
   now?: string;
   onSelectBlock?: (blockId: string) => void;
 };
-
-type ModelerFlowCanvasProps = FlowCanvasSharedProps & {
-  onSelectBlock?: (blockId: string) => void;
-  onSelectEdge?: (edge: EdgeSelection) => void;
-  onBeginBlockMove?: () => void;
-  onMoveBlock?: (blockId: string, position: { x: number; y: number }) => void;
-  onConnect?: (connection: { from: string; to: string }) => void;
-  onDropBlock?: (
-    kind: PaletteBlockKind,
-    position: { x: number; y: number },
-  ) => void;
-};
-
-type FlowCanvasBaseProps =
-  | (RuntimeFlowCanvasProps & { mode: "readonly" })
-  | (ModelerFlowCanvasProps & { mode: "modeler" });
 
 declare global {
   var __orqflowWorkflowFlowTypes: FlowTypesRegistry | undefined;
@@ -167,31 +133,16 @@ export function FlowCanvas(props: RuntimeFlowCanvasProps) {
 }
 
 export function RuntimeFlowCanvas(props: RuntimeFlowCanvasProps) {
-  return <FlowCanvasBase {...props} mode="readonly" />;
+  return <FlowCanvasBase {...props} />;
 }
 
-export function ModelerFlowCanvas(props: ModelerFlowCanvasProps) {
-  return <FlowCanvasBase {...props} mode="modeler" />;
-}
-
-function FlowCanvasBase(props: FlowCanvasBaseProps) {
-  const mode = props.mode;
-  const modelerProps = mode === "modeler" ? props : null;
-  const runtimeProps = mode === "readonly" ? props : null;
+function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
   const [zoom, setZoom] = useState(1);
   const [instance, setInstance] = useState<ReactFlowInstance<
     WorkflowNode,
     WorkflowEdge
   > | null>(null);
   const flowTypes = stableFlowTypes();
-  const [dragPositions, setDragPositions] = useState<
-    Record<string, DragPosition | undefined>
-  >({});
-  const dragFrameRef = useRef<number | null>(null);
-  const pendingDragPositionRef = useRef<{
-    blockId: string;
-    position: DragPosition;
-  } | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const blockStructureKey = useMemo(
     () =>
@@ -209,21 +160,14 @@ function FlowCanvasBase(props: FlowCanvasBaseProps) {
     [props.blocks],
   );
   const tokensByBlock = useMemo(
-    () => groupTokensByBlock(runtimeProps?.tokens ?? []),
-    [runtimeProps?.tokens],
+    () => groupTokensByBlock(props.tokens ?? []),
+    [props.tokens],
   );
   const baseCanvasNodes = useMemo(
     () => layoutBlocks(props.blocks),
     [props.blocks],
   );
-  const canvasNodes = useMemo(
-    () =>
-      baseCanvasNodes.map((node) => {
-        const position = dragPositions[node.block.id];
-        return position ? { ...node, x: position.x, y: position.y } : node;
-      }),
-    [baseCanvasNodes, dragPositions],
-  );
+  const canvasNodes = baseCanvasNodes;
   const routedEdges = useMemo(() => routeEdges(canvasNodes), [canvasNodes]);
   const handlesByNode = useMemo(() => {
     const handles = new Map<
@@ -250,17 +194,11 @@ function FlowCanvasBase(props: FlowCanvasBaseProps) {
   const nodes = useMemo<WorkflowNode[]>(
     () =>
       canvasNodes.map(({ block, x, y, width, height }) => {
-        const sourceHandles = mergeNodeHandles(
-          handlesByNode.get(block.id)?.sourceHandles,
-          defaultSourceHandles(block, mode),
-        );
+        const sourceHandles = handlesByNode.get(block.id)?.sourceHandles ?? [];
         const targetHandles =
           block.id === "start"
             ? []
-            : mergeNodeHandles(
-                handlesByNode.get(block.id)?.targetHandles,
-                defaultTargetHandles(block, mode),
-              );
+            : (handlesByNode.get(block.id)?.targetHandles ?? []);
         return {
           id: block.id,
           type: "workflow",
@@ -270,10 +208,9 @@ function FlowCanvasBase(props: FlowCanvasBaseProps) {
             sourceHandles,
             targetHandles,
             tokens: tokensByBlock.get(block.id) ?? [],
-            mode,
-            now: runtimeProps?.now,
+            now: props.now,
           },
-          draggable: mode === "modeler",
+          draggable: false,
           selectable: true,
           focusable: true,
           measured: { width, height },
@@ -291,12 +228,11 @@ function FlowCanvasBase(props: FlowCanvasBaseProps) {
           ariaLabel: `${block.title} ${blockKindLabel(block.kind)} block`,
         };
       }),
-    [canvasNodes, handlesByNode, mode, runtimeProps?.now, tokensByBlock],
+    [canvasNodes, handlesByNode, props.now, tokensByBlock],
   );
   const edges = useMemo<WorkflowEdge[]>(
     () =>
       routedEdges.map((edge) => {
-        const editable = mode === "modeler" && edge.from !== "start";
         return {
           id: edge.id,
           type: "workflow",
@@ -317,21 +253,10 @@ function FlowCanvasBase(props: FlowCanvasBaseProps) {
             annotationY: edge.annotationY,
             defaultMarker: edge.defaultMarker,
             hovered: hoveredEdgeId === edge.id,
-            editable,
             onHoverChange: (hovered) =>
               setHoveredEdgeId((current) =>
                 hovered ? edge.id : current === edge.id ? null : current,
               ),
-            onSelect:
-              editable && modelerProps?.onSelectEdge
-                ? () =>
-                    modelerProps.onSelectEdge?.({
-                      edgeId: edge.id,
-                      from: edge.from,
-                      to: edge.to,
-                      annotation: edge.annotation ?? "",
-                    })
-                : undefined,
           },
           markerEnd: {
             type: MarkerType.ArrowClosed,
@@ -341,7 +266,7 @@ function FlowCanvasBase(props: FlowCanvasBaseProps) {
           },
         };
       }),
-    [hoveredEdgeId, mode, modelerProps?.onSelectEdge, routedEdges],
+    [hoveredEdgeId, routedEdges],
   );
 
   function focusFlowStart() {
@@ -369,110 +294,6 @@ function FlowCanvasBase(props: FlowCanvasBaseProps) {
         : viewport.zoom,
     );
   }
-
-  function updateDragPosition(blockId: string, position: DragPosition) {
-    pendingDragPositionRef.current = { blockId, position };
-    if (dragFrameRef.current !== null) {
-      return;
-    }
-    dragFrameRef.current = window.requestAnimationFrame(() => {
-      dragFrameRef.current = null;
-      const pending = pendingDragPositionRef.current;
-      if (!pending) {
-        return;
-      }
-      setDragPositions((current) => {
-        const existing = current[pending.blockId];
-        if (
-          existing &&
-          existing.x === pending.position.x &&
-          existing.y === pending.position.y
-        ) {
-          return current;
-        }
-        return {
-          ...current,
-          [pending.blockId]: pending.position,
-        };
-      });
-    });
-  }
-
-  function commitDragPosition(blockId: string, position: DragPosition) {
-    if (dragFrameRef.current !== null) {
-      window.cancelAnimationFrame(dragFrameRef.current);
-      dragFrameRef.current = null;
-    }
-    pendingDragPositionRef.current = null;
-    const snapped = {
-      x: snap(position.x),
-      y: snap(position.y),
-    };
-    setDragPositions((current) => ({
-      ...current,
-      [blockId]: snapped,
-    }));
-    modelerProps?.onMoveBlock?.(blockId, snapped);
-  }
-
-  function draggedBlockKind(event: DragEvent) {
-    const kind =
-      event.dataTransfer.getData(MODELER_BLOCK_DRAG_MIME) ||
-      event.dataTransfer.getData("text/plain") ||
-      currentModelerBlockDrag() ||
-      "";
-    return isPaletteBlockKind(kind) ? kind : null;
-  }
-
-  function dropBlock(event: DragEvent) {
-    if (!modelerProps || !instance || !modelerProps.onDropBlock) {
-      return;
-    }
-    const kind = draggedBlockKind(event);
-    if (!kind) {
-      return;
-    }
-    event.preventDefault();
-    const position = instance.screenToFlowPosition({
-      x: event.clientX,
-      y: event.clientY,
-    });
-    modelerProps.onDropBlock(kind, {
-      x: snap(position.x),
-      y: snap(position.y),
-    });
-    clearModelerBlockDrag();
-  }
-
-  function allowBlockDrop(event: DragEvent) {
-    if (mode !== "modeler" || !draggedBlockKind(event)) {
-      return;
-    }
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  }
-
-  function handleNodesChange(changes: NodeChange<WorkflowNode>[]) {
-    if (mode !== "modeler") {
-      return;
-    }
-    for (const change of nodeDragPositionChanges(changes)) {
-      updateDragPosition(change.blockId, change.position);
-    }
-  }
-
-  useEffect(() => {
-    setDragPositions({});
-  }, [baseCanvasNodes]);
-
-  useEffect(
-    () => () => {
-      if (dragFrameRef.current !== null) {
-        window.cancelAnimationFrame(dragFrameRef.current);
-      }
-    },
-    [],
-  );
 
   useEffect(() => {
     if (!instance || baseCanvasNodes.length === 0) {
@@ -517,110 +338,39 @@ function FlowCanvasBase(props: FlowCanvasBaseProps) {
         zoomOnPinch
         zoomOnScroll
         panOnScroll={false}
-        nodesConnectable={mode === "modeler"}
-        nodesDraggable={mode === "modeler"}
+        nodesConnectable={false}
+        nodesDraggable={false}
         elementsSelectable
         proOptions={{ hideAttribution: true }}
         onInit={setInstance}
-        onNodesChange={handleNodesChange}
-        onMove={
-          mode === "readonly"
-            ? (_, viewport) => updateZoom(viewport)
-            : undefined
-        }
+        onMove={(_, viewport) => updateZoom(viewport)}
         onNodeClick={(_, node) => props.onSelectBlock?.(node.id)}
-        onEdgeClick={(_, edge) =>
-          edge.data?.editable
-            ? modelerProps?.onSelectEdge?.({
-                edgeId: edge.id,
-                from: edge.source,
-                to: edge.target,
-                annotation: edge.data.annotation ?? "",
-              })
-            : undefined
-        }
-        onNodeDragStart={() => {
-          modelerProps?.onBeginBlockMove?.();
-        }}
-        onNodeDragStop={(_, node) => {
-          commitDragPosition(node.id, node.position);
-        }}
-        onConnect={(connection: Connection) => {
-          if (!connection.source || !connection.target) {
-            return;
-          }
-          modelerProps?.onConnect?.({
-            from: connection.source,
-            to: connection.target,
-          });
-        }}
-        onDragOver={allowBlockDrop}
-        onDrop={dropBlock}
       >
         <Background
           gap={44}
           color="hsl(var(--border))"
           className="opacity-[0.42]"
         />
-        {mode === "readonly" ? (
-          <Controls showInteractive={false} position="bottom-right" />
-        ) : null}
-        {mode === "readonly" ? (
-          <Panel
-            position="top-left"
-            className="flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur"
+        <Controls showInteractive={false} position="bottom-right" />
+        <Panel
+          position="top-left"
+          className="flex items-center gap-2 rounded-lg border border-border bg-card/90 px-3 py-2 text-xs font-medium text-card-foreground shadow-lg backdrop-blur"
+        >
+          <span className="text-muted-foreground">
+            {Math.round(zoom * ZOOM_PERCENT)}%
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="h-7 px-2 text-xs"
+            onClick={focusFlowStart}
           >
-            <span className="text-muted-foreground">
-              {Math.round(zoom * ZOOM_PERCENT)}%
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="h-7 px-2 text-xs"
-              onClick={focusFlowStart}
-            >
-              Flow Start
-            </Button>
-          </Panel>
-        ) : null}
+            Flow Start
+          </Button>
+        </Panel>
       </ReactFlow>
     </section>
-  );
-}
-
-function isPaletteBlockKind(kind: string): kind is PaletteBlockKind {
-  return (
-    kind === "service" ||
-    kind === "task" ||
-    kind === "wait" ||
-    kind === "choose" ||
-    kind === "fork" ||
-    kind === "join" ||
-    kind === "race" ||
-    kind === "repeat" ||
-    kind === "end"
-  );
-}
-
-export function mergeNodeHandles(
-  routedHandles: RoutedHandle[] | undefined,
-  defaultHandles: RoutedHandle[],
-) {
-  return routedHandles?.length ? routedHandles : defaultHandles;
-}
-
-export function nodeDragPositionChanges(
-  changes: Array<{
-    id?: string;
-    type: string;
-    position?: DragPosition;
-  }>,
-) {
-  return changes.flatMap((change) =>
-    change.type === "position" && change.id && change.position
-      ? [{ blockId: change.id, position: change.position }]
-      : [],
   );
 }
 
@@ -686,7 +436,6 @@ const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
   data,
   selected,
 }: NodeProps<WorkflowNode>) {
-  const selectableReadonly = data.mode !== "modeler";
   return (
     <BaseNode
       aria-label={`${data.block.title} ${blockKindLabel(data.block.kind)} block with ${data.tokens.length} tokens`}
@@ -697,10 +446,7 @@ const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
         nodeTone(data.tokens),
         blockColor(data.block.color),
         selected && "border-primary shadow-lg shadow-primary/20",
-        data.mode === "modeler" &&
-          "cursor-move focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
-        selectableReadonly &&
-          "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
+        "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
       )}
     >
       {data.targetHandles.map((handle) => (
@@ -735,7 +481,7 @@ function WorkflowHandle(props: {
       id={props.handle.id}
       type={props.type}
       position={handlePosition(props.handle.side)}
-      isConnectable
+      isConnectable={false}
       style={handleStyle(props.handle, props.corner)}
       className={cn(
         "size-3 rounded-full border-2 opacity-85 shadow-sm transition-[opacity,transform] group-hover:scale-125 group-hover:opacity-100",
@@ -778,43 +524,6 @@ function handleStyle(handle: RoutedHandle, corner: boolean): CSSProperties {
     return { top: offset };
   }
   return { left: offset };
-}
-
-function defaultSourceHandles(
-  block: WorkflowBlock,
-  mode: "readonly" | "modeler",
-) {
-  if (
-    mode !== "modeler" ||
-    block.kind === "finish" ||
-    block.kind === "kill" ||
-    block.kind === "end"
-  ) {
-    return [];
-  }
-  return [
-    {
-      id: `source-${block.id}`,
-      side: "right" as const,
-      offset: 0,
-    },
-  ];
-}
-
-function defaultTargetHandles(
-  block: WorkflowBlock,
-  mode: "readonly" | "modeler",
-) {
-  if (mode !== "modeler" || block.kind === "start") {
-    return [];
-  }
-  return [
-    {
-      id: `target-${block.id}`,
-      side: "left" as const,
-      offset: 0,
-    },
-  ];
 }
 
 function WorkflowEdgeComponent({
@@ -928,32 +637,10 @@ function EdgeLabels(props: {
       ) : null}
       {props.data.annotation ? (
         <div
-          role={props.data.editable ? "button" : undefined}
-          tabIndex={props.data.editable ? 0 : undefined}
-          onClick={(event) => {
-            if (!props.data.editable) {
-              return;
-            }
-            event.stopPropagation();
-            props.data.onSelect?.();
-          }}
-          onKeyDown={(event) => {
-            if (!props.data.editable) {
-              return;
-            }
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              event.stopPropagation();
-              props.data.onSelect?.();
-            }
-          }}
           onMouseEnter={() => props.data.onHoverChange?.(true)}
           onMouseLeave={() => props.data.onHoverChange?.(false)}
           className={cn(
-            "nodrag nopan absolute z-40 max-w-48 rounded-r-md border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
-            props.data.editable
-              ? "pointer-events-auto cursor-text focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              : "pointer-events-auto",
+            "nodrag nopan pointer-events-auto absolute z-40 max-w-48 rounded-r-md border-l-4 bg-card/95 px-3 py-2 text-xs leading-5 text-muted-foreground shadow-md transition-[border-color,box-shadow,color]",
             props.selected
               ? "border-primary text-card-foreground shadow-lg ring-4 ring-primary/10"
               : "border-muted-foreground/40",

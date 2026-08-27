@@ -6,6 +6,7 @@ const (
 	FlowStepKindStart            FlowStepKind = "start"
 	FlowStepKindService          FlowStepKind = "service"
 	FlowStepKindReceive          FlowStepKind = "receive"
+	FlowStepKindSet              FlowStepKind = "set"
 	FlowStepKindTask             FlowStepKind = "task"
 	FlowStepKindTimer            FlowStepKind = "timer"
 	FlowStepKindWait             FlowStepKind = "wait"
@@ -39,7 +40,6 @@ const (
 	KeywordPackage        = "package"
 	KeywordOption         = "option"
 	KeywordImport         = "import"
-	KeywordBackends       = "backends"
 	KeywordType           = "type"
 	KeywordEntity         = "entity"
 	KeywordEvent          = "event"
@@ -49,9 +49,8 @@ const (
 	KeywordCube           = "cube"
 	KeywordStart          = "start"
 	KeywordCall           = "call"
+	KeywordSet            = "set"
 	KeywordFlow           = "flow"
-	KeywordLayout         = "layout"
-	KeywordRelation       = "relation"
 	KeywordAccepts        = "accepts"
 	KeywordReturns        = "returns"
 	KeywordEmits          = "emits"
@@ -85,6 +84,7 @@ const (
 	KeywordRace           = "race"
 	KeywordJoin           = "join"
 	KeywordRepeat         = "repeat"
+	KeywordScope          = "scope"
 	KeywordAgain          = "again"
 	KeywordExit           = "exit"
 	KeywordMode           = "mode"
@@ -95,7 +95,6 @@ const (
 	KeywordAt             = "at"
 	KeywordBy             = "by"
 	KeywordColor          = "color"
-	KeywordNote           = "note"
 )
 
 func DSLKeywords() []string {

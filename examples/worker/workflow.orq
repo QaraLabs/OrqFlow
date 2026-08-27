@@ -1,0 +1,34 @@
+syntax = "orq/v1"
+
+package examples.worker.v1
+
+option go_package = "github.com/QaraLabs/OrqFlow/examples/worker/gen;worker"
+
+command StartReport {
+  report_id: string = 1
+}
+
+event ReportPrepared {
+  report_id: string = 1
+}
+
+receiver StartReportReceiver {
+  accepts StartReport
+  idempotency_key = report_id
+}
+
+cube PrepareReport {
+  input StartReport
+  output ReportPrepared
+
+  retry {
+    max_attempts = 3
+    backoff = 5s
+  }
+}
+
+flow ReportFlow {
+  start StartReportReceiver -> prepare;
+  call prepare PrepareReport -> done;
+  end ok done returns prepare.output;
+}

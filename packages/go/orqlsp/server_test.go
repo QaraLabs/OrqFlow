@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -87,12 +86,7 @@ func TestAnalyzeDocumentUsesImportingContractContext(t *testing.T) {
 	cubesText := `syntax = "orq/v1";
 package demo.orders.steps.v1;
 
-backends {
-  order @default;
-}
-
 cube ValidateOrderV2 {
-  backend = order;
   input CreateOrder;
   output CreateOrder;
 }
@@ -104,10 +98,6 @@ cube ValidateOrderV2 {
 package demo.orders.v1;
 
 import "github.com/QaraLabs/OrqFlow/cubes.orq" steps;
-
-backends {
-  order @default;
-}
 
 command CreateOrder {
   id: string = 1;
@@ -273,52 +263,6 @@ command CreateOrder {
 	}
 }
 
-func TestDefinitionResolvesBackendReferencesAndAliases(t *testing.T) {
-	text := `syntax = "orq/v1";
-package demo.orders.v1;
-
-backends {
-  orders = order, legacy_order @default;
-  pricing;
-}
-
-command CreateOrder {
-  id: string = 1;
-}
-
-cube ValidateOrder {
-  backend = order;
-  input CreateOrder;
-  output CreateOrder;
-}
-
-cube PriceOrder {
-  backend = pricing;
-  input CreateOrder;
-  output CreateOrder;
-}
-`
-	for _, tt := range []struct {
-		name        string
-		linePattern string
-		word        string
-		wantLine    int
-	}{
-		{name: "source alias", linePattern: "backend = order", word: "order", wantLine: 4},
-		{name: "local backend", linePattern: "backend = pricing", word: "pricing", wantLine: 5},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			location := Definition("file:///tmp/workflow.orq", text, positionOf(t, text, tt.linePattern, tt.word))
-			if location == nil {
-				t.Fatal("expected definition location")
-			}
-			if location.Range.Start.Line != tt.wantLine {
-				t.Fatalf("unexpected definition for %s: %+v", tt.word, location.Range)
-			}
-		})
-	}
-}
-
 func TestDefinitionResolvesEverySupportedReferenceKind(t *testing.T) {
 	text := `syntax = "orq/v1";
 package demo.orders.v1;
@@ -387,12 +331,8 @@ flow CreateOrderFlow {
     again when status == "pending" after 1m -> validate;
     exit default -> done;
   }
-  end failure reject rollback;
+  end failure reject;
   end ok done;
-}
-
-layout CreateOrderFlow {
-  block start at 0,0;
 }
 `
 	for _, tt := range []struct {
@@ -409,8 +349,6 @@ layout CreateOrderFlow {
 		{name: "receiver entry", linePattern: "start CreateOrderReceiver", word: "CreateOrderReceiver", wantLine: 23},
 		{name: "receiver wait", linePattern: "ApproveOrderReceiver timeout", word: "ApproveOrderReceiver", wantLine: 28},
 		{name: "cube", linePattern: "ValidateOrder ->", word: "ValidateOrder", wantLine: 32},
-		{name: "flow from layout", linePattern: "layout CreateOrderFlow", word: "CreateOrderFlow", wantLine: 42},
-		{name: "start block", linePattern: "block start", word: "start", wantLine: 43},
 		{name: "call block", linePattern: "-> validate", word: "validate", wantLine: 44},
 		{name: "wait block", linePattern: "-> approval", word: "approval", wantLine: 45},
 		{name: "task block", linePattern: "-> review", word: "review", wantLine: 46},
@@ -466,58 +404,9 @@ flow CreateOrderFlow {
 	}
 }
 
-func TestDefinitionAndReferencesResolveLayoutKebabBlockAliases(t *testing.T) {
-	text := `syntax = "orq/v1";
-package demo.orders.v1;
-
-command CreateOrder {
-  id: string = 1;
-}
-
-receiver CreateOrderReceiver {
-  accepts CreateOrder;
-}
-
-cube ValidateOrder {
-  input CreateOrder;
-  output CreateOrder;
-}
-
-flow CreateOrderFlow {
-  start CreateOrderReceiver -> validate_v2;
-  call validate_v2 ValidateOrder -> done;
-  end ok done;
-}
-
-layout CreateOrderFlow {
-  block validate-v2 at 120,0;
-}
-`
-	position := positionOf(t, text, "block validate-v2", "validate-v2")
-	location := Definition("file:///tmp/workflow.orq", text, position)
-	if location == nil {
-		t.Fatal("expected definition location")
-	}
-	if location.Range.Start.Line != 18 {
-		t.Fatalf("expected layout alias to resolve to call block declaration, got %+v", location.Range)
-	}
-	locations := References("file:///tmp/workflow.orq", text, position, true)
-	if got, want := len(locations), 3; got != want {
-		t.Fatalf("expected %d references for raw and kebab block names, got %d: %+v", want, got, locations)
-	}
-	if locations[0].Range.Start.Line != 17 || locations[1].Range.Start.Line != 18 || locations[2].Range.Start.Line != 23 {
-		t.Fatalf("unexpected layout alias reference locations: %+v", locations)
-	}
-}
-
 func TestDocumentSymbolsUseContractMetadataKinds(t *testing.T) {
 	text := `syntax = "orq/v1";
 package demo.orders.v1;
-
-backends {
-  orders @default;
-  pricing;
-}
 
 command CreateOrder {
   id: string = 1;
@@ -539,13 +428,6 @@ flow CreateOrderFlow {
 }
 `
 	symbols := DocumentSymbols(text)
-	backendsSymbol := findDocumentSymbol(symbols, "backends")
-	if backendsSymbol == nil {
-		t.Fatalf("expected backends document symbol, got %+v", symbols)
-	}
-	if backendsSymbol.Kind != int(symbolKindForTopLevel(t, orqcontract.KeywordBackends)) {
-		t.Fatalf("backends symbol kind = %d, want %d", backendsSymbol.Kind, symbolKindForTopLevel(t, orqcontract.KeywordBackends))
-	}
 	flowSymbol := findDocumentSymbol(symbols, "CreateOrderFlow")
 	if flowSymbol == nil {
 		t.Fatalf("expected flow document symbol, got %+v", symbols)
@@ -632,27 +514,6 @@ func TestAnalyzeReportsUTF16DiagnosticRanges(t *testing.T) {
 	last := diagnostics[len(diagnostics)-1]
 	if last.Range.Start.Line != 3 || last.Range.End.Character != len([]rune("  Привет reciever Bad {")) {
 		t.Fatalf("expected parser diagnostic range in UTF-16 coordinates, got %+v", last.Range)
-	}
-}
-
-func TestTextMateGrammarKeywordsMatchContractMetadata(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "editors", "vscode", "orqflow-syntax", "syntaxes", "orq.tmLanguage.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var grammar any
-	if err := json.Unmarshal(raw, &grammar); err != nil {
-		t.Fatal(err)
-	}
-	var matches []string
-	collectTextMateMatches(grammar, &matches)
-	for _, keyword := range orqcontract.DSLKeywords() {
-		if !textMateMatchesKeyword(matches, keyword) {
-			t.Fatalf("TextMate grammar is missing DSL keyword %q", keyword)
-		}
-	}
-	if textMateMatchesKeyword(matches, "uses") {
-		t.Fatal("TextMate grammar should not include removed keyword uses")
 	}
 }
 
@@ -808,32 +669,6 @@ func positionOf(t *testing.T, text string, linePattern string, word string) Posi
 	}
 	t.Fatalf("line pattern %q not found", linePattern)
 	return Position{}
-}
-
-func collectTextMateMatches(node any, matches *[]string) {
-	switch value := node.(type) {
-	case map[string]any:
-		if match, ok := value["match"].(string); ok {
-			*matches = append(*matches, match)
-		}
-		for _, child := range value {
-			collectTextMateMatches(child, matches)
-		}
-	case []any:
-		for _, child := range value {
-			collectTextMateMatches(child, matches)
-		}
-	}
-}
-
-func textMateMatchesKeyword(matches []string, keyword string) bool {
-	pattern := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(keyword) + `([^A-Za-z0-9_]|$)`)
-	for _, match := range matches {
-		if pattern.MatchString(match) {
-			return true
-		}
-	}
-	return false
 }
 
 func runGit(t *testing.T, dir string, args ...string) {

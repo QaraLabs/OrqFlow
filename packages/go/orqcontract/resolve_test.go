@@ -176,122 +176,6 @@ func TestResolveRemoteImportFromLocalCheckoutUsesOriginPrefixAsRepoPath(t *testi
 	}
 }
 
-func TestResolveFileMapsImportedBackendDefaults(t *testing.T) {
-	dir := t.TempDir()
-	imported := `syntax = "orq/v1";
-package imported.v1;
-
-backends {
-  order @default;
-}
-
-cube ImportedCube {
-  input CreateOrder;
-  output CreateOrder;
-}
-`
-	if err := os.WriteFile(filepath.Join(dir, "steps.orq"), []byte(imported), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	root := `syntax = "orq/v1";
-package root.v1;
-import "steps.orq" steps;
-
-backends {
-  orders = order, legacy_order @default;
-}
-
-command CreateOrder {
-  id: string = 1;
-}
-
-receiver CreateOrderReceiver {
-  accepts CreateOrder;
-}
-
-flow RootFlow {
-  start CreateOrderReceiver -> validate;
-  call validate steps.ImportedCube -> done;
-  end ok done;
-}
-`
-	rootPath := filepath.Join(dir, "root.orq")
-	if err := os.WriteFile(rootPath, []byte(root), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	doc, _, err := ResolveFile(rootPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := Validate(doc); err != nil {
-		t.Fatal(err)
-	}
-	if len(doc.Cubes) != 1 || doc.Cubes[0].Name != "steps.ImportedCube" || doc.Cubes[0].Backend != "order" {
-		t.Fatalf("expected imported cube with source backend, got %+v", doc.Cubes)
-	}
-	if got := ResolveBackend(doc, doc.Cubes[0].Backend); got != "orders" {
-		t.Fatalf("ResolveBackend() = %q, want orders", got)
-	}
-	if got := ResolveBackend(doc, "legacy_order"); got != "orders" {
-		t.Fatalf("ResolveBackend(legacy_order) = %q, want orders", got)
-	}
-}
-
-func TestResolveFileRequiresImportedBackendMapping(t *testing.T) {
-	dir := t.TempDir()
-	imported := `syntax = "orq/v1";
-package imported.v1;
-
-backends {
-  order @default;
-}
-
-cube ImportedCube {
-  input CreateOrder;
-  output CreateOrder;
-}
-`
-	if err := os.WriteFile(filepath.Join(dir, "steps.orq"), []byte(imported), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	root := `syntax = "orq/v1";
-package root.v1;
-import "steps.orq" steps;
-
-backends {
-  pricing @default;
-}
-
-command CreateOrder {
-  id: string = 1;
-}
-
-receiver CreateOrderReceiver {
-  accepts CreateOrder;
-}
-
-flow RootFlow {
-  start CreateOrderReceiver -> validate;
-  call validate steps.ImportedCube -> done;
-  end ok done;
-}
-`
-	rootPath := filepath.Join(dir, "root.orq")
-	if err := os.WriteFile(rootPath, []byte(root), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	doc, _, err := ResolveFile(rootPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = Validate(doc)
-	if err == nil || !strings.Contains(err.Error(), "backend order is not declared in backends") {
-		t.Fatalf("Validate() error = %v, want missing imported backend mapping", err)
-	}
-}
-
 func TestResolveFileQualifiesNestedLocalImports(t *testing.T) {
 	dir := t.TempDir()
 	shared := `syntax = "orq/v1";
@@ -303,7 +187,6 @@ entity Customer {
 
 command SharedCommand {
   customer_id: string = 1;
-  relation customer: Customer by customer_id -> Customer.id;
 }
 
 receiver SharedReceiver {
@@ -356,23 +239,14 @@ flow RootFlow {
 	if len(files) != 3 {
 		t.Fatalf("expected root plus two local imports, got %+v", files)
 	}
-	var foundNestedCube, foundNestedRelation bool
+	var foundNestedCube bool
 	for _, cube := range doc.Cubes {
 		if cube.Name == "shared.SharedCube" && cube.Input == "shared.SharedCommand" && cube.Output == "shared.SharedCommand" {
 			foundNestedCube = true
 		}
 	}
-	for _, st := range doc.Structs {
-		if st.Name == "shared.SharedCommand" && len(st.Relations) == 1 {
-			relation := st.Relations[0]
-			foundNestedRelation = relation.Target.Name == "shared.Customer" && relation.RemoteType == "shared.Customer"
-		}
-	}
 	if !foundNestedCube {
 		t.Fatalf("expected nested imported cube to be qualified, got %+v", doc.Cubes)
-	}
-	if !foundNestedRelation {
-		t.Fatalf("expected nested imported relation to be qualified, got %+v", doc.Structs)
 	}
 }
 

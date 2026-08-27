@@ -32,7 +32,6 @@ func CheckCompatibility(oldDoc, newDoc *Document) error {
 		add("go_package changed from %q to %q", oldDoc.Options["go_package"], newDoc.Options["go_package"])
 	}
 
-	checkBackends(oldDoc, newDoc, add)
 	checkAliases(oldDoc, newDoc, add)
 	checkStructs(oldDoc, newDoc, add)
 	checkEnums(oldDoc, newDoc, add)
@@ -45,50 +44,6 @@ func CheckCompatibility(oldDoc, newDoc *Document) error {
 		return &CompatibilityError{Violations: violations}
 	}
 	return nil
-}
-
-func checkBackends(oldDoc, newDoc *Document, add func(string, ...any)) {
-	if !oldDoc.Backends.Declared {
-		return
-	}
-	if !newDoc.Backends.Declared {
-		add("backends block was removed")
-		return
-	}
-	newBackends := map[string]Backend{}
-	for _, backend := range newDoc.Backends.Entries {
-		newBackends[backend.Name] = backend
-	}
-	newSourceOwners := backendSourceOwners(newDoc.Backends)
-	for _, oldBackend := range oldDoc.Backends.Entries {
-		if _, ok := newBackends[oldBackend.Name]; !ok {
-			add("backend %s was removed or renamed", oldBackend.Name)
-			continue
-		}
-		for _, source := range oldBackend.Sources {
-			newOwner, ok := newSourceOwners[source]
-			if !ok {
-				add("backend %s source alias %s was removed", oldBackend.Name, source)
-				continue
-			}
-			if newOwner != oldBackend.Name {
-				add("backend source alias %s remapped from %s to %s", source, oldBackend.Name, newOwner)
-			}
-		}
-	}
-	if oldDefault, newDefault := DefaultBackend(oldDoc), DefaultBackend(newDoc); oldDefault != newDefault {
-		add("default backend changed from %s to %s", oldDefault, newDefault)
-	}
-}
-
-func backendSourceOwners(config BackendConfig) map[string]string {
-	owners := map[string]string{}
-	for _, backend := range config.Entries {
-		for _, source := range backend.Sources {
-			owners[source] = backend.Name
-		}
-	}
-	return owners
 }
 
 func checkAliases(oldDoc, newDoc *Document, add func(string, ...any)) {
@@ -208,9 +163,6 @@ func checkReceivers(oldDoc, newDoc *Document, add func(string, ...any)) {
 		if oldReceiver.Returns != newReceiver.Returns {
 			add("receiver %s returns changed from %s to %s", oldReceiver.Name, oldReceiver.Returns, newReceiver.Returns)
 		}
-		if oldBackend, newBackend := ResolveBackend(oldDoc, oldReceiver.Backend), ResolveBackend(newDoc, newReceiver.Backend); oldBackend != newBackend {
-			add("receiver %s backend changed from %s to %s", oldReceiver.Name, oldBackend, newBackend)
-		}
 	}
 }
 
@@ -231,9 +183,6 @@ func checkCubes(oldDoc, newDoc *Document, add func(string, ...any)) {
 		if oldCube.Output != newCube.Output {
 			add("cube %s output changed from %s to %s", oldCube.Name, oldCube.Output, newCube.Output)
 		}
-		if oldBackend, newBackend := ResolveBackend(oldDoc, oldCube.Backend), ResolveBackend(newDoc, newCube.Backend); oldBackend != newBackend {
-			add("cube %s backend changed from %s to %s", oldCube.Name, oldBackend, newBackend)
-		}
 	}
 }
 
@@ -253,9 +202,6 @@ func checkTasks(oldDoc, newDoc *Document, add func(string, ...any)) {
 		}
 		if oldTask.Output != newTask.Output {
 			add("task %s output changed from %s to %s", oldTask.Name, oldTask.Output, newTask.Output)
-		}
-		if oldBackend, newBackend := ResolveBackend(oldDoc, oldTask.Backend), ResolveBackend(newDoc, newTask.Backend); oldBackend != newBackend {
-			add("task %s backend changed from %s to %s", oldTask.Name, oldBackend, newBackend)
 		}
 	}
 }

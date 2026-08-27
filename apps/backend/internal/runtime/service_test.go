@@ -2,22 +2,14 @@ package runtime
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
 
-func TestRuntimeProvidersAndWorkflowAccessors(t *testing.T) {
+func TestWorkflowAccessors(t *testing.T) {
 	ctx := context.Background()
 	service := benchmarkService(t)
-	service.SetRuntimeProviders(
-		func() []LogEntry { return []LogEntry{{Level: "INFO", Message: "ready"}} },
-	)
-
-	if logs := service.RecentLogs(); len(logs) != 1 || logs[0].Message != "ready" {
-		t.Fatalf("unexpected logs: %+v", logs)
-	}
 	if _, err := service.ActiveWorkflow(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +33,7 @@ func TestTimerBlockWaitsThenAdvances(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -89,16 +81,17 @@ func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	executor := &failOnceExecutor{}
-	service := NewService(repo, executor)
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	job := activateJob(t, service, "flaky")
+	if _, err := service.FailJob(ctx, job.IdempotencyKey, workflow.FailJobInput{LeaseToken: job.LeaseToken, Error: "temporary failure"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	if err := service.AdvanceAll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	waiting, err := service.GetRequest(ctx, request.RequestID)
@@ -111,15 +104,19 @@ func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 	if !hasEvent(repo.events, workflow.EventTypeServiceTopicRetryScheduled) {
 		t.Fatalf("expected retry scheduled event, got %+v", repo.events)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	job = activateJob(t, service, "flaky")
+	if _, err := service.CompleteJob(ctx, job.IdempotencyKey, workflow.CompleteJobInput{LeaseToken: job.LeaseToken}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceAll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	retried, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if executor.calls != 2 || retried.ActiveExecutions[0].BlockID != "done" {
-		t.Fatalf("expected retry to succeed on done, calls=%d request=%+v", executor.calls, retried)
+	if retried.ActiveExecutions[0].BlockID != "done" {
+		t.Fatalf("expected retry to succeed on done, request=%+v", retried)
 	}
 	if !hasEvent(repo.events, workflow.EventTypeServiceTopicResult) {
 		t.Fatalf("expected service result event, got %+v", repo.events)
@@ -138,7 +135,7 @@ func TestManualTaskCompletionResumesWorkflow(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +188,7 @@ func TestRaceTimerWinsAndCancelsMessageWait(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -236,19 +233,19 @@ func TestJoinWaitsForAllArrivals(t *testing.T) {
 				{ID: "fork->audit", From: "fork", To: "audit"},
 				{ID: "fork->notify", From: "fork", To: "notify"},
 			}},
-			{ID: "audit", Kind: workflow.BlockKindService, Topic: "audit", Outgoing: []workflow.FlowEdgeSpec{{ID: "audit->join", From: "audit", To: "join", ArrivalID: "audit_done"}}},
-			{ID: "notify", Kind: workflow.BlockKindService, Topic: "notify", Outgoing: []workflow.FlowEdgeSpec{{ID: "notify->join", From: "notify", To: "join", ArrivalID: "notify_done"}}},
+			{ID: "audit", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{{ID: "audit->join", From: "audit", To: "join", ArrivalID: "audit_done"}}},
+			{ID: "notify", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{{ID: "notify->join", From: "notify", To: "join", ArrivalID: "notify_done"}}},
 			{ID: "join", Kind: workflow.BlockKindJoin, JoinMode: "all", JoinArrivals: []workflow.JoinArrivalSpec{{ID: "audit_done"}, {ID: "notify_done"}}, Outgoing: []workflow.FlowEdgeSpec{edge("join", "done")}},
 			{ID: "done", Kind: workflow.BlockKindFinish},
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	advanceRequestTimes(t, service, request.RequestID, 4)
+	advanceRequestTimes(t, service, request.RequestID, 6)
 	waiting, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +253,7 @@ func TestJoinWaitsForAllArrivals(t *testing.T) {
 	if !hasEvent(repo.events, workflow.EventTypeJoinWaiting) {
 		t.Fatalf("expected join waiting after first arrival, got events=%+v request=%+v", repo.events, waiting)
 	}
-	advanceRequestTimes(t, service, request.RequestID, 2)
+	advanceRequestTimes(t, service, request.RequestID, 3)
 	joined, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
@@ -282,12 +279,22 @@ func TestRepeatRouteSchedulesDelayBeforeReentering(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, &sequenceExecutor{outputs: []map[string]any{{"status": "pending"}, {"status": "done"}}})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	advanceRequestTimes(t, service, request.RequestID, 3)
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	job := activateJob(t, service, "check")
+	if _, err := service.CompleteJob(ctx, job.IdempotencyKey, workflow.CompleteJobInput{LeaseToken: job.LeaseToken, Output: map[string]any{"status": "pending"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+		t.Fatal(err)
+	}
 	delayed, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
@@ -295,92 +302,21 @@ func TestRepeatRouteSchedulesDelayBeforeReentering(t *testing.T) {
 	if got := delayed.ActiveExecutions[0]; got.Status != workflow.ExecutionStatusWaiting || got.DelayedTarget != "check" || got.WakeUpAt == nil {
 		t.Fatalf("expected delayed repeat route, got %+v", got)
 	}
-	advanceRequestTimes(t, service, request.RequestID, 4)
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	job = activateJob(t, service, "check")
+	if _, err := service.CompleteJob(ctx, job.IdempotencyKey, workflow.CompleteJobInput{LeaseToken: job.LeaseToken, Output: map[string]any{"status": "done"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	advanceRequestTimes(t, service, request.RequestID, 2)
 	done, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if done.Status != workflow.RequestStatusCompleted {
 		t.Fatalf("expected repeat to exit and finish, got %+v", done)
-	}
-}
-
-func TestRollbackRunsUndoCubesInReverseOrder(t *testing.T) {
-	ctx := context.Background()
-	definition := rollbackDefinition(false)
-	repo := newBenchmarkRepo(t, definition)
-	executor := &recordingExecutor{}
-	service := NewService(repo, executor)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
-	if err != nil {
-		t.Fatal(err)
-	}
-	advanceRequestTimes(t, service, request.RequestID, 4)
-	failed, err := service.GetRequest(ctx, request.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"reserve-funds", "reserve-inventory", "release-inventory", "release-funds"}
-	if !sameStrings(executor.topics, want) {
-		t.Fatalf("expected rollback order %v, got %v", want, executor.topics)
-	}
-	if failed.Status != workflow.RequestStatusFailed || !hasEvent(repo.events, workflow.EventTypeRollbackStarted) || !hasEvent(repo.events, workflow.EventTypeRollbackStepCompleted) {
-		t.Fatalf("expected failed request with rollback events, request=%+v events=%+v", failed, repo.events)
-	}
-}
-
-func TestRollbackUndoFailureCreatesIncident(t *testing.T) {
-	ctx := context.Background()
-	definition := rollbackDefinition(true)
-	repo := newBenchmarkRepo(t, definition)
-	executor := &recordingExecutor{failTopic: "release-inventory"}
-	service := NewService(repo, executor)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
-	if err != nil {
-		t.Fatal(err)
-	}
-	advanceRequestTimes(t, service, request.RequestID, 4)
-	incident, err := service.GetRequest(ctx, request.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if incident.Status != workflow.RequestStatusIncidentRestartable || incident.Incident == nil || !strings.Contains(incident.Incident.Reason, "undo failed") {
-		t.Fatalf("expected rollback incident, got %+v", incident)
-	}
-}
-
-func TestBackendConfigurationFailureCreatesIncidentWithoutRetry(t *testing.T) {
-	ctx := context.Background()
-	definition := workflow.WorkflowDefinition{
-		Name:  "BackendConfigFlow",
-		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
-		Blocks: []workflow.BlockSpec{
-			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "price")}},
-			{ID: "price", Kind: workflow.BlockKindService, Topic: "price-order", Backend: "pricing", Retry: &workflow.RetryPolicy{MaxAttempts: 3, Backoff: "0s"}, Outgoing: []workflow.FlowEdgeSpec{edge("price", "done")}},
-			{ID: "done", Kind: workflow.BlockKindFinish},
-		},
-	}
-	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, backendMissingExecutor{})
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
-		t.Fatal(err)
-	}
-	incident, err := service.GetRequest(ctx, request.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if incident.Status != workflow.RequestStatusIncidentRestartable || incident.Incident == nil {
-		t.Fatalf("expected restartable incident, got %+v", incident)
-	}
-	if got := incident.ActiveExecutions[0]; got.Status != workflow.ExecutionStatusIncident || got.WakeUpAt != nil {
-		t.Fatalf("expected incident without retry wait, got %+v", got)
 	}
 }
 
@@ -397,15 +333,17 @@ func TestServiceFailRoutesToOnFailTarget(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, failExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	job := activateJob(t, service, "charge")
+	if _, err := service.FailJob(ctx, job.IdempotencyKey, workflow.FailJobInput{LeaseToken: job.LeaseToken, Error: "business failure"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	if err := service.AdvanceAll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	failed, err := service.GetRequest(ctx, request.RequestID)
@@ -442,24 +380,22 @@ func TestServiceDeclaredErrorRoutesToOnErrorTarget(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	executor := &declaredErrorExecutor{}
-	service := NewService(repo, executor)
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	job := activateJob(t, service, "validate-order")
+	if _, err := service.FailJob(ctx, job.IdempotencyKey, workflow.FailJobInput{LeaseToken: job.LeaseToken, Error: "ValidateOrder.CustomerNotFound"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	if err := service.AdvanceAll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	routed, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if executor.calls != 1 {
-		t.Fatalf("declared business error should not retry, calls=%d", executor.calls)
 	}
 	if routed.Status != workflow.RequestStatusActive || routed.ActiveExecutions[0].BlockID != "reject" {
 		t.Fatalf("expected declared error route to reject, got %+v", routed)
@@ -484,23 +420,25 @@ func TestServiceFailWithoutOnFailMarksRequestFailed(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, failExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	job := activateJob(t, service, "charge")
+	if _, err := service.FailJob(ctx, job.IdempotencyKey, workflow.FailJobInput{LeaseToken: job.LeaseToken, Error: "business failure"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	if err := service.AdvanceAll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	failed, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if failed.Status != workflow.RequestStatusFailed || failed.Incident != nil {
-		t.Fatalf("expected failed request without incident, got %+v", failed)
+	if failed.Status != workflow.RequestStatusIncidentRestartable || failed.Incident == nil {
+		t.Fatalf("expected incident without on_fail target, got %+v", failed)
 	}
 }
 
@@ -518,7 +456,7 @@ func TestHandleReceiveCompletesWaitingExecution(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
@@ -593,7 +531,7 @@ func TestRequestAdvancesOnPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, oldDefinition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 
 	oldRequest, err := service.CreateRequest(ctx, map[string]any{}, "old-create")
 	if err != nil {
@@ -655,7 +593,7 @@ func TestRequestsPinSnapshotIDWhenGitCommitIsShared(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, oldDefinition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	oldSnapshot, err := service.ActiveWorkflow(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -730,7 +668,7 @@ func TestHandleReceiveUsesPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, oldDefinition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -780,16 +718,19 @@ func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
 		t.Fatalf("expected cancelled execution and block state, got request=%+v block=%+v", cancelled.ActiveExecutions[0], cancelled.Blocks["start"])
 	}
 
-	repo := newBenchmarkRepo(t, benchmarkDefinition())
-	service = NewService(repo, failingExecutor{})
+	definition := linearDefinition("IncidentFlow", BlockSpec{ID: "charge", Kind: BlockKindService, Topic: "charge", Outgoing: []FlowEdgeSpec{edge("charge", "done")}})
+	repo := newBenchmarkRepo(t, definition)
+	service = NewService(repo)
 	request, err = service.CreateRequest(ctx, benchmarkPayload("customer-2"), "create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	advanceRequestTimes(t, service, request.RequestID, 2)
+	job := activateJob(t, service, "charge")
+	if _, err := service.FailJob(ctx, job.IdempotencyKey, workflow.FailJobInput{LeaseToken: job.LeaseToken, Error: "worker failure"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
+	if err := service.AdvanceAll(ctx); err != nil {
 		t.Fatal(err)
 	}
 	incident, err := service.GetRequest(ctx, request.RequestID)
@@ -809,240 +750,8 @@ func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
 	}
 }
 
-func TestTopicUsagesReportsDeprecatedAndPinnedActiveRequests(t *testing.T) {
-	ctx := context.Background()
-	definition := workflow.WorkflowDefinition{
-		Name: "TopicFlow",
-		Entry: workflow.EntrySpec{Schema: map[string]any{
-			workflow.SchemaKeyType: string(workflow.SchemaTypeObject),
-		}},
-		Blocks: []workflow.BlockSpec{
-			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "approval")}},
-			{ID: "approval", Title: "ApproveOrderReceiver", Kind: workflow.BlockKindReceive, Topic: "approve-order-receiver", Backend: "orders", Deprecated: "Use ApproveOrderReceiverV2", Outgoing: []workflow.FlowEdgeSpec{edge("approval", "done")}},
-			{ID: "done", Kind: workflow.BlockKindFinish},
-		},
-	}
-	repo := newBenchmarkRepo(t, definition)
-	repo.snapshots[repo.activeSnapshotID] = mustSnapshotWithSource(t, repo.snapshots[repo.activeSnapshotID], `syntax = "orq/v1";
-package demo.orders.v1;
-
-backends {
-  orders @default;
-  risk;
-}
-
-command ApproveOrder {
-  id: string = 1;
-}
-
-receiver ApproveOrderReceiver {
-  @deprecated(reason="Use ApproveOrderReceiverV2")
-  accepts ApproveOrder;
-}
-
-cube ValidateOrder {
-  @deprecated(reason="Use ValidateOrderV2")
-  backend = risk
-  input ApproveOrder;
-  output ApproveOrder;
-}
-`)
-	service := NewService(repo, noopExecutor{})
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
-		t.Fatal(err)
-	}
-
-	usages, err := service.TopicUsages(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	byTopic := map[string]TopicUsage{}
-	for _, usage := range usages {
-		byTopic[usage.Topic] = usage
-	}
-	if got := byTopic["approve-order-receiver"]; got.SafeToRemove || got.WaitingRequests != 1 || got.Deprecated != "Use ApproveOrderReceiverV2" || got.Backend != "orders" {
-		t.Fatalf("unexpected receiver usage: %+v", got)
-	}
-	if got := byTopic["validate-order"]; !got.SafeToRemove || got.Deprecated != "Use ValidateOrderV2" || got.Backend != "risk" {
-		t.Fatalf("unexpected unused deprecated cube usage: %+v", got)
-	}
-}
-
-func TestTeleportRequestCanSwitchWorkflowSnapshot(t *testing.T) {
-	ctx := context.Background()
-	oldDefinition := workflow.WorkflowDefinition{
-		Name:  "TeleportFlow",
-		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
-		Blocks: []workflow.BlockSpec{
-			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "old-review")}},
-			{ID: "old-review", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{edge("old-review", "done")}},
-			{ID: "done", Kind: workflow.BlockKindFinish},
-		},
-	}
-	newDefinition := workflow.WorkflowDefinition{
-		Name:  "TeleportFlow",
-		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
-		Blocks: []workflow.BlockSpec{
-			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "manual-review")}},
-			{ID: "manual-review", Kind: workflow.BlockKindTask, Outgoing: []workflow.FlowEdgeSpec{edge("manual-review", "done")}},
-			{ID: "done", Kind: workflow.BlockKindFinish},
-		},
-	}
-	repo := newBenchmarkRepo(t, oldDefinition)
-	service := NewService(repo, noopExecutor{})
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
-	if err != nil {
-		t.Fatal(err)
-	}
-	published, err := service.publishWorkflowForTest(ctx, newDefinition, "teleport-v2", SourceMetadataForContent([]byte("teleport-v2")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	teleported, err := service.TeleportRequest(ctx, request.RequestID, TeleportInput{TargetWorkflowCommitHash: published.CommitHash, TargetBlockID: "manual-review"}, "teleport")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if teleported.WorkflowCommitHash != published.CommitHash || len(teleported.ActiveExecutions) != 1 {
-		t.Fatalf("unexpected teleported request: %+v", teleported)
-	}
-	latest := teleported.ActiveExecutions[0]
-	if latest.BlockID != "manual-review" || latest.Status != workflow.ExecutionStatusActive {
-		t.Fatalf("unexpected teleported execution: %+v", latest)
-	}
-	if got, _ := workflow.Get(teleported.Context, "_orqflow.workflow.commitHash"); got != published.CommitHash {
-		t.Fatalf("workflow.commitHash not updated: %+v", teleported.Context)
-	}
-}
-
 func mustSnapshotWithSource(t *testing.T, version WorkflowSnapshot, source string) WorkflowSnapshot {
 	t.Helper()
 	version.SourceContract = source
 	return version
-}
-
-type failingExecutor struct{}
-
-func (failingExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	return nil, errExecutorFailure
-}
-
-func (failingExecutor) Topics(definition WorkflowDefinition) []string {
-	return nil
-}
-
-type failExecutor struct{}
-
-func (failExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	return nil, NewFail("business failure")
-}
-
-func (failExecutor) Topics(definition WorkflowDefinition) []string {
-	return nil
-}
-
-type declaredErrorExecutor struct {
-	calls int
-}
-
-func (e *declaredErrorExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	e.calls++
-	return nil, errString("ValidateOrder.CustomerNotFound")
-}
-
-func (e *declaredErrorExecutor) Topics(definition WorkflowDefinition) []string {
-	return nil
-}
-
-type failOnceExecutor struct {
-	calls int
-}
-
-func (e *failOnceExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	e.calls++
-	if e.calls == 1 {
-		return nil, errExecutorFailure
-	}
-	return nil, nil
-}
-
-func (*failOnceExecutor) Topics(WorkflowDefinition) []string {
-	return nil
-}
-
-type backendMissingExecutor struct{}
-
-func (backendMissingExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	return nil, workflow.ErrBackendNotConfigured
-}
-
-func (backendMissingExecutor) Topics(WorkflowDefinition) []string {
-	return nil
-}
-
-type sequenceExecutor struct {
-	outputs []map[string]any
-	calls   int
-}
-
-func (e *sequenceExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	if e.calls >= len(e.outputs) {
-		e.calls++
-		return nil, nil
-	}
-	out := e.outputs[e.calls]
-	e.calls++
-	return out, nil
-}
-
-func (*sequenceExecutor) Topics(WorkflowDefinition) []string {
-	return nil
-}
-
-type recordingExecutor struct {
-	topics    []string
-	failTopic string
-}
-
-func (e *recordingExecutor) Execute(_ context.Context, _ WorkflowSnapshot, _ Request, _ ExecutionState, block BlockSpec) (map[string]any, error) {
-	e.topics = append(e.topics, block.Topic)
-	if block.Topic == e.failTopic {
-		return nil, errString("undo failed")
-	}
-	return map[string]any{strings.ReplaceAll(block.Topic, "-", "_") + "_ok": true}, nil
-}
-
-func (*recordingExecutor) Topics(WorkflowDefinition) []string {
-	return nil
-}
-
-func rollbackDefinition(_ bool) workflow.WorkflowDefinition {
-	return workflow.WorkflowDefinition{
-		Name:  "RollbackFlow",
-		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
-		Blocks: []workflow.BlockSpec{
-			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "reserve-funds")}},
-			{ID: "reserve-funds", Kind: workflow.BlockKindService, Topic: "reserve-funds", UndoTopic: "release-funds", Outgoing: []workflow.FlowEdgeSpec{edge("reserve-funds", "reserve-inventory")}},
-			{ID: "reserve-inventory", Kind: workflow.BlockKindService, Topic: "reserve-inventory", UndoTopic: "release-inventory", Outgoing: []workflow.FlowEdgeSpec{edge("reserve-inventory", "booking-failed")}},
-			{ID: "booking-failed", Kind: workflow.BlockKindEnd, EndStatus: "failure", Rollback: true},
-		},
-	}
-}
-
-func sameStrings(got, want []string) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for index := range got {
-		if got[index] != want[index] {
-			return false
-		}
-	}
-	return true
 }

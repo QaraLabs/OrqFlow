@@ -61,10 +61,6 @@ func TestLoadDefinitionLocalSourceResolvesImportsFromSourcePath(t *testing.T) {
 	if err := os.WriteFile("steps.orq", []byte(`syntax = "orq/v1";
 package imported.v1;
 
-backends {
-  order @default
-}
-
 command ImportedInput {
   id: string = 1
 }
@@ -80,10 +76,6 @@ cube ImportedCube {
 package root.v1;
 
 import "steps.orq" steps
-
-backends {
-  orders = order @default
-}
 
 receiver CreateOrderReceiver {
   accepts steps.ImportedInput

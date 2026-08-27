@@ -8,12 +8,9 @@ func TestDSLMetadataCoversKeywordsAndFlowKinds(t *testing.T) {
 		KeywordReceiver,
 		KeywordCube,
 		KeywordFlow,
-		KeywordBackends,
 		KeywordCall,
-		KeywordBackend,
 		KeywordOnError,
 		KeywordDefault,
-		KeywordBlock,
 	} {
 		if _, ok := keywords[keyword]; !ok {
 			t.Fatalf("DSLKeywords is missing %q", keyword)
@@ -31,7 +28,7 @@ func TestDSLMetadataCoversKeywordsAndFlowKinds(t *testing.T) {
 		if !ok {
 			t.Fatalf("flow step kind %s has no metadata", kind)
 		}
-		if metadata.VisualLabel == "" || metadata.VisualIcon == "" || metadata.LSPSymbolKind == 0 || metadata.DocsExample == "" {
+		if metadata.LSPSymbolKind == 0 || metadata.DocsExample == "" {
 			t.Fatalf("flow step kind %s has incomplete metadata: %+v", kind, metadata)
 		}
 	}
@@ -65,7 +62,7 @@ func TestMetadataAccessorsReturnCopies(t *testing.T) {
 }
 
 func TestParserKeywordScopesComeFromMetadata(t *testing.T) {
-	if !sameStringSet(FlowFieldKeywords(), []string{KeywordStart, KeywordCall, KeywordWait, KeywordChoose, KeywordFork, KeywordJoin, KeywordRace, KeywordRepeat, KeywordEnd, KeywordTask, KeywordReturns}) {
+	if !sameStringSet(FlowFieldKeywords(), []string{KeywordStart, KeywordCall, KeywordSet, KeywordWait, KeywordChoose, KeywordFork, KeywordJoin, KeywordRace, KeywordRepeat, KeywordScope, KeywordEnd, KeywordTask, KeywordReturns}) {
 		t.Fatalf("unexpected flow field keywords: %+v", FlowFieldKeywords())
 	}
 	if FlowStepKeyword(FlowStepKindService) != KeywordCall {

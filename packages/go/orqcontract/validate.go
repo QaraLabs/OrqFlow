@@ -2,7 +2,6 @@ package orqcontract
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"unicode"
 )
@@ -65,17 +64,6 @@ func Validate(doc *Document) error {
 			seenTags[field.Tag] = field.Name
 			seenFields[field.Name] = struct{}{}
 		}
-		for _, relation := range st.Relations {
-			if relation.Name == "" || relation.Target.Name == "" || relation.LocalField == "" || relation.RemoteType == "" || relation.RemoteField == "" {
-				return fmt.Errorf("%s has incomplete relation", st.Name)
-			}
-			if err := validateTypeRef(relation.Target, types, imports); err != nil {
-				return fmt.Errorf("relation %s.%s: %w", st.Name, relation.Name, err)
-			}
-			if _, ok := seenFields[relation.LocalField]; !ok {
-				return fmt.Errorf("relation %s.%s uses unknown local field %s", st.Name, relation.Name, relation.LocalField)
-			}
-		}
 	}
 	for _, enum := range doc.Enums {
 		if len(enum.Values) == 0 {
@@ -97,16 +85,9 @@ func Validate(doc *Document) error {
 			seenValues[value.Value] = value.Name
 		}
 	}
-	backends, hasBackends, err := validateBackends(doc)
-	if err != nil {
-		return err
-	}
 	for _, receiver := range doc.Receivers {
 		if receiver.Accepts == "" {
 			return fmt.Errorf("receiver %s must declare accepts", receiver.Name)
-		}
-		if err := validateBackendReference(receiver.Backend, backends, hasBackends); err != nil {
-			return fmt.Errorf("receiver %s backend: %w", receiver.Name, err)
 		}
 		if err := validateNamedType(receiver.Accepts, types, imports); err != nil {
 			return fmt.Errorf("receiver %s accepts: %w", receiver.Name, err)
@@ -121,9 +102,6 @@ func Validate(doc *Document) error {
 		if cube.Input == "" || cube.Output == "" {
 			return fmt.Errorf("cube %s must declare input and output", cube.Name)
 		}
-		if err := validateBackendReference(cube.Backend, backends, hasBackends); err != nil {
-			return fmt.Errorf("cube %s backend: %w", cube.Name, err)
-		}
 		if err := validateNamedType(cube.Input, types, imports); err != nil {
 			return fmt.Errorf("cube %s input: %w", cube.Name, err)
 		}
@@ -137,28 +115,9 @@ func Validate(doc *Document) error {
 			return fmt.Errorf("cube %s retry max_attempts must be at least 1", cube.Name)
 		}
 	}
-	cubesByName := map[string]Cube{}
-	for _, cube := range doc.Cubes {
-		cubesByName[cube.Name] = cube
-	}
-	for _, cube := range doc.Cubes {
-		if cube.Undo == "" {
-			continue
-		}
-		undo, ok := cubesByName[cube.Undo]
-		if !ok {
-			return fmt.Errorf("cube %s undo references unknown cube %s", cube.Name, cube.Undo)
-		}
-		if undo.Input != cube.Output {
-			return fmt.Errorf("cube %s undo %s input %s does not match output %s", cube.Name, cube.Undo, undo.Input, cube.Output)
-		}
-	}
 	for _, task := range doc.Tasks {
 		if task.Input == "" {
 			return fmt.Errorf("task %s must declare input", task.Name)
-		}
-		if err := validateBackendReference(task.Backend, backends, hasBackends); err != nil {
-			return fmt.Errorf("task %s backend: %w", task.Name, err)
 		}
 		if err := validateNamedType(task.Input, types, imports); err != nil {
 			return fmt.Errorf("task %s input: %w", task.Name, err)
@@ -172,122 +131,7 @@ func Validate(doc *Document) error {
 	if err := validateFlows(doc, imports); err != nil {
 		return err
 	}
-	flows := map[string]struct{}{}
-	for _, flow := range doc.Flows {
-		flows[flow.Name] = struct{}{}
-	}
-	seenLayouts := map[string]struct{}{}
-	for _, layout := range doc.Layouts {
-		if _, ok := flows[layout.Flow]; !ok {
-			return fmt.Errorf("layout %s references unknown flow", layout.Flow)
-		}
-		if _, ok := seenLayouts[layout.Flow]; ok {
-			return fmt.Errorf("layout %s is declared more than once", layout.Flow)
-		}
-		seenLayouts[layout.Flow] = struct{}{}
-		seenBlocks := map[string]struct{}{}
-		for _, block := range layout.Blocks {
-			if block.BlockID == "" {
-				return fmt.Errorf("layout %s contains empty block id", layout.Flow)
-			}
-			if _, ok := seenBlocks[block.BlockID]; ok {
-				return fmt.Errorf("layout %s repeats block %s", layout.Flow, block.BlockID)
-			}
-			seenBlocks[block.BlockID] = struct{}{}
-		}
-	}
 	return nil
-}
-
-func validateBackends(doc *Document) (map[string]string, bool, error) {
-	if !doc.Backends.Declared {
-		return nil, false, nil
-	}
-	if len(doc.Backends.Entries) == 0 {
-		return nil, true, fmt.Errorf("backends block must contain at least one backend")
-	}
-	values := map[string]string{}
-	declaredNames := map[string]struct{}{}
-	defaults := 0
-	for _, backend := range doc.Backends.Entries {
-		if err := validateBackendName(backend.Name); err != nil {
-			return nil, true, fmt.Errorf("backend %s: %w", backend.Name, err)
-		}
-		seenSources := map[string]struct{}{}
-		for _, source := range backend.Sources {
-			if err := validateBackendName(source); err != nil {
-				return nil, true, fmt.Errorf("backend %s source %s: %w", backend.Name, source, err)
-			}
-			if _, ok := seenSources[source]; ok {
-				return nil, true, fmt.Errorf("backend %s repeats source alias %s", backend.Name, source)
-			}
-			seenSources[source] = struct{}{}
-		}
-		if _, ok := declaredNames[backend.Name]; ok {
-			return nil, true, fmt.Errorf("backends repeats backend %s", backend.Name)
-		}
-		declaredNames[backend.Name] = struct{}{}
-		if backend.Default {
-			defaults++
-		}
-		values[backend.Name] = backend.Name
-		for _, source := range backend.Sources {
-			if previous, ok := values[source]; ok && previous != backend.Name {
-				return nil, true, fmt.Errorf("backends maps source backend %s more than once", source)
-			}
-			values[source] = backend.Name
-		}
-	}
-	if len(doc.Backends.Entries) == 1 {
-		return values, true, nil
-	}
-	if defaults != 1 {
-		return nil, true, fmt.Errorf("backends block with multiple entries must declare exactly one @default backend")
-	}
-	return values, true, nil
-}
-
-func validateBackendReference(value string, declared map[string]string, hasDeclarations bool) error {
-	if err := validateBackendName(value); err != nil {
-		return err
-	}
-	if value == "" {
-		return nil
-	}
-	if !hasDeclarations {
-		return fmt.Errorf("backend %s is declared but no backends block exists", value)
-	}
-	if _, ok := declared[value]; !ok {
-		return fmt.Errorf("backend %s is not declared in backends", value)
-	}
-	return nil
-}
-
-func DefaultBackend(doc *Document) string {
-	if !doc.Backends.Declared || len(doc.Backends.Entries) == 0 {
-		return ""
-	}
-	for _, backend := range doc.Backends.Entries {
-		if backend.Default {
-			return backend.Name
-		}
-	}
-	if len(doc.Backends.Entries) == 1 {
-		return doc.Backends.Entries[0].Name
-	}
-	return ""
-}
-
-func ResolveBackend(doc *Document, value string) string {
-	if value != "" {
-		for _, backend := range doc.Backends.Entries {
-			if value == backend.Name || slices.Contains(backend.Sources, value) {
-				return backend.Name
-			}
-		}
-		return value
-	}
-	return DefaultBackend(doc)
 }
 
 func validateCubeErrors(cube Cube) error {
@@ -313,19 +157,6 @@ func validateCubeErrors(cube Cube) error {
 			return fmt.Errorf("cube %s repeats on_error route for %s", cube.Name, route.Error)
 		}
 		routes[route.Error] = struct{}{}
-	}
-	return nil
-}
-
-func validateBackendName(value string) error {
-	if value == "" {
-		return nil
-	}
-	for index, r := range value {
-		if r == '-' || r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) {
-			continue
-		}
-		return fmt.Errorf("backend name %q contains invalid character at position %d", value, index)
 	}
 	return nil
 }
@@ -396,6 +227,10 @@ func validateFlows(doc *Document, imports map[string]struct{}) error {
 				if err := validateCallRoutes(flow.Name, step); err != nil {
 					return err
 				}
+			case FlowStepKindSet:
+				if err := validateSetStep(flow.Name, step); err != nil {
+					return err
+				}
 			case FlowStepKindTask:
 				if step.Task != "" {
 					_, ok := tasks[step.Task]
@@ -412,9 +247,14 @@ func validateFlows(doc *Document, imports map[string]struct{}) error {
 					if strings.TrimSpace(step.Timeout) == "" {
 						return fmt.Errorf("flow %s wait %s must declare timeout", flow.Name, step.Name)
 					}
+					if err := ValidateDurationExpression(step.Timeout); err != nil {
+						return fmt.Errorf("flow %s wait %s has invalid timeout %s", flow.Name, step.Name, step.Timeout)
+					}
 					if ok {
 						current = receiver.Accepts
 					}
+				} else if err := ValidateDurationExpression(step.Duration); err != nil {
+					return fmt.Errorf("flow %s wait %s has invalid duration %s", flow.Name, step.Name, step.Duration)
 				}
 			case FlowStepKindReceive:
 				receiver, ok := receivers[step.Receiver]
@@ -474,6 +314,91 @@ func validateFlows(doc *Document, imports map[string]struct{}) error {
 		}
 		if starts > 1 {
 			return fmt.Errorf("flow %s must declare exactly one start", flow.Name)
+		}
+		if err := validateFlowScopes(flow); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateFlowScopes(flow Flow) error {
+	steps := make(map[string]struct{}, len(flow.Steps))
+	for _, step := range flow.Steps {
+		steps[step.Name] = struct{}{}
+	}
+	scopeNames := map[string]struct{}{}
+	owners := map[string]string{}
+	for _, scope := range flow.Scopes {
+		if strings.TrimSpace(scope.Name) == "" {
+			return fmt.Errorf("flow %s scope name is required", flow.Name)
+		}
+		if _, ok := scopeNames[scope.Name]; ok {
+			return fmt.Errorf("flow %s repeats scope %s", flow.Name, scope.Name)
+		}
+		scopeNames[scope.Name] = struct{}{}
+		if len(scope.Blocks) == 0 || len(scope.Interrupts) == 0 {
+			return fmt.Errorf("flow %s scope %s must declare at least one block and interrupt", flow.Name, scope.Name)
+		}
+		members := map[string]struct{}{}
+		for _, block := range scope.Blocks {
+			if _, ok := steps[block]; !ok {
+				return fmt.Errorf("flow %s scope %s references unknown block %s", flow.Name, scope.Name, block)
+			}
+			if _, ok := members[block]; ok {
+				return fmt.Errorf("flow %s scope %s repeats block %s", flow.Name, scope.Name, block)
+			}
+			if owner := owners[block]; owner != "" {
+				return fmt.Errorf("flow %s block %s belongs to both scope %s and %s", flow.Name, block, owner, scope.Name)
+			}
+			members[block] = struct{}{}
+			owners[block] = scope.Name
+		}
+		for _, interrupt := range scope.Interrupts {
+			if _, ok := steps[interrupt.Target]; !ok {
+				return fmt.Errorf("flow %s scope %s references unknown interrupt target %s", flow.Name, scope.Name, interrupt.Target)
+			}
+			if _, ok := members[interrupt.Target]; ok {
+				return fmt.Errorf("flow %s scope %s interrupt target %s must be outside the scope", flow.Name, scope.Name, interrupt.Target)
+			}
+			if (strings.TrimSpace(interrupt.Delay) == "") == (strings.TrimSpace(interrupt.Condition) == "") {
+				return fmt.Errorf("flow %s scope %s interrupt to %s must define exactly one of after or when", flow.Name, scope.Name, interrupt.Target)
+			}
+			if interrupt.Delay != "" {
+				if err := ValidateDurationExpression(interrupt.Delay); err != nil {
+					return fmt.Errorf("flow %s scope %s has invalid interrupt duration %s", flow.Name, scope.Name, interrupt.Delay)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateSetStep(flowName string, step FlowStep) error {
+	if strings.TrimSpace(step.Name) == "" {
+		return fmt.Errorf("flow %s set step name is required", flowName)
+	}
+	if strings.TrimSpace(step.Next) == "" {
+		return fmt.Errorf("flow %s set %s must declare target", flowName, step.Name)
+	}
+	if len(step.Set) == 0 {
+		return fmt.Errorf("flow %s set %s must declare at least one assignment", flowName, step.Name)
+	}
+	seen := map[string]struct{}{}
+	for _, item := range step.Set {
+		path := strings.TrimSpace(item.Path)
+		if path == "" {
+			return fmt.Errorf("flow %s set %s has assignment without path", flowName, step.Name)
+		}
+		if _, ok := seen[path]; ok {
+			return fmt.Errorf("flow %s set %s repeats assignment for %s", flowName, step.Name, path)
+		}
+		seen[path] = struct{}{}
+		if strings.TrimSpace(item.SourcePath) == "" {
+			continue
+		}
+		if strings.TrimSpace(item.SourcePath) != item.SourcePath {
+			return fmt.Errorf("flow %s set %s has invalid source path %q", flowName, step.Name, item.SourcePath)
 		}
 	}
 	return nil
@@ -587,8 +512,11 @@ func validateRaceRoutes(flowName string, step FlowStep, receivers map[string]Rec
 				return fmt.Errorf("flow %s race %s references unknown receiver %s", flowName, step.Name, route.Source)
 			}
 		case FlowRouteRoleOnTime:
-			if strings.TrimSpace(route.Source) == "" {
+			if strings.TrimSpace(route.Delay) == "" {
 				return fmt.Errorf("flow %s race %s has empty time duration", flowName, step.Name)
+			}
+			if err := ValidateDurationExpression(route.Delay); err != nil {
+				return fmt.Errorf("flow %s race %s has invalid time duration %s", flowName, step.Name, route.Delay)
 			}
 		default:
 			return fmt.Errorf("flow %s race %s has unsupported case %s", flowName, step.Name, route.Role)
@@ -600,6 +528,9 @@ func validateRaceRoutes(flowName string, step FlowStep, receivers map[string]Rec
 func validateRepeatRoutes(flowName string, step FlowStep) error {
 	if strings.TrimSpace(step.Timeout) == "" || strings.TrimSpace(step.Next) == "" {
 		return fmt.Errorf("flow %s repeat %s must declare timeout and timeout target", flowName, step.Name)
+	}
+	if err := ValidateDurationExpression(step.Timeout); err != nil {
+		return fmt.Errorf("flow %s repeat %s has invalid timeout %s", flowName, step.Name, step.Timeout)
 	}
 	again := 0
 	exits := 0
@@ -613,6 +544,9 @@ func validateRepeatRoutes(flowName string, step FlowStep) error {
 			}
 			if strings.TrimSpace(route.Delay) == "" {
 				return fmt.Errorf("flow %s repeat %s again route to %s must define after duration", flowName, step.Name, route.Target)
+			}
+			if err := ValidateDurationExpression(route.Delay); err != nil {
+				return fmt.Errorf("flow %s repeat %s has invalid after duration %s", flowName, step.Name, route.Delay)
 			}
 		case FlowRouteRoleExit:
 			exits++
@@ -640,9 +574,6 @@ func validateRepeatRoutes(flowName string, step FlowStep) error {
 func validateEndStep(flowName string, step FlowStep) error {
 	switch step.Status {
 	case "ok":
-		if step.Rollback {
-			return fmt.Errorf("flow %s end %s ok must not rollback", flowName, step.Name)
-		}
 	case "failure", "cancel":
 		if step.Next != "" {
 			return fmt.Errorf("flow %s end %s %s must not return value", flowName, step.Name, step.Status)

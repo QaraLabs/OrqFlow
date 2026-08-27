@@ -63,8 +63,6 @@ func buildTestRuntime(t *testing.T) *Runtime {
 	chdir(t, dir)
 	t.Setenv("ORQFLOW_DATABASE_URL", postgresTestDatabaseURL(t))
 	t.Setenv("ORQFLOW_HTTP_ADDR", "127.0.0.1:0")
-	t.Setenv("ORQFLOW_RUNTIME_INTERVAL", "10ms")
-
 	cfg, err := config.LoadRuntime()
 	if err != nil {
 		t.Fatal(err)

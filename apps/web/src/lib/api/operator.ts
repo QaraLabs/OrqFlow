@@ -176,6 +176,21 @@ type RequestsPageResponse = {
   pageSize: number;
 };
 
+type ServiceJobResponse = {
+  idempotencyKey: string;
+  requestId: string;
+  executionId: string;
+  blockId: string;
+  topic: string;
+  status: "available" | "leased" | "completed" | "failed";
+  workerId?: string;
+  leaseExpiresAt?: string;
+  attempt: number;
+  availableAt: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 type RequestOptions = {
   signal?: AbortSignal;
 };
@@ -187,6 +202,7 @@ export const RUNTIME_REFETCH_INTERVAL_MS = 2000;
 
 const operatorQueryKeys = {
   runtime: ["runtime"] as const,
+  jobs: ["jobs"] as const,
   workflow: (commitHash: string) => ["workflow", commitHash] as const,
   requests: ["requests"] as const,
   requestsPage: ["requests-page"] as const,
@@ -212,6 +228,14 @@ async function fetchWorkflowDefinition(
 async function fetchRequests(options: RequestOptions) {
   const response = await api.get("/api/v1/operator/requests", options);
   return response.data as RequestResponse[];
+}
+
+async function fetchJobs(options: RequestOptions) {
+  const response = await api.get("/api/v1/operator/jobs", {
+    ...options,
+    params: { pageSize: 100 },
+  });
+  return response.data as ServiceJobResponse[];
 }
 
 async function fetchRequestsPage(
@@ -252,7 +276,7 @@ async function postOperatorAction(input: {
     `/api/v1/operator/requests/${input.requestId}/actions`,
     input.payload,
   );
-  return response.data as unknown;
+  return response.data;
 }
 
 async function postRequestMessage(input: {
@@ -270,7 +294,7 @@ async function postRequestMessage(input: {
       },
     },
   );
-  return response.data as unknown;
+  return response.data;
 }
 
 async function createOperatorRequest(payload: unknown) {
@@ -286,6 +310,7 @@ function invalidateOperatorQueries(
   void queryClient.invalidateQueries({
     queryKey: operatorQueryKeys.requestsPage,
   });
+  void queryClient.invalidateQueries({ queryKey: operatorQueryKeys.jobs });
   void queryClient.invalidateQueries({ queryKey: operatorQueryKeys.runtime });
   if (detailRequestId) {
     void queryClient.invalidateQueries({
@@ -313,6 +338,13 @@ const requestsQueryOptions = () =>
   queryOptions({
     queryKey: operatorQueryKeys.requests,
     queryFn: ({ signal }) => fetchRequests({ signal }),
+    refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
+  });
+
+const jobsQueryOptions = () =>
+  queryOptions({
+    queryKey: operatorQueryKeys.jobs,
+    queryFn: ({ signal }) => fetchJobs({ signal }),
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
@@ -355,6 +387,10 @@ export function useWorkflowQuery(commitHash: string, enabled: boolean) {
 
 export function useRequestsQuery() {
   return useQuery(requestsQueryOptions());
+}
+
+export function useJobsQuery() {
+  return useQuery(jobsQueryOptions());
 }
 
 export function useRequestsPageQuery(input: {

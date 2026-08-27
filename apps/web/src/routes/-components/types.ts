@@ -19,6 +19,23 @@ export type RequestEvent = {
   occurredAt: string;
 };
 
+export type ServiceJobStatus = "available" | "leased" | "completed" | "failed";
+
+export type ServiceJob = {
+  idempotencyKey: string;
+  requestId: string;
+  executionId: string;
+  blockId: string;
+  topic: string;
+  status: ServiceJobStatus;
+  workerId?: string;
+  leaseExpiresAt?: string;
+  attempt: number;
+  availableAt: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type Execution = {
   executionId: string;
   parentExecutionId?: string;

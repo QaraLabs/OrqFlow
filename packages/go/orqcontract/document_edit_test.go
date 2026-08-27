@@ -13,13 +13,6 @@ func TestRewriteQualifiedReferences(t *testing.T) {
 			Fields: []Field{
 				{Name: "payload", Type: TypeRef{Name: "steps.CreateOrder"}, Tag: 1},
 			},
-			Relations: []Relation{{
-				Name:        "customer",
-				Target:      TypeRef{Name: "steps.Customer"},
-				LocalField:  "customer_id",
-				RemoteType:  "steps.Customer",
-				RemoteField: "id",
-			}},
 		}},
 		Receivers: []Receiver{{
 			Name:    "SubmitReceiver",
@@ -55,12 +48,6 @@ func TestRewriteQualifiedReferences(t *testing.T) {
 	}
 	if got := doc.Structs[0].Fields[0].Type.Name; got != "shared.CreateOrder" {
 		t.Fatalf("field type = %q, want shared.CreateOrder", got)
-	}
-	if got := doc.Structs[0].Relations[0].Target.Name; got != "shared.Customer" {
-		t.Fatalf("relation target = %q, want shared.Customer", got)
-	}
-	if got := doc.Structs[0].Relations[0].RemoteType; got != "shared.Customer" {
-		t.Fatalf("relation remote type = %q, want shared.Customer", got)
 	}
 	if got := doc.Receivers[0].Accepts; got != "shared.CreateOrder" {
 		t.Fatalf("receiver accepts = %q, want shared.CreateOrder", got)

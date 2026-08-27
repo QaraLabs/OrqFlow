@@ -36,11 +36,11 @@ SET request_id = EXCLUDED.request_id,
     run_at = EXCLUDED.run_at,
     waiting_topic = EXCLUDED.waiting_topic,
     lease_owner = CASE
-      WHEN EXCLUDED.status IN ('ready', 'waiting', 'completed', 'cancelled', 'incident') THEN NULL
+      WHEN EXCLUDED.status = ANY(sqlc.arg(clear_lease_statuses)::text[]) THEN NULL
       ELSE workflow_executions.lease_owner
     END,
     lease_expires_at = CASE
-      WHEN EXCLUDED.status IN ('ready', 'waiting', 'completed', 'cancelled', 'incident') THEN NULL
+      WHEN EXCLUDED.status = ANY(sqlc.arg(clear_lease_statuses)::text[]) THEN NULL
       ELSE workflow_executions.lease_expires_at
     END,
     idempotency_key = EXCLUDED.idempotency_key,
@@ -51,11 +51,11 @@ WITH picked AS (
   SELECT execution_id
   FROM workflow_executions
   WHERE (
-      status = 'ready'
+      workflow_executions.status = sqlc.arg(ready_status)
       AND run_at <= sqlc.arg(now)
     )
     OR (
-      status = 'leased'
+      workflow_executions.status = sqlc.arg(leased_status)
       AND lease_expires_at < sqlc.arg(now)
     )
   ORDER BY run_at ASC, created_at ASC
@@ -63,7 +63,7 @@ WITH picked AS (
   FOR UPDATE SKIP LOCKED
 )
 UPDATE workflow_executions AS e
-SET status = 'leased',
+SET status = sqlc.arg(leased_status),
     lease_owner = sqlc.arg(lease_owner),
     lease_expires_at = sqlc.arg(lease_expires_at),
     attempt = e.attempt + 1,
@@ -102,6 +102,29 @@ FROM workflow_executions
 WHERE request_id = sqlc.arg(request_id)
 ORDER BY created_at ASC;
 
+-- name: FindWaitingExecutions :many
+SELECT execution.execution_id,
+       execution.request_id,
+       execution.workflow_snapshot_id,
+       execution.block_id,
+       execution.status,
+       execution.run_at,
+       execution.waiting_topic,
+       execution.lease_owner,
+       execution.lease_expires_at,
+       execution.attempt,
+       execution.idempotency_key,
+       execution.created_at,
+       execution.updated_at
+FROM workflow_executions AS execution
+JOIN requests AS request ON request.request_id = execution.request_id
+WHERE execution.status = ANY(sqlc.arg(waiting_statuses)::text[])
+  AND execution.waiting_topic = sqlc.arg(topic)
+  AND (sqlc.arg(request_id)::text = '' OR request.request_id = sqlc.arg(request_id))
+  AND (sqlc.arg(business_key)::text = '' OR request.business_key = sqlc.arg(business_key))
+ORDER BY execution.created_at
+LIMIT 2;
+
 -- name: MarkRequestWorkflowExecutionsTerminal :exec
 UPDATE workflow_executions
 SET status = sqlc.arg(status),
@@ -109,28 +132,40 @@ SET status = sqlc.arg(status),
     lease_expires_at = NULL,
     updated_at = sqlc.arg(updated_at)
 WHERE request_id = sqlc.arg(request_id)
-  AND status IN ('ready', 'leased', 'waiting');
+  AND status = ANY(sqlc.arg(live_statuses)::text[]);
 
--- name: RuntimeQueueStatusCounts :many
-SELECT status,
-       COUNT(*)::integer AS count,
-       MIN(run_at) AS oldest_run_at,
-       MIN(lease_expires_at) AS next_lease_expiry
-FROM workflow_executions
-WHERE status IN ('ready', 'leased', 'waiting', 'incident')
-GROUP BY status
-ORDER BY status;
+-- name: CancelMissingRequestWorkflowExecutions :exec
+UPDATE workflow_executions
+SET status = sqlc.arg(cancelled_status),
+    lease_owner = NULL,
+    lease_expires_at = NULL,
+    updated_at = sqlc.arg(updated_at)
+WHERE request_id = sqlc.arg(request_id)
+  AND status = ANY(sqlc.arg(live_statuses)::text[])
+  AND NOT (execution_id = ANY(sqlc.arg(active_execution_ids)::text[]));
 
--- name: RuntimeWorkerLeases :many
-SELECT lease_owner,
-       COUNT(*)::integer AS leased_count,
-       MAX(updated_at) AS last_seen_at,
-       MIN(lease_expires_at) AS next_lease_expiry
-FROM workflow_executions
-WHERE status = 'leased'
-  AND lease_owner IS NOT NULL
-GROUP BY lease_owner
-ORDER BY lease_owner;
+-- name: CancelRequestServiceJobs :exec
+UPDATE service_call_results
+SET status = sqlc.arg(cancelled_status),
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    updated_at = sqlc.arg(updated_at)
+WHERE request_id = sqlc.arg(request_id)
+  AND status = ANY(sqlc.arg(live_statuses)::text[]);
+
+-- name: CancelServiceJobsForCancelledExecutions :exec
+UPDATE service_call_results AS job
+SET status = sqlc.arg(cancelled_status),
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    updated_at = sqlc.arg(updated_at)
+FROM workflow_executions AS execution
+WHERE job.execution_id = execution.execution_id
+  AND execution.request_id = sqlc.arg(request_id)
+  AND execution.status = sqlc.arg(cancelled_execution_status)
+  AND job.status = ANY(sqlc.arg(live_statuses)::text[]);
 
 -- name: UpsertServiceCallResult :one
 INSERT INTO service_call_results (
@@ -138,6 +173,8 @@ INSERT INTO service_call_results (
   request_id,
   execution_id,
   block_id,
+  topic,
+  input,
   status,
   response,
   error,
@@ -148,6 +185,8 @@ INSERT INTO service_call_results (
   sqlc.arg(request_id),
   sqlc.arg(execution_id),
   sqlc.arg(block_id),
+  sqlc.arg(topic),
+  sqlc.arg(input)::jsonb,
   sqlc.arg(status),
   sqlc.arg(response)::jsonb,
   sqlc.narg(error),
@@ -160,6 +199,8 @@ RETURNING idempotency_key,
           request_id,
           execution_id,
           block_id,
+          topic,
+          input,
           status,
           response,
           error,
@@ -173,4 +214,144 @@ SET status = sqlc.arg(status),
     response = sqlc.arg(response)::jsonb,
     error = sqlc.narg(error),
     updated_at = sqlc.arg(updated_at)
+WHERE idempotency_key = sqlc.arg(idempotency_key);
+
+-- name: ActivateServiceJobs :many
+WITH picked AS (
+  SELECT job.idempotency_key
+  FROM service_call_results AS job
+  JOIN workflow_executions AS execution ON execution.execution_id = job.execution_id
+  WHERE job.topic = ANY(sqlc.arg(topics)::text[])
+    AND job.available_at <= sqlc.arg(now)
+    AND execution.status = sqlc.arg(waiting_execution_status)
+    AND (
+      job.status = sqlc.arg(available_status)
+      OR (job.status = sqlc.arg(leased_status) AND job.lease_expires_at < sqlc.arg(now))
+    )
+  ORDER BY job.available_at, job.created_at
+  LIMIT sqlc.arg(limit_rows)
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE service_call_results AS job
+SET status = sqlc.arg(leased_status),
+    worker_id = sqlc.arg(worker_id),
+    lease_token = sqlc.arg(lease_token),
+    lease_expires_at = sqlc.arg(lease_expires_at),
+    attempt = job.attempt + 1,
+    updated_at = sqlc.arg(now)
+FROM picked
+WHERE job.idempotency_key = picked.idempotency_key
+RETURNING job.idempotency_key,
+          job.request_id,
+          job.execution_id,
+          job.block_id,
+          job.topic,
+          job.input,
+          job.status,
+          job.response,
+          job.error,
+          job.worker_id,
+          job.lease_token,
+          job.lease_expires_at,
+          job.attempt,
+          job.available_at,
+          job.created_at,
+          job.updated_at;
+
+-- name: CompleteServiceJob :one
+WITH completed AS (
+  UPDATE service_call_results AS job
+  SET status = sqlc.arg(completed_status),
+      response = sqlc.arg(response)::jsonb,
+      error = NULL,
+      updated_at = sqlc.arg(now)
+  WHERE job.idempotency_key = sqlc.arg(idempotency_key)
+    AND job.status = sqlc.arg(leased_status)
+    AND job.lease_token = sqlc.arg(lease_token)
+  RETURNING *
+), wake AS (
+  UPDATE workflow_executions AS execution
+  SET status = sqlc.arg(ready_status),
+      run_at = sqlc.arg(now),
+      lease_owner = NULL,
+      lease_expires_at = NULL,
+      updated_at = sqlc.arg(now)
+  FROM completed
+  WHERE execution.execution_id = completed.execution_id
+    AND execution.status = sqlc.arg(waiting_status)
+  RETURNING execution.execution_id
+)
+SELECT completed.*
+FROM completed
+WHERE EXISTS (SELECT 1 FROM wake);
+
+-- name: FailServiceJob :one
+WITH failed AS (
+  UPDATE service_call_results AS job
+  SET status = sqlc.arg(failed_status),
+      response = '{}'::jsonb,
+      error = sqlc.arg(error),
+      updated_at = sqlc.arg(now)
+  WHERE job.idempotency_key = sqlc.arg(idempotency_key)
+    AND job.status = sqlc.arg(leased_status)
+    AND job.lease_token = sqlc.arg(lease_token)
+  RETURNING *
+), wake AS (
+  UPDATE workflow_executions AS execution
+  SET status = sqlc.arg(ready_status),
+      run_at = sqlc.arg(now),
+      lease_owner = NULL,
+      lease_expires_at = NULL,
+      updated_at = sqlc.arg(now)
+  FROM failed
+  WHERE execution.execution_id = failed.execution_id
+    AND execution.status = sqlc.arg(waiting_status)
+  RETURNING execution.execution_id
+)
+SELECT failed.*
+FROM failed
+WHERE EXISTS (SELECT 1 FROM wake);
+
+-- name: ExtendServiceJob :one
+UPDATE service_call_results
+SET lease_expires_at = sqlc.arg(lease_expires_at),
+    updated_at = sqlc.arg(now)
+WHERE idempotency_key = sqlc.arg(idempotency_key)
+  AND status = sqlc.arg(leased_status)
+  AND lease_token = sqlc.arg(lease_token)
+RETURNING *;
+
+-- name: ReleaseServiceJob :one
+UPDATE service_call_results
+SET status = sqlc.arg(available_status),
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    available_at = sqlc.arg(now),
+    updated_at = sqlc.arg(now)
+WHERE idempotency_key = sqlc.arg(idempotency_key)
+  AND status = sqlc.arg(leased_status)
+  AND lease_token = sqlc.arg(lease_token)
+RETURNING *;
+
+-- name: RetryServiceJob :exec
+UPDATE service_call_results
+SET status = sqlc.arg(available_status),
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    available_at = sqlc.arg(available_at),
+    updated_at = sqlc.arg(now)
+WHERE idempotency_key = sqlc.arg(idempotency_key)
+  AND status = sqlc.arg(failed_status);
+
+-- name: ListServiceJobs :many
+SELECT *
+FROM service_call_results
+ORDER BY updated_at DESC
+LIMIT sqlc.arg(limit_rows);
+
+-- name: GetServiceJob :one
+SELECT *
+FROM service_call_results
 WHERE idempotency_key = sqlc.arg(idempotency_key);

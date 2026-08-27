@@ -6,6 +6,12 @@ type ReceiveMessageInput struct {
 	Payload map[string]any `json:"payload"`
 }
 
+type CorrelateMessageInput struct {
+	RequestID   string         `json:"requestId,omitempty"`
+	BusinessKey string         `json:"businessKey,omitempty"`
+	Payload     map[string]any `json:"payload"`
+}
+
 type CompleteTaskInput struct {
 	RequestID string         `json:"requestId"`
 	TaskID    string         `json:"taskId"`
@@ -17,10 +23,4 @@ type OperatorActionInput struct {
 	ExpectedRevision int64  `json:"expectedRevision"`
 	ExecutionID      string `json:"executionId,omitempty"`
 	BlockID          string `json:"blockId,omitempty"`
-}
-
-type TeleportRequestInput struct {
-	TargetWorkflowSnapshotID string `json:"targetWorkflowSnapshotId,omitempty"`
-	TargetWorkflowCommitHash string `json:"targetWorkflowCommitHash,omitempty"`
-	TargetBlockID            string `json:"targetBlockId"`
 }

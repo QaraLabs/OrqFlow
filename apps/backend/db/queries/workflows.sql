@@ -37,7 +37,7 @@ INSERT INTO workflow_runtime (
   active_commit_hash,
   status
 ) VALUES (
-  'default',
+  sqlc.arg(runtime_name),
   sqlc.narg(active_snapshot_id),
   sqlc.narg(active_commit_hash),
   sqlc.arg(status)::jsonb
@@ -131,9 +131,9 @@ WHERE source_graph_hash = sqlc.arg(source_graph_hash);
 -- name: ActiveSnapshotID :one
 SELECT active_snapshot_id
 FROM workflow_runtime
-WHERE name = 'default';
+WHERE name = sqlc.arg(runtime_name);
 
 -- name: RuntimeStatus :one
 SELECT status
 FROM workflow_runtime
-WHERE name = 'default';
+WHERE name = sqlc.arg(runtime_name);

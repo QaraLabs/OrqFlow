@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,19 +18,23 @@ import (
 
 type workflowService interface {
 	CreateRequest(ctx context.Context, payload map[string]any, correlationID string) (workflow.Request, error)
+	CreateRequestWithBusinessKey(ctx context.Context, payload map[string]any, businessKey, correlationID string) (workflow.Request, error)
 	GetRequest(ctx context.Context, requestID string) (workflow.Request, error)
 	ListRequests(ctx context.Context, includeCompleted bool, limit int) ([]workflow.Request, error)
 	SearchRequests(ctx context.Context, input operator.SearchInput) (operator.RequestsPage, error)
 	RuntimeSummary(ctx context.Context) (workflow.RuntimeSummary, error)
-	RuntimeQueue(ctx context.Context) (workflow.RuntimeQueueSummary, error)
-	RuntimeWorkers(ctx context.Context) ([]workflow.RuntimeWorkerSummary, error)
-	RecentLogs() []workflow.LogEntry
+	ListJobs(ctx context.Context, limit int) ([]workflow.ServiceCallResult, error)
+	ActivateJobs(ctx context.Context, input workflow.ActivateJobsInput) ([]workflow.ServiceCallResult, error)
+	CompleteJob(ctx context.Context, jobID string, input workflow.CompleteJobInput) (workflow.ServiceCallResult, error)
+	FailJob(ctx context.Context, jobID string, input workflow.FailJobInput) (workflow.ServiceCallResult, error)
+	ExtendJob(ctx context.Context, jobID string, input workflow.LeaseJobInput) (workflow.ServiceCallResult, error)
+	ReleaseJob(ctx context.Context, jobID string, input workflow.LeaseJobInput) (workflow.ServiceCallResult, error)
 	HandleReceive(ctx context.Context, requestID, executionID, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
+	CorrelateMessage(ctx context.Context, requestID, businessKey, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
+	UpdateVariables(ctx context.Context, requestID string, input workflow.UpdateVariablesInput, correlationID string) (workflow.Request, error)
 	CompleteTask(ctx context.Context, input workflow.TaskCompletionInput, correlationID string) (workflow.Request, error)
 	ApplyOperatorAction(ctx context.Context, requestID string, action appruntime.OperatorAction) (workflow.Request, error)
-	TeleportRequest(ctx context.Context, requestID string, input appruntime.TeleportInput, correlationID string) (workflow.Request, error)
 	DeployWorkflow(ctx context.Context, input workflow.CreateDeploymentInput) (workflow.WorkflowDeployment, error)
-	TopicUsages(ctx context.Context) ([]workflow.TopicUsage, error)
 	ActiveWorkflow(ctx context.Context) (workflow.WorkflowSnapshot, error)
 	WorkflowByCommitHash(ctx context.Context, commitHash string) (workflow.WorkflowSnapshot, error)
 	RuntimeStatus(ctx context.Context) (workflow.RuntimeStatus, error)
@@ -41,6 +46,7 @@ type Handler struct {
 	operatorCreateRequestsEnabled bool
 	controlToken                  string
 	deployToken                   string
+	workerToken                   string
 	webDir                        string
 }
 
@@ -48,6 +54,7 @@ type Options struct {
 	OperatorCreateRequestsEnabled bool
 	ControlToken                  string
 	DeployToken                   string
+	WorkerToken                   string
 	WebDir                        string
 }
 
@@ -56,15 +63,17 @@ func New(service workflowService, options ...Options) http.Handler {
 	if len(options) > 0 {
 		opts = options[0]
 	}
-	h := &Handler{service: service, info: system.Current(), operatorCreateRequestsEnabled: opts.OperatorCreateRequestsEnabled, controlToken: opts.ControlToken, deployToken: opts.DeployToken, webDir: opts.WebDir}
+	h := &Handler{service: service, info: system.Current(), operatorCreateRequestsEnabled: opts.OperatorCreateRequestsEnabled, controlToken: opts.ControlToken, deployToken: opts.DeployToken, workerToken: opts.WorkerToken, webDir: opts.WebDir}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", h.healthz)
 	mux.HandleFunc("/readyz", h.readyz)
 	mux.HandleFunc("/metrics", h.metrics)
 	mux.HandleFunc("/api/v1/system/info", h.systemInfo)
-	mux.HandleFunc(routeOpenAPI, h.openapi)
 	mux.HandleFunc(routeWorkflow, h.workflow)
 	mux.HandleFunc(routeDeployments, h.deployments)
+	mux.HandleFunc(routeJobsActivate, h.activateJobs)
+	mux.HandleFunc(routeJobsByID, h.jobByID)
+	mux.HandleFunc(routeMessages, h.correlateMessage)
 	mux.HandleFunc(routeRequests, h.requests)
 	mux.HandleFunc(routeRequestsByID, h.requestByID)
 	mux.HandleFunc(routeTasksByID, h.taskByTopic)
@@ -72,12 +81,9 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc(routeOperatorRequestsSearch, h.operatorRequestsSearch)
 	mux.HandleFunc(routeOperatorRequests, h.operatorRequests)
 	mux.HandleFunc(routeOperatorRequestsByID, h.operatorRequestByID)
-	mux.HandleFunc(routeOperatorRuntimeQueue, h.operatorRuntimeQueue)
 	mux.HandleFunc(routeOperatorRuntime, h.operatorRuntime)
-	mux.HandleFunc(routeOperatorWorkers, h.operatorWorkers)
-	mux.HandleFunc(routeOperatorTopics, h.operatorTopics)
+	mux.HandleFunc(routeOperatorJobs, h.operatorJobs)
 	mux.HandleFunc(routeOperatorStream, h.operatorStream)
-	mux.HandleFunc(routeOperatorLogs, h.operatorLogs)
 	mux.HandleFunc("/", h.web)
 	return withMetadata(h.withControlAuth(mux))
 }
@@ -86,6 +92,10 @@ func (h *Handler) withControlAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.controlToken != "" && strings.HasPrefix(r.URL.Path, "/api/v1/operator/") && !authorizedBearer(r, h.controlToken) {
 			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: ErrorCodeUnauthorized, Message: "control token is required"}})
+			return
+		}
+		if h.workerToken != "" && (r.URL.Path == routeJobs || strings.HasPrefix(r.URL.Path, routeJobsByID)) && !authorizedBearer(r, h.workerToken) {
+			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: ErrorCodeUnauthorized, Message: "worker token is required"}})
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -191,14 +201,6 @@ func (h *Handler) web(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) systemInfo(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, h.info)
-}
-
-func (h *Handler) openapi(w http.ResponseWriter, r *http.Request) {
-	version, ok := h.activeWorkflowForRead(w, r)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, BuildOpenAPI(version))
 }
 
 func (h *Handler) workflow(w http.ResponseWriter, r *http.Request) {
@@ -307,7 +309,46 @@ func (h *Handler) requestByID(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, request)
 		return
 	}
+	if len(parts) == 2 && parts[1] == requestPathVariables && r.Method == http.MethodPatch {
+		input, ok := decodeJSON[workflow.UpdateVariablesInput](w, r, ErrorCodeInvalidRequest, "invalid variables payload")
+		if !ok {
+			return
+		}
+		request, err := h.service.UpdateVariables(r.Context(), parts[0], input, correlationID(r.Context()))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, request)
+		return
+	}
 	w.WriteHeader(http.StatusNotFound)
+}
+
+func (h *Handler) correlateMessage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	topic := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, routeMessages))
+	if topic == "" || strings.Contains(topic, "/") {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	input, ok := decodeJSON[CorrelateMessageInput](w, r, ErrorCodeInvalidRequest, "invalid message payload")
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(input.RequestID) == "" && strings.TrimSpace(input.BusinessKey) == "" {
+		badRequest(w, ErrorCodeInvalidRequest, "requestId or businessKey is required")
+		return
+	}
+	request, err := h.service.CorrelateMessage(r.Context(), input.RequestID, input.BusinessKey, topic, input.Payload, correlationID(r.Context()))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, request)
 }
 
 func (h *Handler) operatorRequests(w http.ResponseWriter, r *http.Request) {
@@ -364,16 +405,6 @@ func (h *Handler) operatorRequestByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		request, err = h.service.ApplyOperatorAction(r.Context(), parts[0], appruntime.OperatorAction{Action: input.Action, ExpectedRevision: input.ExpectedRevision, ExecutionID: input.ExecutionID, BlockID: input.BlockID, CorrelationID: correlationID(r.Context())})
-	case operatorPathTeleport:
-		input, ok := decodeJSON[TeleportRequestInput](w, r, ErrorCodeInvalidRequest, "invalid teleport payload")
-		if !ok {
-			return
-		}
-		request, err = h.service.TeleportRequest(r.Context(), parts[0], appruntime.TeleportInput{
-			TargetWorkflowSnapshotID: input.TargetWorkflowSnapshotID,
-			TargetWorkflowCommitHash: input.TargetWorkflowCommitHash,
-			TargetBlockID:            input.TargetBlockID,
-		}, correlationID(r.Context()))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -383,19 +414,6 @@ func (h *Handler) operatorRequestByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, request)
-}
-
-func (h *Handler) operatorTopics(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	usages, err := h.service.TopicUsages(r.Context())
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, usages)
 }
 
 func (h *Handler) operatorRuntime(w http.ResponseWriter, r *http.Request) {
@@ -412,30 +430,17 @@ func (h *Handler) operatorRuntime(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, summary)
 }
 
-func (h *Handler) operatorRuntimeQueue(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) operatorJobs(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	summary, err := h.service.RuntimeQueue(r.Context())
+	jobs, err := h.service.ListJobs(r.Context(), operator.ParsePositiveInt(r.URL.Query().Get("pageSize"), 100))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, summary)
-}
-
-func (h *Handler) operatorWorkers(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	workers, err := h.service.RuntimeWorkers(r.Context())
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, workers)
+	writeJSON(w, http.StatusOK, jobs)
 }
 
 func (h *Handler) operatorStream(w http.ResponseWriter, r *http.Request) {
@@ -449,14 +454,6 @@ func (h *Handler) operatorStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, summary.RecentEvents)
-}
-
-func (h *Handler) operatorLogs(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	writeJSON(w, http.StatusOK, h.service.RecentLogs())
 }
 
 func decodeJSON[T any](w http.ResponseWriter, r *http.Request, code APIErrorCode, message string) (T, bool) {
@@ -477,7 +474,7 @@ func (h *Handler) createRequest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	request, err := h.service.CreateRequest(r.Context(), input, correlationID(r.Context()))
+	request, err := h.service.CreateRequestWithBusinessKey(r.Context(), input, strings.TrimSpace(r.Header.Get("X-OrqFlow-Business-Key")), correlationID(r.Context()))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -501,7 +498,7 @@ func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request) {
 func authorizedBearer(r *http.Request, token string) bool {
 	value := strings.TrimSpace(r.Header.Get("Authorization"))
 	prefix, raw, ok := strings.Cut(value, " ")
-	return ok && strings.EqualFold(prefix, "Bearer") && raw == token
+	return ok && strings.EqualFold(prefix, "Bearer") && subtle.ConstantTimeCompare([]byte(raw), []byte(token)) == 1
 }
 
 func (h *Handler) activeWorkflowForRead(w http.ResponseWriter, r *http.Request) (workflow.WorkflowSnapshot, bool) {

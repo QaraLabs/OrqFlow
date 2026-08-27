@@ -16,7 +16,7 @@ func TestServiceEmptyBootstrapSummaryAndRepositoryErrors(t *testing.T) {
 	ctx := context.Background()
 	repo := newRuntimeTestRepo(t, nil)
 	repo.activeErr = ErrNoActiveWorkflow
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 
 	if err := service.BootstrapEmpty(ctx); err != nil {
 		t.Fatal(err)
@@ -58,13 +58,13 @@ func TestAdvanceAllHandlesNoActiveWorkflowAndListErrors(t *testing.T) {
 	ctx := context.Background()
 	repo := newRuntimeTestRepo(t, nil)
 	repo.activeErr = ErrNoActiveWorkflow
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	if err := service.AdvanceAll(ctx); err != nil {
 		t.Fatalf("no active workflow should be ignored, got %v", err)
 	}
 
 	repo = newRuntimeTestRepo(t, ptrValue(benchmarkDefinition()))
-	service = NewService(repo, noopExecutor{})
+	service = NewService(repo)
 	repo.claimErr = errString("claim failed")
 	if err := service.AdvanceAll(ctx); !errors.Is(err, repo.claimErr) {
 		t.Fatalf("expected claim error, got %v", err)
@@ -74,7 +74,7 @@ func TestAdvanceAllHandlesNoActiveWorkflowAndListErrors(t *testing.T) {
 func TestClaimReadyExecutionsLeasesEachExecutionOnce(t *testing.T) {
 	ctx := context.Background()
 	repo := newBenchmarkRepo(t, benchmarkDefinition())
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, benchmarkPayload("customer-1"), "create")
 	if err != nil {
 		t.Fatal(err)
@@ -107,8 +107,7 @@ func TestCompletedServiceCallResultSuppressesExternalCall(t *testing.T) {
 	ctx := context.Background()
 	definition := linearDefinition("IdempotencyFlow", BlockSpec{ID: "mutate", Kind: BlockKindService, Topic: "mutate", Outgoing: []FlowEdgeSpec{edge("mutate", "done")}})
 	repo := newBenchmarkRepo(t, definition)
-	executor := &countingExecutor{mutations: map[string]any{"status": "cached"}}
-	service := NewService(repo, executor)
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -134,9 +133,6 @@ func TestCompletedServiceCallResultSuppressesExternalCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	advanceRequestTimes(t, service, request.RequestID, 1)
-	if executor.calls != 0 {
-		t.Fatalf("expected cached service result to suppress external call, got %d calls", executor.calls)
-	}
 	loaded, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +154,7 @@ func TestDeployWorkflowLocalSourceSuccessAndError(t *testing.T) {
 	ctx := context.Background()
 	repo := newRuntimeTestRepo(t, nil)
 	repo.activeErr = ErrNoActiveWorkflow
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	workflowPath := filepath.ToSlash(filepath.Join(t.TempDir(), "deploy.orq"))
 	content := deployWorkflowTestContent()
 	if err := os.WriteFile(workflowPath, []byte(content), 0o644); err != nil {
@@ -213,7 +209,7 @@ func TestDeployWorkflowReturnsCreateDeploymentError(t *testing.T) {
 	repo := newRuntimeTestRepo(t, nil)
 	repo.activeErr = ErrNoActiveWorkflow
 	repo.publishDeploymentErr = errString("deployment insert failed")
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	content := deployWorkflowTestContent()
 
 	_, err := service.DeployWorkflow(ctx, CreateDeploymentInput{
@@ -231,12 +227,25 @@ func TestServiceMutationFailureCreatesIncident(t *testing.T) {
 	ctx := context.Background()
 	definition := linearDefinition("MutationFlow", BlockSpec{ID: "mutate", Kind: BlockKindService, Topic: "mutate", Outgoing: []FlowEdgeSpec{edge("mutate", "done")}})
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, mutationExecutor{mutations: map[string]any{"_orqflow.workflow.commitHash": "bad"}})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
 	advanceRequestTimes(t, service, request.RequestID, 2)
+	job := activateJob(t, service, "mutate")
+	if _, err := service.CompleteJob(ctx, job.IdempotencyKey, workflow.CompleteJobInput{
+		LeaseToken: job.LeaseToken,
+		Output:     map[string]any{"_orqflow.workflow.commitHash": "bad"},
+	}); err == nil {
+		t.Fatal("expected reserved system path to be rejected")
+	}
+	if _, err := service.FailJob(ctx, job.IdempotencyKey, workflow.FailJobInput{LeaseToken: job.LeaseToken, Error: "invalid mutations"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceAll(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	incident, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
@@ -249,11 +258,8 @@ func TestServiceMutationFailureCreatesIncident(t *testing.T) {
 		t.Fatalf("system metadata should keep original commit hash, got %v want %s", got, incident.WorkflowCommitHash)
 	}
 	for _, call := range repo.serviceCalls {
-		if call.Status != ServiceCallStatusFailed {
+		if call.Status != ServiceCallStatusFailed || len(call.Response) != 0 {
 			t.Fatalf("invalid mutations must not be cached as completed response: %+v", call)
-		}
-		if len(call.Response) != 0 {
-			t.Fatalf("invalid mutation response leaked into service call cache: %+v", call.Response)
 		}
 	}
 }
@@ -262,8 +268,7 @@ func TestCachedServiceMutationRejectsReservedSystemPath(t *testing.T) {
 	ctx := context.Background()
 	definition := linearDefinition("CachedMutationFlow", BlockSpec{ID: "mutate", Kind: BlockKindService, Topic: "mutate", Outgoing: []FlowEdgeSpec{edge("mutate", "done")}})
 	repo := newBenchmarkRepo(t, definition)
-	executor := &countingExecutor{mutations: map[string]any{"status": "executed"}}
-	service := NewService(repo, executor)
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -293,9 +298,6 @@ func TestCachedServiceMutationRejectsReservedSystemPath(t *testing.T) {
 	incident, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if executor.calls != 0 {
-		t.Fatalf("cached service result should suppress external call, got %d calls", executor.calls)
 	}
 	if incident.Status != RequestStatusIncidentRestartable || incident.Incident == nil || incident.Incident.BlockID != "mutate" {
 		t.Fatalf("expected cached mutation incident, got %+v", incident)
@@ -477,7 +479,7 @@ func TestUnsupportedDocumentedKindCreatesIncident(t *testing.T) {
 	ctx := context.Background()
 	definition := linearDefinition("SubprocessFlow", BlockSpec{ID: "subprocess", Kind: workflow.BlockKindSubprocess, Outgoing: []FlowEdgeSpec{edge("subprocess", "done")}})
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -500,7 +502,7 @@ func TestInvalidTimerDurationCreatesIncident(t *testing.T) {
 	ctx := context.Background()
 	definition := linearDefinition("TimerIncidentFlow", BlockSpec{ID: "timer", Kind: BlockKindTimer, Duration: "not-a-duration", Outgoing: []FlowEdgeSpec{edge("timer", "done")}})
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -553,7 +555,7 @@ func TestFinishCancelsSiblingExecutionAndKillCompletesRequest(t *testing.T) {
 	if err := repo.CreateRequest(ctx, request, nil); err != nil {
 		t.Fatal(err)
 	}
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
 		t.Fatal(err)
 	}
@@ -594,7 +596,7 @@ func TestAdvanceRequestUsesSingleTimestampForTransitionEvents(t *testing.T) {
 	ctx := context.Background()
 	definition := linearDefinition("TimestampFlow", BlockSpec{ID: "work", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("work", "done")}})
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -623,30 +625,6 @@ func TestAdvanceRequestUsesSingleTimestampForTransitionEvents(t *testing.T) {
 	}
 	if !events[0].OccurredAt.Equal(*completedAt) || !events[0].OccurredAt.Equal(*activatedAt) {
 		t.Fatalf("event timestamp should match transition state: events=%+v blocks=%+v", events, advanced.Blocks)
-	}
-}
-
-func TestFailErrorHelpers(t *testing.T) {
-	cause := errString("card declined")
-	failed := Fail(cause)
-	if failed.Error() != "card declined" || !errors.Is(failed, cause) {
-		t.Fatalf("unexpected Fail wrapper: %v unwrap=%v", failed, errors.Unwrap(failed))
-	}
-	if reason, ok := failReason(failed); !ok || reason != "card declined" {
-		t.Fatalf("unexpected fail reason: %q %v", reason, ok)
-	}
-	if !errors.Is(failed, FailError{}) {
-		t.Fatalf("FailError.Is should match FailError target")
-	}
-	empty := FailError{}
-	if empty.Error() != "failed" {
-		t.Fatalf("unexpected empty error string: %q", empty.Error())
-	}
-	if got := NewFail("manual review").Error(); got != "manual review" {
-		t.Fatalf("unexpected NewFail error: %q", got)
-	}
-	if got := Fail(nil).Error(); got != "failed" {
-		t.Fatalf("unexpected nil Fail error: %q", got)
 	}
 }
 
@@ -744,7 +722,7 @@ func gatewayDefinition(outgoing []FlowEdgeSpec) WorkflowDefinition {
 func runUntilGatewayRoutes(t *testing.T, ctx context.Context, definition WorkflowDefinition, payload map[string]any) Request {
 	t.Helper()
 	repo := newBenchmarkRepo(t, definition)
-	service := NewService(repo, noopExecutor{})
+	service := NewService(repo)
 	request, err := service.CreateRequest(ctx, payload, "create")
 	if err != nil {
 		t.Fatal(err)
@@ -764,6 +742,23 @@ func advanceRequestTimes(t *testing.T, service *Service, requestID string, times
 			t.Fatal(err)
 		}
 	}
+}
+
+func activateJob(t *testing.T, service *Service, topic string) ServiceCallResult {
+	t.Helper()
+	jobs, err := service.ActivateJobs(context.Background(), workflow.ActivateJobsInput{
+		WorkerID:      "test-worker",
+		Topics:        []string{topic},
+		MaxJobs:       1,
+		LeaseDuration: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("expected one %s job, got %+v", topic, jobs)
+	}
+	return jobs[0]
 }
 
 func hasEvent(events []RequestEvent, eventType workflow.EventType) bool {
@@ -799,30 +794,4 @@ flow DeployFlow {
 
 func ptrValue[T any](value T) *T {
 	return &value
-}
-
-type mutationExecutor struct {
-	mutations map[string]any
-}
-
-func (e mutationExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	return e.mutations, nil
-}
-
-func (mutationExecutor) Topics(WorkflowDefinition) []string {
-	return nil
-}
-
-type countingExecutor struct {
-	calls     int
-	mutations map[string]any
-}
-
-func (e *countingExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	e.calls++
-	return e.mutations, nil
-}
-
-func (*countingExecutor) Topics(WorkflowDefinition) []string {
-	return nil
 }

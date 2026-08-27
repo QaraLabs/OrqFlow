@@ -15,23 +15,19 @@
       in
       {
         devShells.default = pkgs.mkShell {
+          GOROOT = "${pkgs.go}/share/go";
           packages = with pkgs; [
-            cargo-component
             docker
-            gnumake
             go
             go-task
-            jq
-            nodejs_25
+            nodejs_24
             pnpm
-            rustup
-            tree-sitter
-            wasm-tools
+            sqlc
+            gofumpt
+            gci
           ];
-
           shellHook = ''
-            export ORQFLOW_DEV_SHELL=1
-            export PATH="$HOME/.cargo/bin:$PATH"
+            export GOBIN="$PWD/bin"
           '';
         };
       }

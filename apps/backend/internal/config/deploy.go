@@ -1,11 +1,8 @@
 package config
 
 import (
+	"os"
 	"strings"
-
-	"github.com/caarlos0/env/v11"
-	"github.com/joho/godotenv"
-	"github.com/samber/lo"
 )
 
 type DeployConfig struct {
@@ -20,52 +17,85 @@ type DeployConfig struct {
 }
 
 type deployEnvConfig struct {
-	BaseURL           string `env:"ORQFLOW_URL"`
-	APIURL            string `env:"ORQFLOW_API"`
-	Token             string `env:"ORQFLOW_TOKEN"`
-	ControlToken      string `env:"ORQFLOW_CONTROL_TOKEN"`
-	DeployToken       string `env:"ORQFLOW_DEPLOY_TOKEN"`
-	GitHubHeadRef     string `env:"GITHUB_HEAD_REF"`
-	GitHubRefName     string `env:"GITHUB_REF_NAME"`
-	GitLabRefName     string `env:"CI_COMMIT_REF_NAME"`
-	ForgejoRefName    string `env:"FORGEJO_REF_NAME"`
-	GiteaRefName      string `env:"GITEA_REF_NAME"`
-	GitHubActions     string `env:"GITHUB_ACTIONS"`
-	GitHubRunID       string `env:"GITHUB_RUN_ID"`
-	GitHubJob         string `env:"GITHUB_JOB"`
-	GitHubServerURL   string `env:"GITHUB_SERVER_URL"`
-	GitHubRepository  string `env:"GITHUB_REPOSITORY"`
-	GitLabCI          string `env:"GITLAB_CI"`
-	GitLabPipelineID  string `env:"CI_PIPELINE_ID"`
-	GitLabPipelineURL string `env:"CI_PIPELINE_URL"`
-	GitLabJobName     string `env:"CI_JOB_NAME"`
-	ForgejoActions    string `env:"FORGEJO_ACTIONS"`
-	GiteaActions      string `env:"GITEA_ACTIONS"`
-	GitHubActor       string `env:"GITHUB_ACTOR"`
-	GitLabUserLogin   string `env:"GITLAB_USER_LOGIN"`
-	ForgejoActor      string `env:"FORGEJO_ACTOR"`
-	GiteaActor        string `env:"GITEA_ACTOR"`
-	User              string `env:"USER"`
+	BaseURL           string
+	APIURL            string
+	Token             string
+	ControlToken      string
+	DeployToken       string
+	GitHubHeadRef     string
+	GitHubRefName     string
+	GitLabRefName     string
+	ForgejoRefName    string
+	GiteaRefName      string
+	GitHubActions     string
+	GitHubRunID       string
+	GitHubJob         string
+	GitHubServerURL   string
+	GitHubRepository  string
+	GitLabCI          string
+	GitLabPipelineID  string
+	GitLabPipelineURL string
+	GitLabJobName     string
+	ForgejoActions    string
+	GiteaActions      string
+	GitHubActor       string
+	GitLabUserLogin   string
+	ForgejoActor      string
+	GiteaActor        string
+	User              string
 }
 
 func LoadDeploy() (DeployConfig, error) {
-	_ = godotenv.Load()
+	_ = loadDotenv()
 
-	raw, err := env.ParseAs[deployEnvConfig]()
-	if err != nil {
-		return DeployConfig{}, err
+	raw := deployEnvConfig{
+		BaseURL:           os.Getenv("ORQFLOW_URL"),
+		APIURL:            os.Getenv("ORQFLOW_API"),
+		Token:             os.Getenv("ORQFLOW_TOKEN"),
+		ControlToken:      os.Getenv("ORQFLOW_CONTROL_TOKEN"),
+		DeployToken:       os.Getenv("ORQFLOW_DEPLOY_TOKEN"),
+		GitHubHeadRef:     os.Getenv("GITHUB_HEAD_REF"),
+		GitHubRefName:     os.Getenv("GITHUB_REF_NAME"),
+		GitLabRefName:     os.Getenv("CI_COMMIT_REF_NAME"),
+		ForgejoRefName:    os.Getenv("FORGEJO_REF_NAME"),
+		GiteaRefName:      os.Getenv("GITEA_REF_NAME"),
+		GitHubActions:     os.Getenv("GITHUB_ACTIONS"),
+		GitHubRunID:       os.Getenv("GITHUB_RUN_ID"),
+		GitHubJob:         os.Getenv("GITHUB_JOB"),
+		GitHubServerURL:   os.Getenv("GITHUB_SERVER_URL"),
+		GitHubRepository:  os.Getenv("GITHUB_REPOSITORY"),
+		GitLabCI:          os.Getenv("GITLAB_CI"),
+		GitLabPipelineID:  os.Getenv("CI_PIPELINE_ID"),
+		GitLabPipelineURL: os.Getenv("CI_PIPELINE_URL"),
+		GitLabJobName:     os.Getenv("CI_JOB_NAME"),
+		ForgejoActions:    os.Getenv("FORGEJO_ACTIONS"),
+		GiteaActions:      os.Getenv("GITEA_ACTIONS"),
+		GitHubActor:       os.Getenv("GITHUB_ACTOR"),
+		GitLabUserLogin:   os.Getenv("GITLAB_USER_LOGIN"),
+		ForgejoActor:      os.Getenv("FORGEJO_ACTOR"),
+		GiteaActor:        os.Getenv("GITEA_ACTOR"),
+		User:              os.Getenv("USER"),
 	}
 
 	return DeployConfig{
-		BaseURL:    strings.TrimRight(lo.CoalesceOrEmpty(raw.BaseURL, raw.APIURL, "http://127.0.0.1:17400"), "/"),
-		Token:      lo.CoalesceOrEmpty(raw.Token, raw.ControlToken, raw.DeployToken),
-		Actor:      lo.CoalesceOrEmpty(raw.GitHubActor, raw.GitLabUserLogin, raw.ForgejoActor, raw.GiteaActor, raw.User),
-		Branch:     lo.CoalesceOrEmpty(raw.GitHubHeadRef, raw.GitHubRefName, raw.GitLabRefName, raw.ForgejoRefName, raw.GiteaRefName),
+		BaseURL:    strings.TrimRight(firstNonEmpty(raw.BaseURL, raw.APIURL, "http://127.0.0.1:17400"), "/"),
+		Token:      firstNonEmpty(raw.Token, raw.ControlToken, raw.DeployToken),
+		Actor:      firstNonEmpty(raw.GitHubActor, raw.GitLabUserLogin, raw.ForgejoActor, raw.GiteaActor, raw.User),
+		Branch:     firstNonEmpty(raw.GitHubHeadRef, raw.GitHubRefName, raw.GitLabRefName, raw.ForgejoRefName, raw.GiteaRefName),
 		CIProvider: deployCIProvider(raw),
 		CIRunID:    deployCIRunID(raw),
 		CIRunURL:   deployCIRunURL(raw),
 		CIJob:      deployCIJob(raw),
 	}, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func deployCIProvider(raw deployEnvConfig) string {

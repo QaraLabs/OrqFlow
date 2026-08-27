@@ -51,21 +51,6 @@ func TestValidateDefinitionAcceptsKillTerminal(t *testing.T) {
 	}
 }
 
-func TestValidateDefinitionRejectsInvalidColor(t *testing.T) {
-	issues := ValidateDefinition(WorkflowDefinition{
-		Name: "demo",
-		Blocks: []BlockSpec{
-			{ID: "start", Kind: BlockKindStart, Color: "red", Outgoing: []FlowEdgeSpec{edge("start", "finish")}},
-			{ID: "finish", Kind: BlockKindFinish},
-		},
-	})
-	if !slices.ContainsFunc(issues, func(issue ValidationIssue) bool {
-		return issue.Type == "invalid_color"
-	}) {
-		t.Fatalf("expected invalid_color issue, got %+v", issues)
-	}
-}
-
 func TestLoadDefinitionFromContractBuildsRuntimeFlow(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
@@ -101,7 +86,7 @@ cube ValidateOrder {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> validate;
-  call validate ValidateOrder -> approval note "Needs approval";
+  call validate ValidateOrder -> approval;
   wait approval ApproveOrderReceiver timeout 24h -> done;
   end ok done returns validate.output;
 }
@@ -127,7 +112,7 @@ flow CreateOrderFlow {
 	if definition.Blocks[2].ID != "approval" || definition.Blocks[2].Kind != BlockKindReceive || definition.Blocks[2].Topic != "approve-order-receiver" || definition.Blocks[2].Duration != "24h" {
 		t.Fatalf("unexpected wait block %+v", definition.Blocks[2])
 	}
-	if got := definition.Blocks[1].Outgoing[0]; got.To != "approval" || got.Annotation != "Needs approval" {
+	if got := definition.Blocks[1].Outgoing[0]; got.To != "approval" {
 		t.Fatalf("unexpected explicit edge %+v", got)
 	}
 	if got := definition.Entry.Schema["type"]; got != "object" {
@@ -140,7 +125,43 @@ flow CreateOrderFlow {
 	}
 }
 
-func TestLoadDefinitionFromContractBuildsTaskEndAndColors(t *testing.T) {
+func TestLoadDefinitionBuildsInterruptibleScope(t *testing.T) {
+	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
+package demo;
+
+command Input {
+  cancelled: bool = 1;
+}
+
+receiver Start {
+  accepts Input;
+}
+
+flow Demo {
+  start Start -> review;
+  task review -> done;
+  end cancel cancelled;
+  end ok done;
+  scope approval {
+    block review;
+    after PT1H -> cancelled;
+    when cancelled == true -> cancelled;
+  }
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(definition.Scopes) != 1 {
+		t.Fatalf("expected one scope, got %+v", definition.Scopes)
+	}
+	scope := definition.Scopes[0]
+	if scope.ID != "approval" || !slices.Equal(scope.Blocks, []string{"review"}) || len(scope.Interrupts) != 2 || scope.Interrupts[0].Target != "cancelled" || scope.Interrupts[0].Duration != "PT1H" || scope.Interrupts[1].Condition != "cancelled == true" {
+		t.Fatalf("unexpected scope: %+v", scope)
+	}
+}
+
+func TestLoadDefinitionFromContractBuildsTaskAndEnd(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo/ordersv1;ordersv1";
@@ -160,18 +181,60 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> review_needed;
-  task review_needed color amber -> skip_notify;
+  task review_needed -> skip_notify;
   end failure skip_notify;
 }
 `), "workflow.orq")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := definition.Blocks[1]; got.ID != "review-needed" || got.Kind != BlockKindTask || got.Color != "amber" {
+	if got := definition.Blocks[1]; got.ID != "review-needed" || got.Kind != BlockKindTask {
 		t.Fatalf("unexpected task block %+v", got)
 	}
 	if got := definition.Blocks[2]; got.ID != "skip-notify" || got.Kind != BlockKindEnd || got.EndStatus != "failure" || len(got.Outgoing) != 0 {
 		t.Fatalf("unexpected end block %+v", got)
+	}
+}
+
+func TestLoadDefinitionFromContractBuildsSetBlock(t *testing.T) {
+	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  start CreateOrderReceiver -> enrich;
+  set enrich {
+    status = "accepted";
+    copied_id = ${customer.id};
+  } -> done;
+  end ok done;
+}
+`), "workflow.orq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(definition.Blocks) != 3 {
+		t.Fatalf("expected start/set/end blocks, got %+v", definition.Blocks)
+	}
+	block := definition.Blocks[1]
+	if block.ID != "enrich" || block.Kind != BlockKindDefault || len(block.Set) != 2 {
+		t.Fatalf("unexpected set block %+v", block)
+	}
+	if block.Set[0].Path != "status" || block.Set[0].Value != "accepted" {
+		t.Fatalf("unexpected literal assignment %+v", block.Set[0])
+	}
+	if block.Set[1].Path != "copied_id" || block.Set[1].SourcePath != "customer.id" {
+		t.Fatalf("unexpected source assignment %+v", block.Set[1])
+	}
+	if got := block.Outgoing[0]; got.To != "done" {
+		t.Fatalf("unexpected set outgoing %+v", got)
 	}
 }
 
@@ -195,9 +258,9 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> route_order;
-  choose route_order color purple {
-    when total > 1000 -> manual_review note "High value order";
-    default -> auto_approve note "Straight-through processing";
+  choose route_order {
+    when total > 1000 -> manual_review;
+    default -> auto_approve;
   }
   end failure manual_review;
   end ok auto_approve;
@@ -212,10 +275,10 @@ flow CreateOrderFlow {
 			gateway = block
 		}
 	}
-	if gateway.Kind != BlockKindChoose || gateway.Gateway == nil || gateway.Gateway.Mode != GatewayModeExclusive || gateway.Color != "purple" || len(gateway.Outgoing) != 2 {
+	if gateway.Kind != BlockKindChoose || gateway.Gateway == nil || gateway.Gateway.Mode != GatewayModeExclusive || len(gateway.Outgoing) != 2 {
 		t.Fatalf("unexpected gateway %+v", gateway)
 	}
-	if gateway.Outgoing[0].Condition != "total > 1000" || gateway.Outgoing[0].Annotation != "High value order" || gateway.Outgoing[1].IsDefault != true {
+	if gateway.Outgoing[0].Condition != "total > 1000" || gateway.Outgoing[1].IsDefault != true {
 		t.Fatalf("unexpected gateway routes %+v", gateway.Outgoing)
 	}
 }
@@ -234,9 +297,9 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> finish_route
-  choose finish_route color purple {
-    when customer_id != "" -> done note "Valid customer reaches global finish"
-    default -> impossible note "Defensive token-only terminal"
+  choose finish_route {
+    when customer_id != "" -> done
+    default -> impossible
   }
   end ok done
   end failure impossible
@@ -274,16 +337,16 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> notify_all
-  fork notify_all color purple {
-    -> audit_order note "Audit trail"
-    -> send_email note "Customer notification"
+  fork notify_all {
+    -> audit_order
+    -> send_email
   }
   task audit_order -> optional_work
   task send_email -> optional_work
-  choose optional_work mode many color amber {
-    when customer_id != "" -> done note "Known customer"
-    when items != null -> skip_optional note "Has items"
-    default -> impossible note "No optional path"
+  choose optional_work mode many {
+    when customer_id != "" -> done
+    when items != null -> skip_optional
+    default -> impossible
   }
   end cancel skip_optional
   end failure impossible
@@ -295,14 +358,14 @@ flow CreateOrderFlow {
 	}
 	blocks := definition.BlockMap()
 	fork := blocks["notify-all"]
-	if fork.Kind != BlockKindFork || fork.Gateway == nil || fork.Gateway.Mode != GatewayModeParallel || fork.Color != BlockColorPurple {
+	if fork.Kind != BlockKindFork || fork.Gateway == nil || fork.Gateway.Mode != GatewayModeParallel {
 		t.Fatalf("unexpected fork gateway %+v", fork)
 	}
-	if len(fork.Outgoing) != 2 || fork.Outgoing[0].To != "audit-order" || fork.Outgoing[0].Annotation != "Audit trail" || fork.Outgoing[0].Condition != "" || fork.Outgoing[0].IsDefault {
+	if len(fork.Outgoing) != 2 || fork.Outgoing[0].To != "audit-order" || fork.Outgoing[0].Condition != "" || fork.Outgoing[0].IsDefault {
 		t.Fatalf("unexpected fork outgoing %+v", fork.Outgoing)
 	}
 	chooseMany := blocks["optional-work"]
-	if chooseMany.Kind != BlockKindChoose || chooseMany.Gateway == nil || chooseMany.Gateway.Mode != GatewayModeInclusive || chooseMany.Color != BlockColorAmber {
+	if chooseMany.Kind != BlockKindChoose || chooseMany.Gateway == nil || chooseMany.Gateway.Mode != GatewayModeInclusive {
 		t.Fatalf("unexpected choose-many gateway %+v", chooseMany)
 	}
 	if len(chooseMany.Outgoing) != 3 || chooseMany.Outgoing[0].Condition != `customer_id != ""` || chooseMany.Outgoing[0].To != "done" || !chooseMany.Outgoing[2].IsDefault || chooseMany.Outgoing[2].To != "impossible" {
@@ -324,8 +387,8 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> finish_route
-  choose finish_route color purple {
-    when customer_id != "" -> done note "Valid customer reaches global finish"
+  choose finish_route {
+    when customer_id != "" -> done
   }
   end ok done
 }
@@ -354,9 +417,9 @@ receiver CreateOrderReceiver {
 flow CreateOrderFlow {
   start CreateOrderReceiver -> price;
   task price -> reprice;
-  repeat reprice timeout 10m -> done color purple {
-    again when status == "retry" after 1m -> price note "Try again";
-    exit default -> done note "Accepted";
+  repeat reprice timeout 10m -> done {
+    again when status == "retry" after 1m -> price;
+    exit default -> done;
   }
   end ok done;
 }
@@ -370,7 +433,7 @@ flow CreateOrderFlow {
 			repeat = block
 		}
 	}
-	if repeat.Kind != BlockKindLoopGateway || repeat.Color != "purple" || repeat.Gateway == nil || repeat.Gateway.Mode != GatewayModeLoop || repeat.Duration != "10m" {
+	if repeat.Kind != BlockKindLoopGateway || repeat.Gateway == nil || repeat.Gateway.Mode != GatewayModeLoop || repeat.Duration != "10m" {
 		t.Fatalf("unexpected repeat block %+v", repeat)
 	}
 	if len(repeat.Outgoing) != 3 || repeat.Outgoing[1].LoopRole != LoopRoleRepeat || repeat.Outgoing[1].To != "price" || repeat.Outgoing[2].LoopRole != LoopRoleExit || !repeat.Outgoing[2].IsDefault {
@@ -456,14 +519,9 @@ func TestEvaluateCondition(t *testing.T) {
 	}
 }
 
-func TestDefinitionFromContractAppliesLayoutRetryErrorsAndDeprecatedTitles(t *testing.T) {
+func TestDefinitionFromContractAppliesRetryErrorsAndDeprecatedTitles(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
-
-backends {
-  orders @default;
-  risk;
-}
 
 command CreateOrder {
   id: string = 1;
@@ -476,7 +534,6 @@ receiver CreateOrderReceiver {
 
 cube ValidateOrder {
   @deprecated(reason="Use ValidateOrderV2")
-  backend = risk
   input CreateOrder;
   output CreateOrder;
 
@@ -493,26 +550,21 @@ cube ValidateOrder {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> validate;
-  call validate ValidateOrder color blue -> done;
+  call validate ValidateOrder -> done;
   end failure reject_order;
   end failure fail_order;
   end ok done;
-}
-
-layout CreateOrderFlow {
-  block start at 10,20;
-  block validate at 30,40;
 }
 `), "workflow.orq")
 	if err != nil {
 		t.Fatal(err)
 	}
 	blocks := definition.BlockMap()
-	if got := blocks["start"]; got.Title != "CreateOrderReceiver" || got.Backend != "orders" || got.Deprecated != "Use CreateOrderReceiverV2" || got.Layout == nil || got.Layout.X != 10 || got.Layout.Y != 20 {
+	if got := blocks["start"]; got.Title != "CreateOrderReceiver" || got.Deprecated != "Use CreateOrderReceiverV2" {
 		t.Fatalf("unexpected start block: %+v", got)
 	}
 	validate := blocks["validate"]
-	if validate.Title != "ValidateOrder" || validate.Backend != "risk" || validate.Deprecated != "Use ValidateOrderV2" || validate.Color != BlockColorBlue {
+	if validate.Title != "ValidateOrder" || validate.Deprecated != "Use ValidateOrderV2" {
 		t.Fatalf("unexpected validate block: %+v", validate)
 	}
 	if validate.Retry == nil || validate.Retry.MaxAttempts != 2 || validate.Retry.Backoff != "3s" {
@@ -520,9 +572,6 @@ layout CreateOrderFlow {
 	}
 	if len(validate.Errors) != 2 || validate.Errors[0].Name != "CustomerNotFound" || validate.ErrorRoutes[0].Target != "reject-order" || validate.FailTarget != "fail-order" {
 		t.Fatalf("unexpected errors/routes/fail target: %+v", validate)
-	}
-	if validate.Layout == nil || validate.Layout.X != 30 || validate.Layout.Y != 40 {
-		t.Fatalf("unexpected validate layout: %+v", validate.Layout)
 	}
 }
 
@@ -598,17 +647,12 @@ func TestDefinitionFromContractSupportsQualifiedImportedNames(t *testing.T) {
 		Structs: []orqcontract.Struct{
 			{Kind: orqcontract.StructCommand, Name: "shared.CreateOrder", Fields: []orqcontract.Field{{Name: "id", Type: orqcontract.TypeRef{Name: "string"}, Tag: 1}}},
 		},
-		Backends: orqcontract.BackendConfig{Declared: true, Entries: []orqcontract.Backend{
-			{Name: "shared-orders", Default: true},
-			{Name: "shared-approvals"},
-			{Name: "shared-risk"},
-		}},
 		Receivers: []orqcontract.Receiver{
-			{Name: "shared.CreateOrderReceiver", Accepts: "shared.CreateOrder", Backend: "shared-orders"},
-			{Name: "shared.ApproveOrderReceiver", Accepts: "shared.CreateOrder", Backend: "shared-approvals"},
+			{Name: "shared.CreateOrderReceiver", Accepts: "shared.CreateOrder"},
+			{Name: "shared.ApproveOrderReceiver", Accepts: "shared.CreateOrder"},
 		},
 		Cubes: []orqcontract.Cube{
-			{Name: "shared.ValidateOrder", Input: "shared.CreateOrder", Output: "shared.CreateOrder", Backend: "shared-risk"},
+			{Name: "shared.ValidateOrder", Input: "shared.CreateOrder", Output: "shared.CreateOrder"},
 		},
 		Flows: []orqcontract.Flow{{
 			Name:     "CreateOrderFlow",
@@ -623,13 +667,13 @@ func TestDefinitionFromContractSupportsQualifiedImportedNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocks := definition.BlockMap()
-	if got := blocks["start"]; got.Backend != "shared-orders" {
+	if got := blocks["start"]; got.Title != "shared.CreateOrderReceiver" {
 		t.Fatalf("unexpected qualified start block: %+v", got)
 	}
-	if got := blocks["validate"]; got.Topic != "shared-validate-order" || got.Title != "shared.ValidateOrder" || got.Backend != "shared-risk" {
+	if got := blocks["validate"]; got.Topic != "shared-validate-order" || got.Title != "shared.ValidateOrder" {
 		t.Fatalf("unexpected qualified cube block: %+v", got)
 	}
-	if got := blocks["approval"]; got.Topic != "shared-approve-order-receiver" || got.Title != "shared.ApproveOrderReceiver" || got.Backend != "shared-approvals" {
+	if got := blocks["approval"]; got.Topic != "shared-approve-order-receiver" || got.Title != "shared.ApproveOrderReceiver" {
 		t.Fatalf("unexpected qualified receiver block: %+v", got)
 	}
 }
@@ -741,32 +785,8 @@ func TestDefinitionHelpersCoverEmptyAndFormattingBranches(t *testing.T) {
 	}
 }
 
-func TestDefinitionFromContractRejectsLayoutForUnknownBlockAndEmptyStepName(t *testing.T) {
-	_, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
-package demo.orders.v1;
-
-command CreateOrder {
-  id: string = 1;
-}
-
-receiver CreateOrderReceiver {
-  accepts CreateOrder;
-}
-
-flow CreateOrderFlow {
-  start CreateOrderReceiver -> done;
-  end ok done;
-}
-
-layout CreateOrderFlow {
-  block missing at 0,0;
-}
-`), "workflow.orq")
-	if err == nil || !strings.Contains(err.Error(), "layout CreateOrderFlow references unknown block missing") {
-		t.Fatalf("expected unknown layout block error, got %v", err)
-	}
-
-	_, err = DefinitionFromContract(&orqcontract.Document{
+func TestDefinitionFromContractRejectsEmptyStepName(t *testing.T) {
+	_, err := DefinitionFromContract(&orqcontract.Document{
 		Syntax:    "orq/v1",
 		Package:   "demo.orders.v1",
 		Structs:   []orqcontract.Struct{{Kind: orqcontract.StructCommand, Name: "CreateOrder", Fields: []orqcontract.Field{{Name: "id", Type: orqcontract.TypeRef{Name: "string"}, Tag: 1}}}},

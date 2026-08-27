@@ -367,10 +367,6 @@ func mergeImported(doc *Document, alias string, imported *Document) {
 		for idx := range item.Fields {
 			item.Fields[idx].Type = qualifyTypeRef(alias, imported, item.Fields[idx].Type)
 		}
-		for idx := range item.Relations {
-			item.Relations[idx].Target = qualifyTypeRef(alias, imported, item.Relations[idx].Target)
-			item.Relations[idx].RemoteType = qualify(alias, item.Relations[idx].RemoteType)
-		}
 		doc.Structs = append(doc.Structs, item)
 	}
 	for _, item := range imported.Enums {
@@ -381,18 +377,12 @@ func mergeImported(doc *Document, alias string, imported *Document) {
 		item.Name = qualify(alias, item.Name)
 		item.Accepts = qualifyName(alias, imported, item.Accepts)
 		item.Returns = qualifyName(alias, imported, item.Returns)
-		if item.Backend == "" {
-			item.Backend = DefaultBackend(imported)
-		}
 		doc.Receivers = append(doc.Receivers, item)
 	}
 	for _, item := range imported.Cubes {
 		item.Name = qualify(alias, item.Name)
 		item.Input = qualifyName(alias, imported, item.Input)
 		item.Output = qualifyName(alias, imported, item.Output)
-		if item.Backend == "" {
-			item.Backend = DefaultBackend(imported)
-		}
 		doc.Cubes = append(doc.Cubes, item)
 	}
 	for _, item := range imported.Flows {

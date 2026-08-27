@@ -15,8 +15,6 @@ import (
 
 const (
 	benchmarkItemQuantity = 1
-	soakRequestCount      = 1000
-	soakWorkerCount       = 16
 )
 
 func BenchmarkCreateAndCompleteRequest(b *testing.B) {
@@ -46,68 +44,6 @@ func BenchmarkCreateAndCompleteRequest(b *testing.B) {
 	}
 }
 
-func TestWorkflowSoakCompletesRequestsWithoutIncidents(t *testing.T) {
-	if testing.Short() {
-		t.Skip("soak test is skipped in short mode")
-	}
-	ctx := context.Background()
-	service := benchmarkService(t)
-	jobs := make(chan int)
-	errs := make(chan error, soakWorkerCount)
-	var wg sync.WaitGroup
-
-	for worker := 0; worker < soakWorkerCount; worker++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for index := range jobs {
-				payload := benchmarkPayload(fmt.Sprintf("customer-%d", index))
-				request, err := service.CreateRequest(ctx, payload, fmt.Sprintf("soak-%d", index))
-				if err != nil {
-					errs <- err
-					return
-				}
-				for request.Status == RequestStatusActive {
-					if err := service.AdvanceRequest(ctx, request.RequestID); err != nil {
-						errs <- err
-						return
-					}
-					request, err = service.GetRequest(ctx, request.RequestID)
-					if err != nil {
-						errs <- err
-						return
-					}
-				}
-				if request.Status != RequestStatusCompleted || request.Incident != nil {
-					errs <- fmt.Errorf("request %s ended as %s with incident %+v", request.RequestID, request.Status, request.Incident)
-					return
-				}
-			}
-		}()
-	}
-
-	started := time.Now()
-	for index := 0; index < soakRequestCount; index++ {
-		jobs <- index
-	}
-	close(jobs)
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	summary, err := service.RuntimeSummary(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if summary.ActiveRequests != 0 || summary.IncidentRequests != 0 || summary.CompletedRequests != soakRequestCount {
-		t.Fatalf("unexpected summary: active=%d completed=%d incidents=%d", summary.ActiveRequests, summary.CompletedRequests, summary.IncidentRequests)
-	}
-	t.Logf("completed %d requests with %d workers in %s", soakRequestCount, soakWorkerCount, time.Since(started))
-}
-
 func benchmarkPayload(customerID string) map[string]any {
 	return map[string]any{"customer_id": customerID, "items": []any{map[string]any{"product_id": "product-1", "quantity": benchmarkItemQuantity}}}
 }
@@ -119,7 +55,7 @@ func edge(from, to string) FlowEdgeSpec {
 func benchmarkService(tb testing.TB) *Service {
 	tb.Helper()
 	repo := newBenchmarkRepo(tb, benchmarkDefinition())
-	return NewService(repo, noopExecutor{})
+	return NewService(repo)
 }
 
 func benchmarkDefinition() WorkflowDefinition {
@@ -134,42 +70,17 @@ func benchmarkDefinition() WorkflowDefinition {
 			},
 		}},
 		Blocks: []BlockSpec{
-			{ID: "start", Title: "Start", Kind: BlockKindStart, Color: workflow.BlockColorWhite, Outgoing: []FlowEdgeSpec{edge("start", "validate")}},
-			{ID: "validate", Title: "Validate", Kind: BlockKindService, Topic: "validate", Color: workflow.BlockColorBlue, Outgoing: []FlowEdgeSpec{edge("validate", "route")}},
-			{ID: "route", Title: "Route", Kind: BlockKindExclusiveGateway, Color: workflow.BlockColorPurple, Gateway: &GatewaySpec{Mode: workflow.GatewayModeExclusive}, Outgoing: []FlowEdgeSpec{
-				{ID: "route->review-1", From: "route", To: "review", Condition: `customer_id != ""`},
-				{ID: "route->skip-2", From: "route", To: "skip", IsDefault: true},
-			}},
-			{ID: "review", Title: "Review", Kind: BlockKindTask, Color: workflow.BlockColorAmber, Outgoing: []FlowEdgeSpec{edge("review", "done")}},
-			{ID: "skip", Title: "Skip", Kind: BlockKindKill, Color: workflow.BlockColorBlack},
-			{ID: "done", Title: "Done", Kind: BlockKindFinish, Color: workflow.BlockColorGreen},
+			{ID: "start", Title: "Start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "done")}},
+			{ID: "done", Title: "Done", Kind: BlockKindFinish},
 		},
 	}
 	return definition
 }
 
-type noopExecutor struct{}
-
-var errExecutorFailure = errString("executor failure")
-
 type errString string
 
 func (e errString) Error() string {
 	return string(e)
-}
-
-func (noopExecutor) Execute(context.Context, WorkflowSnapshot, Request, ExecutionState, BlockSpec) (map[string]any, error) {
-	return nil, nil
-}
-
-func (noopExecutor) Topics(definition WorkflowDefinition) []string {
-	topics := make([]string, 0)
-	for _, block := range definition.Blocks {
-		if block.Topic != "" {
-			topics = append(topics, block.Topic)
-		}
-	}
-	return topics
 }
 
 type benchmarkRepo struct {
@@ -356,6 +267,22 @@ func (r *benchmarkRepo) ClaimReadyExecutions(_ context.Context, owner string, li
 	return claimed, nil
 }
 
+func (r *benchmarkRepo) FindWaitingExecutions(_ context.Context, requestID, businessKey, topic string) ([]WorkflowExecution, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	found := make([]WorkflowExecution, 0, 2)
+	for _, execution := range r.executions {
+		request := r.requests[execution.RequestID]
+		if execution.Status == WorkflowExecutionStatusWaiting && execution.WaitingTopic == topic && (requestID == "" || execution.RequestID == requestID) && (businessKey == "" || request.BusinessKey == businessKey) {
+			found = append(found, execution)
+			if len(found) == 2 {
+				break
+			}
+		}
+	}
+	return found, nil
+}
+
 func (r *benchmarkRepo) ReserveServiceCall(_ context.Context, result ServiceCallResult) (ServiceCallResult, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -377,37 +304,105 @@ func (r *benchmarkRepo) CompleteServiceCall(_ context.Context, result ServiceCal
 	return nil
 }
 
-func (r *benchmarkRepo) RuntimeQueue(context.Context) (RuntimeQueueSummary, error) {
+func (r *benchmarkRepo) ActivateServiceJobs(_ context.Context, workerID string, topics []string, limit int, leaseExpiresAt, now time.Time) ([]ServiceCallResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	counts := map[WorkflowExecutionStatus]int{}
-	for _, execution := range r.executions {
-		switch execution.Status {
-		case WorkflowExecutionStatusReady, WorkflowExecutionStatusLeased, WorkflowExecutionStatusWaiting, WorkflowExecutionStatusIncident:
-			counts[execution.Status]++
+	wanted := map[string]bool{}
+	for _, topic := range topics {
+		wanted[topic] = true
+	}
+	jobs := make([]ServiceCallResult, 0, limit)
+	for id, job := range r.serviceCalls {
+		if len(jobs) == limit || !wanted[job.Topic] || (job.Status != ServiceCallStatusAvailable && !(job.Status == workflow.ServiceCallStatusLeased && job.LeaseExpiresAt != nil && job.LeaseExpiresAt.Before(now))) {
+			continue
 		}
+		job.Status = workflow.ServiceCallStatusLeased
+		job.WorkerID = workerID
+		job.LeaseToken = id + ":lease"
+		job.LeaseExpiresAt = &leaseExpiresAt
+		job.Attempt++
+		r.serviceCalls[id] = job
+		jobs = append(jobs, job)
 	}
-	summary := RuntimeQueueSummary{Statuses: make([]RuntimeQueueStatus, 0, len(counts))}
-	for status, count := range counts {
-		summary.Statuses = append(summary.Statuses, RuntimeQueueStatus{Status: status, Count: count})
-	}
-	return summary, nil
+	return jobs, nil
 }
 
-func (r *benchmarkRepo) RuntimeWorkers(context.Context) ([]RuntimeWorkerSummary, error) {
+func (r *benchmarkRepo) CompleteServiceJob(_ context.Context, jobID, leaseToken string, output map[string]any, now time.Time) (ServiceCallResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	workers := map[string]int{}
-	for _, execution := range r.executions {
-		if execution.Status == WorkflowExecutionStatusLeased && execution.LeaseOwner != "" {
-			workers[execution.LeaseOwner]++
-		}
+	job, ok := r.serviceCalls[jobID]
+	if !ok || job.Status != workflow.ServiceCallStatusLeased || job.LeaseToken != leaseToken {
+		return ServiceCallResult{}, ErrConflict
 	}
-	items := make([]RuntimeWorkerSummary, 0, len(workers))
-	for workerID, count := range workers {
-		items = append(items, RuntimeWorkerSummary{WorkerID: workerID, LeasedCount: count})
+	job.Status, job.Response, job.UpdatedAt = ServiceCallStatusCompleted, output, now
+	r.serviceCalls[jobID] = job
+	r.wakeJobExecution(job.ExecutionID, now)
+	return job, nil
+}
+
+func (r *benchmarkRepo) FailServiceJob(_ context.Context, jobID, leaseToken, failure string, now time.Time) (ServiceCallResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.serviceCalls[jobID]
+	if !ok || job.Status != workflow.ServiceCallStatusLeased || job.LeaseToken != leaseToken {
+		return ServiceCallResult{}, ErrConflict
 	}
-	return items, nil
+	job.Status, job.Error, job.UpdatedAt = ServiceCallStatusFailed, failure, now
+	r.serviceCalls[jobID] = job
+	r.wakeJobExecution(job.ExecutionID, now)
+	return job, nil
+}
+
+func (r *benchmarkRepo) ExtendServiceJob(_ context.Context, jobID, leaseToken string, leaseExpiresAt, now time.Time) (ServiceCallResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.serviceCalls[jobID]
+	if !ok || job.Status != workflow.ServiceCallStatusLeased || job.LeaseToken != leaseToken {
+		return ServiceCallResult{}, ErrConflict
+	}
+	job.LeaseExpiresAt, job.UpdatedAt = &leaseExpiresAt, now
+	r.serviceCalls[jobID] = job
+	return job, nil
+}
+
+func (r *benchmarkRepo) ReleaseServiceJob(_ context.Context, jobID, leaseToken string, now time.Time) (ServiceCallResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.serviceCalls[jobID]
+	if !ok || job.Status != workflow.ServiceCallStatusLeased || job.LeaseToken != leaseToken {
+		return ServiceCallResult{}, ErrConflict
+	}
+	job.Status, job.WorkerID, job.LeaseToken, job.LeaseExpiresAt, job.UpdatedAt = ServiceCallStatusAvailable, "", "", nil, now
+	r.serviceCalls[jobID] = job
+	return job, nil
+}
+
+func (r *benchmarkRepo) RetryServiceJob(_ context.Context, jobID string, availableAt, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job := r.serviceCalls[jobID]
+	job.Status, job.AvailableAt, job.UpdatedAt = ServiceCallStatusAvailable, availableAt, now
+	r.serviceCalls[jobID] = job
+	return nil
+}
+
+func (r *benchmarkRepo) ListServiceJobs(context.Context, int) ([]ServiceCallResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	jobs := make([]ServiceCallResult, 0, len(r.serviceCalls))
+	for _, job := range r.serviceCalls {
+		jobs = append(jobs, job)
+	}
+	return jobs, nil
+}
+
+func (r *benchmarkRepo) wakeJobExecution(executionID string, now time.Time) {
+	execution, ok := r.executions[executionID]
+	if !ok || execution.Status != WorkflowExecutionStatusWaiting {
+		return
+	}
+	execution.Status, execution.RunAt, execution.LeaseOwner, execution.LeaseExpiresAt, execution.UpdatedAt = WorkflowExecutionStatusReady, now, "", nil, now
+	r.executions[executionID] = execution
 }
 
 func (r *benchmarkRepo) syncExecutions(request Request) {
@@ -430,7 +425,9 @@ func (r *benchmarkRepo) syncExecutions(request Request) {
 			}
 		}
 	}
+	activeExecutionIDs := make(map[string]bool, len(request.ActiveExecutions))
 	for _, execution := range request.ActiveExecutions {
+		activeExecutionIDs[execution.ExecutionID] = true
 		status := WorkflowExecutionStatusReady
 		runAt := now
 		waitingTopic := execution.WaitingTopic
@@ -464,6 +461,33 @@ func (r *benchmarkRepo) syncExecutions(request Request) {
 			IdempotencyKey:     serviceCallID(request.RequestID, execution.ExecutionID, execution.BlockID),
 			CreatedAt:          createdAt,
 			UpdatedAt:          now,
+		}
+	}
+	for id, execution := range r.executions {
+		if execution.RequestID != request.RequestID || activeExecutionIDs[id] {
+			continue
+		}
+		switch execution.Status {
+		case WorkflowExecutionStatusReady, WorkflowExecutionStatusLeased, WorkflowExecutionStatusWaiting:
+			execution.Status = WorkflowExecutionStatusCancelled
+			execution.LeaseOwner = ""
+			execution.LeaseExpiresAt = nil
+			execution.UpdatedAt = now
+			r.executions[id] = execution
+		}
+	}
+	for id, job := range r.serviceCalls {
+		execution := r.executions[job.ExecutionID]
+		if execution.RequestID != request.RequestID || execution.Status != WorkflowExecutionStatusCancelled {
+			continue
+		}
+		if job.Status == ServiceCallStatusAvailable || job.Status == workflow.ServiceCallStatusLeased {
+			job.Status = workflow.ServiceCallStatusCancelled
+			job.WorkerID = ""
+			job.LeaseToken = ""
+			job.LeaseExpiresAt = nil
+			job.UpdatedAt = now
+			r.serviceCalls[id] = job
 		}
 	}
 }

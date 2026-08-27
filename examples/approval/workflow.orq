@@ -1,0 +1,35 @@
+syntax = "orq/v1"
+
+package examples.approval.v1
+
+command SubmitApplication {
+  application_id: string = 1
+  rejected: bool = 2
+}
+
+command DecideApplication {
+  approved: bool = 1
+}
+
+receiver SubmitApplicationReceiver {
+  accepts SubmitApplication
+  idempotency_key = application_id
+}
+
+receiver DecideApplicationReceiver {
+  accepts DecideApplication
+}
+
+flow ApprovalFlow {
+  start SubmitApplicationReceiver -> review;
+  wait review DecideApplicationReceiver timeout P10D -> approved;
+  end ok approved;
+  end cancel rejected;
+  end cancel expired;
+
+  scope decision {
+    block review;
+    after P10D -> expired;
+    when rejected == true -> rejected;
+  }
+}

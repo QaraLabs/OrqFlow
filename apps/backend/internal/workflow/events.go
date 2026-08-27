@@ -10,6 +10,7 @@ type EventType string
 
 const (
 	EventTypeRequestCreated             EventType = "request_created"
+	EventTypeVariablesUpdated           EventType = "variables_updated"
 	EventTypeStepActivated              EventType = "step_activated"
 	EventTypeStepCompleted              EventType = "step_completed"
 	EventTypeStepWaiting                EventType = "step_waiting"
@@ -26,7 +27,6 @@ const (
 	EventTypeRequestFailed              EventType = "request_failed"
 	EventTypeRequestCompleted           EventType = "request_completed"
 	EventTypeTokenKilled                EventType = "token_killed"
-	EventTypeRequestTeleported          EventType = "request_teleported"
 	EventTypeOperatorCancelled          EventType = "operator_cancelled"
 	EventTypeOperatorRestarted          EventType = "operator_restarted"
 	EventTypeReceiveMessageAccepted     EventType = "receive_message_accepted"
@@ -40,30 +40,27 @@ const (
 	EventTypeRaceStarted                EventType = "race_started"
 	EventTypeRaceWon                    EventType = "race_won"
 	EventTypeRaceCancelled              EventType = "race_cancelled"
-	EventTypeRollbackStarted            EventType = "rollback_started"
-	EventTypeRollbackStepCompleted      EventType = "rollback_step_completed"
+	EventTypeScopeArmed                 EventType = "scope_armed"
+	EventTypeScopeInterrupted           EventType = "scope_interrupted"
 )
 
 const (
-	EventPayloadBlockID                  = "blockId"
-	EventPayloadEdgeID                   = "edgeId"
-	EventPayloadTopic                    = "topic"
-	EventPayloadBackend                  = "backend"
-	EventPayloadError                    = "error"
-	EventPayloadTo                       = "to"
-	EventPayloadAttempt                  = "attempt"
-	EventPayloadRetryAt                  = "retryAt"
-	EventPayloadWakeUpAt                 = "wakeUpAt"
-	EventPayloadLoopRole                 = "loopRole"
-	EventPayloadEdgeIDs                  = "edgeIds"
-	EventPayloadTargets                  = "targets"
-	EventPayloadFinishBlockID            = "finishBlockId"
-	EventPayloadWorkflowCommitHash       = "workflowCommitHash"
-	EventPayloadTargetWorkflowCommitHash = "targetWorkflowCommitHash"
-	EventPayloadTargetBlockID            = "targetBlockId"
-	EventPayloadKind                     = "kind"
-	EventPayloadTaskID                   = "taskId"
-	EventPayloadArrivalID                = "arrivalId"
+	EventPayloadBlockID            = "blockId"
+	EventPayloadEdgeID             = "edgeId"
+	EventPayloadTopic              = "topic"
+	EventPayloadError              = "error"
+	EventPayloadTo                 = "to"
+	EventPayloadAttempt            = "attempt"
+	EventPayloadRetryAt            = "retryAt"
+	EventPayloadWakeUpAt           = "wakeUpAt"
+	EventPayloadLoopRole           = "loopRole"
+	EventPayloadEdgeIDs            = "edgeIds"
+	EventPayloadTargets            = "targets"
+	EventPayloadFinishBlockID      = "finishBlockId"
+	EventPayloadWorkflowCommitHash = "workflowCommitHash"
+	EventPayloadKind               = "kind"
+	EventPayloadTaskID             = "taskId"
+	EventPayloadArrivalID          = "arrivalId"
 )
 
 type EventPayloadField struct {
@@ -96,13 +93,6 @@ func PayloadEdgeIDs(edgeIDs []string) EventPayloadField {
 
 func PayloadTopic(topic string) EventPayloadField {
 	return EventPayloadField{key: EventPayloadTopic, value: topic}
-}
-
-func PayloadBackend(backend string) EventPayloadField {
-	if backend == "" {
-		backend = "default"
-	}
-	return EventPayloadField{key: EventPayloadBackend, value: backend}
 }
 
 func PayloadError(err string) EventPayloadField {
@@ -139,14 +129,6 @@ func PayloadFinishBlockID(blockID string) EventPayloadField {
 
 func PayloadWorkflowCommitHash(commitHash string) EventPayloadField {
 	return EventPayloadField{key: EventPayloadWorkflowCommitHash, value: commitHash}
-}
-
-func PayloadTargetWorkflowCommitHash(commitHash string) EventPayloadField {
-	return EventPayloadField{key: EventPayloadTargetWorkflowCommitHash, value: commitHash}
-}
-
-func PayloadTargetBlockID(blockID string) EventPayloadField {
-	return EventPayloadField{key: EventPayloadTargetBlockID, value: blockID}
 }
 
 func PayloadKind(kind string) EventPayloadField {

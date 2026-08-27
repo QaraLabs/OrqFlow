@@ -14,11 +14,11 @@ import (
 const activeSnapshotID = `-- name: ActiveSnapshotID :one
 SELECT active_snapshot_id
 FROM workflow_runtime
-WHERE name = 'default'
+WHERE name = $1
 `
 
-func (q *Queries) ActiveSnapshotID(ctx context.Context) (pgtype.Text, error) {
-	row := q.db.QueryRow(ctx, activeSnapshotID)
+func (q *Queries) ActiveSnapshotID(ctx context.Context, runtimeName string) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, activeSnapshotID, runtimeName)
 	var active_snapshot_id pgtype.Text
 	err := row.Scan(&active_snapshot_id)
 	return active_snapshot_id, err
@@ -293,11 +293,11 @@ func (q *Queries) ListWorkflowDeployments(ctx context.Context, limitCount int32)
 const runtimeStatus = `-- name: RuntimeStatus :one
 SELECT status
 FROM workflow_runtime
-WHERE name = 'default'
+WHERE name = $1
 `
 
-func (q *Queries) RuntimeStatus(ctx context.Context) ([]byte, error) {
-	row := q.db.QueryRow(ctx, runtimeStatus)
+func (q *Queries) RuntimeStatus(ctx context.Context, runtimeName string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, runtimeStatus, runtimeName)
 	var status []byte
 	err := row.Scan(&status)
 	return status, err
@@ -310,10 +310,10 @@ INSERT INTO workflow_runtime (
   active_commit_hash,
   status
 ) VALUES (
-  'default',
   $1,
   $2,
-  $3::jsonb
+  $3,
+  $4::jsonb
 )
 ON CONFLICT (name) DO UPDATE
 SET active_snapshot_id = EXCLUDED.active_snapshot_id,
@@ -322,12 +322,18 @@ SET active_snapshot_id = EXCLUDED.active_snapshot_id,
 `
 
 type UpsertWorkflowRuntimeParams struct {
+	RuntimeName      string      `json:"runtime_name"`
 	ActiveSnapshotID pgtype.Text `json:"active_snapshot_id"`
 	ActiveCommitHash pgtype.Text `json:"active_commit_hash"`
 	Status           []byte      `json:"status"`
 }
 
 func (q *Queries) UpsertWorkflowRuntime(ctx context.Context, arg UpsertWorkflowRuntimeParams) error {
-	_, err := q.db.Exec(ctx, upsertWorkflowRuntime, arg.ActiveSnapshotID, arg.ActiveCommitHash, arg.Status)
+	_, err := q.db.Exec(ctx, upsertWorkflowRuntime,
+		arg.RuntimeName,
+		arg.ActiveSnapshotID,
+		arg.ActiveCommitHash,
+		arg.Status,
+	)
 	return err
 }

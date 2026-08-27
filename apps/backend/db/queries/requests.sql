@@ -1,5 +1,6 @@
 -- name: ListRequests :many
 SELECT request_id,
+       business_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -20,6 +21,7 @@ LIMIT sqlc.arg(limit_rows);
 
 -- name: ListActiveRequests :many
 SELECT request_id,
+       business_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -35,14 +37,14 @@ SELECT request_id,
        created_at,
        updated_at
 FROM requests
-WHERE status NOT IN ('completed', 'failed', 'cancelled')
+WHERE NOT (status = ANY(sqlc.arg(terminal_statuses)::text[]))
 ORDER BY updated_at DESC
 LIMIT sqlc.arg(limit_rows);
 
 -- name: RequestStatusCounts :one
-SELECT COUNT(*) FILTER (WHERE status = 'active')::integer AS active,
-       COUNT(*) FILTER (WHERE status IN ('completed', 'failed', 'cancelled'))::integer AS completed,
-       COUNT(*) FILTER (WHERE status = 'incident_restartable')::integer AS incident
+SELECT COUNT(*) FILTER (WHERE status = sqlc.arg(active_status))::integer AS active,
+       COUNT(*) FILTER (WHERE status = ANY(sqlc.arg(terminal_statuses)::text[]))::integer AS completed,
+       COUNT(*) FILTER (WHERE status = sqlc.arg(incident_status))::integer AS incident
 FROM requests;
 
 -- name: RequestWorkflowCommitSummaries :many
@@ -50,9 +52,9 @@ SELECT workflow_commit_hash,
        COALESCE(MAX(NULLIF(workflow_short_commit_hash, '')), '')::text AS workflow_short_commit_hash,
        COALESCE(MAX(NULLIF(workflow_source_ref, '')), '')::text AS workflow_source_ref,
        MAX(updated_at)::timestamptz AS latest_request_at,
-       COUNT(*) FILTER (WHERE status NOT IN ('completed', 'failed', 'cancelled'))::integer AS active_requests,
-       COUNT(*) FILTER (WHERE status IN ('completed', 'failed', 'cancelled'))::integer AS completed_requests,
-       COUNT(*) FILTER (WHERE status LIKE 'incident%' OR incident IS NOT NULL)::integer AS incident_requests,
+       COUNT(*) FILTER (WHERE NOT (status = ANY(sqlc.arg(terminal_statuses)::text[])))::integer AS active_requests,
+       COUNT(*) FILTER (WHERE status = ANY(sqlc.arg(terminal_statuses)::text[]))::integer AS completed_requests,
+       COUNT(*) FILTER (WHERE status = sqlc.arg(incident_status) OR incident IS NOT NULL)::integer AS incident_requests,
        COUNT(*)::integer AS total_requests
 FROM requests
 GROUP BY workflow_commit_hash
@@ -60,6 +62,7 @@ ORDER BY MAX(updated_at) DESC;
 
 -- name: SearchRequests :many
 SELECT request_id,
+       business_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -75,16 +78,17 @@ SELECT request_id,
        created_at,
        updated_at
 FROM requests
-WHERE (sqlc.arg(workflow_commit_hash)::text = '' OR sqlc.arg(workflow_commit_hash)::text = 'all' OR workflow_commit_hash = sqlc.arg(workflow_commit_hash)::text)
+WHERE (sqlc.arg(workflow_commit_hash)::text = '' OR sqlc.arg(workflow_commit_hash)::text = sqlc.arg(all_filter)::text OR workflow_commit_hash = sqlc.arg(workflow_commit_hash)::text)
   AND (
-    sqlc.arg(tab)::text NOT IN ('active', 'incidents', 'history')
-    OR (sqlc.arg(tab)::text = 'active' AND status NOT IN ('completed', 'failed', 'cancelled'))
-    OR (sqlc.arg(tab)::text = 'incidents' AND (status LIKE 'incident%' OR incident IS NOT NULL))
-    OR (sqlc.arg(tab)::text = 'history' AND status IN ('completed', 'failed', 'cancelled'))
+    sqlc.arg(tab)::text NOT IN (sqlc.arg(active_tab)::text, sqlc.arg(incidents_tab)::text, sqlc.arg(history_tab)::text)
+    OR (sqlc.arg(tab)::text = sqlc.arg(active_tab)::text AND NOT (requests.status = ANY(sqlc.arg(terminal_statuses)::text[])))
+    OR (sqlc.arg(tab)::text = sqlc.arg(incidents_tab)::text AND (requests.status = sqlc.arg(incident_status) OR incident IS NOT NULL))
+    OR (sqlc.arg(tab)::text = sqlc.arg(history_tab)::text AND requests.status = ANY(sqlc.arg(terminal_statuses)::text[]))
   )
   AND (
     sqlc.arg(request_search)::text = ''
     OR lower(request_id) LIKE '%' || sqlc.arg(request_search)::text || '%'
+    OR lower(business_key) LIKE '%' || sqlc.arg(request_search)::text || '%'
     OR lower(status) LIKE '%' || sqlc.arg(request_search)::text || '%'
     OR lower(context::text) LIKE '%' || sqlc.arg(request_search)::text || '%'
   )
@@ -111,16 +115,17 @@ OFFSET sqlc.arg(offset_rows);
 -- name: CountSearchRequests :one
 SELECT COUNT(*)::integer
 FROM requests
-WHERE (sqlc.arg(workflow_commit_hash)::text = '' OR sqlc.arg(workflow_commit_hash)::text = 'all' OR workflow_commit_hash = sqlc.arg(workflow_commit_hash)::text)
+WHERE (sqlc.arg(workflow_commit_hash)::text = '' OR sqlc.arg(workflow_commit_hash)::text = sqlc.arg(all_filter)::text OR workflow_commit_hash = sqlc.arg(workflow_commit_hash)::text)
   AND (
-    sqlc.arg(tab)::text NOT IN ('active', 'incidents', 'history')
-    OR (sqlc.arg(tab)::text = 'active' AND status NOT IN ('completed', 'failed', 'cancelled'))
-    OR (sqlc.arg(tab)::text = 'incidents' AND (status LIKE 'incident%' OR incident IS NOT NULL))
-    OR (sqlc.arg(tab)::text = 'history' AND status IN ('completed', 'failed', 'cancelled'))
+    sqlc.arg(tab)::text NOT IN (sqlc.arg(active_tab)::text, sqlc.arg(incidents_tab)::text, sqlc.arg(history_tab)::text)
+    OR (sqlc.arg(tab)::text = sqlc.arg(active_tab)::text AND NOT (requests.status = ANY(sqlc.arg(terminal_statuses)::text[])))
+    OR (sqlc.arg(tab)::text = sqlc.arg(incidents_tab)::text AND (requests.status = sqlc.arg(incident_status) OR incident IS NOT NULL))
+    OR (sqlc.arg(tab)::text = sqlc.arg(history_tab)::text AND requests.status = ANY(sqlc.arg(terminal_statuses)::text[]))
   )
   AND (
     sqlc.arg(request_search)::text = ''
     OR lower(request_id) LIKE '%' || sqlc.arg(request_search)::text || '%'
+    OR lower(business_key) LIKE '%' || sqlc.arg(request_search)::text || '%'
     OR lower(status) LIKE '%' || sqlc.arg(request_search)::text || '%'
     OR lower(context::text) LIKE '%' || sqlc.arg(request_search)::text || '%'
   )
@@ -143,6 +148,7 @@ WHERE (sqlc.arg(workflow_commit_hash)::text = '' OR sqlc.arg(workflow_commit_has
 
 -- name: GetRequest :one
 SELECT request_id,
+       business_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -163,6 +169,7 @@ WHERE request_id = sqlc.arg(request_id);
 -- name: CreateRequest :exec
 INSERT INTO requests (
   request_id,
+  business_key,
   workflow_name,
   workflow_snapshot_id,
   workflow_commit_hash,
@@ -179,6 +186,7 @@ INSERT INTO requests (
   updated_at
 ) VALUES (
   sqlc.arg(request_id),
+  sqlc.arg(business_key),
   sqlc.arg(workflow_name),
   sqlc.arg(workflow_snapshot_id),
   sqlc.arg(workflow_commit_hash),
@@ -198,6 +206,7 @@ INSERT INTO requests (
 -- name: UpdateRequest :execrows
 UPDATE requests
 SET workflow_name = sqlc.arg(workflow_name),
+    business_key = sqlc.arg(business_key),
     workflow_snapshot_id = sqlc.arg(workflow_snapshot_id),
     workflow_commit_hash = sqlc.arg(workflow_commit_hash),
     workflow_short_commit_hash = sqlc.arg(workflow_short_commit_hash),

@@ -7,6 +7,7 @@ import type { OperatorView } from "./request-sidebar";
 
 import { CreateRequestPanel } from "./create-request-panel";
 import { FlowPanel } from "./flow-panel";
+import { JobsPanel } from "./jobs-panel";
 import { Empty } from "./operator-components";
 import { OperatorDialog } from "./operator-dialog";
 import {
@@ -15,7 +16,6 @@ import {
 } from "./request-details-panel";
 import { RequestSidebar } from "./request-sidebar";
 import { RuntimeHeader } from "./runtime-header";
-import { LogsPanel, TopicsPanel } from "./runtime-panels";
 import { SyncErrorToast } from "./sync-error-toast";
 import { useOperatorRuntime } from "./use-operator-runtime";
 import { useRequestSelection } from "./use-request-selection";
@@ -102,16 +102,10 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
                 }}
               />
             ) : (
-              <div className="grid gap-3 xl:grid-cols-[minmax(0,0.85fr)_minmax(32rem,1.15fr)]">
-                <TopicsPanel
-                  runtime={operator.runtime.data}
-                  counts={operator.counts}
-                />
-                <LogsPanel
-                  runtime={operator.runtime.data}
-                  events={operator.runtime.data?.recentEvents ?? []}
-                />
-              </div>
+              <JobsPanel
+                jobs={operator.jobs.data ?? []}
+                isLoading={operator.jobs.isLoading}
+              />
             )}
           </div>
         </main>
@@ -177,5 +171,5 @@ export function ConsolePage(props: { view?: OperatorView } = {}) {
 }
 
 export function RuntimePage() {
-  return <ConsolePage view="runtime" />;
+  return <ConsolePage view="jobs" />;
 }

@@ -8,13 +8,16 @@ import (
 	"strings"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
-	"github.com/samber/lo"
 )
 
 const (
-	DefaultPage     = 1
-	DefaultPageSize = 30
-	MaxPageSize     = 100
+	DefaultPage        = 1
+	DefaultPageSize    = 30
+	MaxPageSize        = 100
+	SearchAll          = "all"
+	SearchTabActive    = "active"
+	SearchTabIncidents = "incidents"
+	SearchTabHistory   = "history"
 )
 
 type SearchInput struct {
@@ -42,9 +45,12 @@ func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
 
 	requestSearch := strings.TrimSpace(strings.ToLower(input.RequestSearch))
 	executionSearch := strings.TrimSpace(strings.ToLower(input.ExecutionSearch))
-	filtered := lo.Filter(items, func(item workflow.Request, _ int) bool {
-		return MatchesCommit(item, input.WorkflowCommitHash) && MatchesTab(item, input.Tab) && MatchesSearch(item, requestSearch, executionSearch)
-	})
+	filtered := make([]workflow.Request, 0, len(items))
+	for _, item := range items {
+		if MatchesCommit(item, input.WorkflowCommitHash) && MatchesTab(item, input.Tab) && MatchesSearch(item, requestSearch, executionSearch) {
+			filtered = append(filtered, item)
+		}
+	}
 	sort.SliceStable(filtered, func(i, j int) bool {
 		return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
 	})
@@ -62,18 +68,18 @@ func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
 
 func MatchesCommit(request workflow.Request, commitHash string) bool {
 	commitHash = strings.TrimSpace(commitHash)
-	return commitHash == "" || commitHash == "all" || request.WorkflowCommitHash == commitHash
+	return commitHash == "" || commitHash == SearchAll || request.WorkflowCommitHash == commitHash
 }
 
 func MatchesTab(request workflow.Request, tab string) bool {
 	switch tab {
-	case "active":
+	case SearchTabActive:
 		return !IsTerminal(request)
-	case "incidents":
+	case SearchTabIncidents:
 		return request.Incident != nil || strings.HasPrefix(string(request.Status), "incident")
-	case "history":
+	case SearchTabHistory:
 		return IsTerminal(request)
-	case "all", "":
+	case SearchAll, "":
 		return true
 	default:
 		return true
@@ -104,9 +110,11 @@ func CurrentStep(request workflow.Request) string {
 		return request.Incident.BlockID
 	}
 	if len(request.ActiveExecutions) > 0 {
-		return strings.Join(lo.Map(request.ActiveExecutions, func(execution workflow.ExecutionState, _ int) string {
-			return execution.BlockID
-		}), ", ")
+		blockIDs := make([]string, len(request.ActiveExecutions))
+		for i, execution := range request.ActiveExecutions {
+			blockIDs[i] = execution.BlockID
+		}
+		return strings.Join(blockIDs, ", ")
 	}
 	for _, block := range request.Blocks {
 		if block.Status == workflow.BlockRuntimeStatusActive || block.Status == workflow.BlockRuntimeStatusWaiting {

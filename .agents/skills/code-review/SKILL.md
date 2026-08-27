@@ -49,9 +49,9 @@ Rules:
 For this repository, pay special attention to:
 
 - `Taskfile.yml` command behavior and whether commands mutate ignored local state unexpectedly.
-- `.orq` parser, validation, generator, LSP, grammar, docs, and modeler staying aligned.
+- `.orq` parser, validation, generator, LSP, grammar, and docs staying aligned.
 - Runtime request pinning by workflow snapshot/commit hash.
 - Service task HTTP execution and reserved `_orqflow` metadata not leaking into user mutations.
-- Operator/modeler UI readability and edge/text overlap.
+- Operator UI readability and runtime graph edge/text overlap.
 - Generated files being updated when parser/generator/schema inputs change.
-- Fast tests staying DB-free and e2e tests staying behind `task test:e2e`.
+- Fast tests staying DB-free and DB-backed e2e tests staying behind the documented tagged command.

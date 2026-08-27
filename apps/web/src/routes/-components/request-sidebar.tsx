@@ -31,7 +31,7 @@ import {
   formatWorkflowCommitOption,
 } from "./operator-state";
 
-export type OperatorView = "instances" | "runtime";
+export type OperatorView = "instances" | "jobs";
 
 export function RequestSidebar(props: {
   runtime?: RuntimeSummary;
@@ -106,13 +106,10 @@ export function RequestSidebar(props: {
               <SidebarMenuBadge>{props.counts.active}</SidebarMenuBadge>
             </SidebarMenuItem>
             <SidebarMenuItem>
-              <SidebarMenuButton
-                asChild
-                isActive={props.activeView === "runtime"}
-              >
+              <SidebarMenuButton asChild isActive={props.activeView === "jobs"}>
                 <Link to="/runtime">
                   <History />
-                  <span>Runtime</span>
+                  <span>Jobs</span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>

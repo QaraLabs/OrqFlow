@@ -10,6 +10,7 @@ import (
 
 type Request struct {
 	RequestID               string           `json:"request_id"`
+	BusinessKey             string           `json:"business_key"`
 	WorkflowName            string           `json:"workflow_name"`
 	WorkflowSnapshotID      string           `json:"workflow_snapshot_id"`
 	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
@@ -42,9 +43,16 @@ type ServiceCallResult struct {
 	RequestID      string             `json:"request_id"`
 	ExecutionID    string             `json:"execution_id"`
 	BlockID        string             `json:"block_id"`
+	Topic          string             `json:"topic"`
+	Input          []byte             `json:"input"`
 	Status         string             `json:"status"`
 	Response       []byte             `json:"response"`
 	Error          pgtype.Text        `json:"error"`
+	WorkerID       pgtype.Text        `json:"worker_id"`
+	LeaseToken     pgtype.Text        `json:"lease_token"`
+	LeaseExpiresAt pgtype.Timestamptz `json:"lease_expires_at"`
+	Attempt        int32              `json:"attempt"`
+	AvailableAt    pgtype.Timestamptz `json:"available_at"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }

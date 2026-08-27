@@ -5,7 +5,6 @@ package database
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -205,8 +204,12 @@ func TestPostgresStorePersistsWorkflowRequestsEventsAndRuntimeStatus(t *testing.
 	}
 	changedSnapshot := sameCommitSnapshot
 	changedSnapshot.SourceRef = "rewritten.orq"
-	if err := store.PublishSnapshot(ctx, changedSnapshot, status); !errors.Is(err, workflow.ErrConflict) {
-		t.Fatalf("expected snapshot overwrite to conflict, got %v", err)
+	if err := store.PublishSnapshot(ctx, changedSnapshot, status); err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := store.WorkflowSnapshot(ctx, sameCommitSnapshot.SnapshotID)
+	if err != nil || unchanged.SourceRef != "other.orq" {
+		t.Fatalf("content-addressed snapshot must stay immutable: snapshot=%+v err=%v", unchanged, err)
 	}
 	deployments, err := store.ListDeployments(ctx, 10)
 	if err != nil {
@@ -286,13 +289,14 @@ WHERE schemaname = current_schema()
 
 	for _, name := range []string{
 		"idx_requests_updated_at",
-		"idx_requests_active_updated_at",
+		"idx_requests_status_updated_at",
 		"idx_request_events_request_id_occurred_at",
 		"idx_request_events_occurred_at",
-		"idx_workflow_executions_ready",
-		"idx_workflow_executions_expired_leases",
+		"idx_workflow_executions_status_run_at",
+		"idx_workflow_executions_status_lease_expiry",
 		"idx_workflow_executions_request",
-		"idx_workflow_executions_waiting_topic",
+		"idx_workflow_executions_status_waiting_topic",
+		"idx_service_jobs_activation",
 		"idx_workflow_snapshots_commit_hash",
 		"idx_workflow_snapshots_source_graph_hash_revision",
 	} {
@@ -301,7 +305,6 @@ WHERE schemaname = current_schema()
 		}
 	}
 	for _, name := range []string{
-		"idx_requests_status_updated_at",
 		"idx_requests_workflow_snapshot_id",
 		"idx_requests_workflow_commit_hash",
 		"idx_workflow_deployments_created_at",
@@ -312,10 +315,9 @@ WHERE schemaname = current_schema()
 	}
 }
 
-func TestPostgresStoreRejectsChangedAppliedMigration(t *testing.T) {
+func TestPostgresStoreMigrationIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	cfg := postgresTestConfig(t)
-	cfg.ProjectRoot = copyMigrationsToTempProject(t)
 
 	store, err := Open(ctx, cfg)
 	if err != nil {
@@ -325,19 +327,15 @@ func TestPostgresStoreRejectsChangedAppliedMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	path := filepath.Join(cfg.ProjectRoot, "apps", "backend", "db", "migrations", "001_init.sql")
-	raw, err := os.ReadFile(path)
+	store, err = Open(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, append(raw, []byte("\n-- changed after apply\n")...), 0o644); err != nil {
+	if err := store.BootstrapEmpty(ctx, workflow.RuntimeStatus{}); err != nil {
 		t.Fatal(err)
 	}
-	if store, err = Open(ctx, cfg); err == nil {
-		_ = store.Close()
-		t.Fatal("expected changed applied migration to fail startup")
-	} else if !strings.Contains(err.Error(), "checksum mismatch") {
-		t.Fatalf("expected checksum mismatch, got %v", err)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -369,49 +367,49 @@ INSERT INTO workflow_executions (
   created_at,
   updated_at
 )
-SELECT 'completed-' || g, 'request-' || g, 'snapshot-1', 'done', 'completed', now(), NULL::text, NULL::text, NULL::timestamptz, 0, 'completed-' || g, now(), now()
+SELECT 'completed-' || g, 'request-' || g, 'snapshot-1', 'done', $1, now(), NULL::text, NULL::text, NULL::timestamptz, 0, 'completed-' || g, now(), now()
 FROM generate_series(1, 3000) AS g
 UNION ALL
-SELECT 'ready-' || g, 'ready-request-' || g, 'snapshot-1', 'start', 'ready', now() - interval '1 second', NULL::text, NULL::text, NULL::timestamptz, 0, 'ready-' || g, now() - interval '1 second', now()
+SELECT 'ready-' || g, 'ready-request-' || g, 'snapshot-1', 'start', $2, now() - interval '1 second', NULL::text, NULL::text, NULL::timestamptz, 0, 'ready-' || g, now() - interval '1 second', now()
 FROM generate_series(1, 100) AS g
 UNION ALL
-SELECT 'leased-' || g, 'leased-request-' || g, 'snapshot-1', 'start', 'leased', now() - interval '1 second', NULL::text, 'worker-old', now() - interval '1 second', 1, 'leased-' || g, now() - interval '1 second', now()
+SELECT 'leased-' || g, 'leased-request-' || g, 'snapshot-1', 'start', $3, now() - interval '1 second', NULL::text, 'worker-old', now() - interval '1 second', 1, 'leased-' || g, now() - interval '1 second', now()
 FROM generate_series(1, 100) AS g
 UNION ALL
-SELECT 'waiting-' || g, 'waiting-request-' || g, 'snapshot-1', 'approval', 'waiting', now(), 'approval-received', NULL::text, NULL::timestamptz, 0, 'waiting-' || g, now(), now()
+SELECT 'waiting-' || g, 'waiting-request-' || g, 'snapshot-1', 'approval', $4, now(), 'approval-received', NULL::text, NULL::timestamptz, 0, 'waiting-' || g, now(), now()
 FROM generate_series(1, 100) AS g
-`); err != nil {
+`, workflow.WorkflowExecutionStatusCompleted, workflow.WorkflowExecutionStatusReady, workflow.WorkflowExecutionStatusLeased, workflow.WorkflowExecutionStatusWaiting); err != nil {
 		t.Fatal(err)
 	}
 
-	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_ready", `
+	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_status_run_at", `
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT execution_id
 FROM workflow_executions
-WHERE status = 'ready'
+WHERE status = $1
   AND run_at <= now()
 ORDER BY run_at, created_at
 LIMIT 10
 FOR UPDATE SKIP LOCKED
-`)
-	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_expired_leases", `
+`, workflow.WorkflowExecutionStatusReady)
+	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_status_lease_expiry", `
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT execution_id
 FROM workflow_executions
-WHERE status = 'leased'
+WHERE status = $1
   AND lease_expires_at < now()
 LIMIT 10
 FOR UPDATE SKIP LOCKED
-`)
-	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_waiting_topic", `
+`, workflow.WorkflowExecutionStatusLeased)
+	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_status_waiting_topic", `
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT execution_id
 FROM workflow_executions
-WHERE status = 'waiting'
-  AND waiting_topic = 'approval-received'
+WHERE status = $1
+  AND waiting_topic = $2
 ORDER BY updated_at
 LIMIT 10
-`)
+`, workflow.WorkflowExecutionStatusWaiting, "approval-received")
 	assertExplainUsesIndex(t, ctx, store, "idx_workflow_executions_request", `
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT execution_id
@@ -421,9 +419,9 @@ ORDER BY created_at
 `)
 }
 
-func assertExplainUsesIndex(t *testing.T, ctx context.Context, store *Store, indexName, query string) {
+func assertExplainUsesIndex(t *testing.T, ctx context.Context, store *Store, indexName, query string, args ...any) {
 	t.Helper()
-	rows, err := store.pool.Query(ctx, query)
+	rows, err := store.pool.Query(ctx, query, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,34 +500,6 @@ func storeTestSnapshot(commitHash string, revision int) workflow.WorkflowSnapsho
 		PublishedAt:           now,
 		LastContractUpdatedAt: now,
 	}
-}
-
-func copyMigrationsToTempProject(t *testing.T) string {
-	t.Helper()
-	root := repoRoot(t)
-	dir := t.TempDir()
-	sourceDir := filepath.Join(root, "apps", "backend", "db", "migrations")
-	targetDir := filepath.Join(dir, "apps", "backend", "db", "migrations")
-	if err := os.MkdirAll(targetDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(sourceDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(sourceDir, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(targetDir, entry.Name()), raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return dir
 }
 
 func repoRoot(t *testing.T) string {

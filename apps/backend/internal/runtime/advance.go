@@ -81,13 +81,20 @@ func (s *Service) advanceRequest(ctx context.Context, requestID, onlyExecutionID
 		events:  &events,
 		now:     now,
 	}
-	changed := false
+	changed := step.reconcileScopes()
 	for idx, execution := range request.ActiveExecutions {
+		if request.Status != RequestStatusActive {
+			break
+		}
+		if execution.ScopeInterruptID != "" {
+			continue
+		}
 		if onlyExecutionID != "" && execution.ExecutionID != onlyExecutionID {
 			continue
 		}
 		block := blocks[execution.BlockID]
-		if execution.Status != ExecutionStatusActive && !isDueWaitingExecution(execution, block, now) {
+		serviceJobReady := onlyExecutionID != "" && execution.Status == ExecutionStatusWaiting && block.Kind == BlockKindService
+		if execution.Status != ExecutionStatusActive && !isDueWaitingExecution(execution, block, now) && !serviceJobReady {
 			continue
 		}
 		changed = true
@@ -105,6 +112,9 @@ func (s *Service) advanceRequest(ctx context.Context, requestID, onlyExecutionID
 		if request.Status != RequestStatusActive {
 			break
 		}
+	}
+	if request.Status == RequestStatusActive && step.reconcileScopes() {
+		changed = true
 	}
 	if !changed {
 		return nil
@@ -134,7 +144,7 @@ func isDueWaitingExecution(execution ExecutionState, block BlockSpec, now time.T
 	if execution.Status != ExecutionStatusWaiting || execution.WakeUpAt == nil {
 		return false
 	}
-	if block.Kind != BlockKindTimer && block.Kind != BlockKindService && block.Kind != BlockKindTask {
+	if block.Kind != BlockKindTimer && block.Kind != BlockKindService && block.Kind != BlockKindTask && block.Kind != BlockKindReceive {
 		return execution.DelayedTarget != "" || block.Kind == BlockKindRace
 	}
 	return !now.Before(*execution.WakeUpAt)

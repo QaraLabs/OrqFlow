@@ -9,11 +9,6 @@ const compatibilityBaseline = `syntax = "orq/v1";
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
 
-backends {
-  orders = order, legacy_order @default;
-  pricing;
-}
-
 type UUID = uuid;
 
 entity Order {
@@ -41,25 +36,21 @@ enum OrderStatus {
 }
 
 receiver CreateOrderReceiver {
-  backend = orders;
   accepts CreateOrder;
   returns OrderCreated;
 }
 
 cube ValidateOrder {
-  backend = orders;
   input CreateOrder;
   output CreateOrder;
 }
 
 cube PriceOrder {
-  backend = pricing;
   input CreateOrder;
   output Order;
 }
 
 task ReviewOrder {
-  backend = orders;
   input CreateOrder;
   output Order;
 }
@@ -130,43 +121,6 @@ func TestCheckCompatibilityRejectsBreakingChanges(t *testing.T) {
 				doc.Options["go_package"] = "github.com/acme/demo/v2;demov2"
 			},
 			message: "go_package changed",
-		},
-		{
-			name: "backends block removed",
-			mutate: func(doc *Document) {
-				doc.Backends = BackendConfig{}
-			},
-			message: "backends block was removed",
-		},
-		{
-			name: "backend removed",
-			mutate: func(doc *Document) {
-				doc.Backends.Entries = doc.Backends.Entries[:1]
-			},
-			message: "backend pricing was removed or renamed",
-		},
-		{
-			name: "source alias removed",
-			mutate: func(doc *Document) {
-				doc.Backends.Entries[0].Sources = doc.Backends.Entries[0].Sources[:1]
-			},
-			message: "backend orders source alias legacy_order was removed",
-		},
-		{
-			name: "source alias remapped",
-			mutate: func(doc *Document) {
-				doc.Backends.Entries[0].Sources = []string{"order"}
-				doc.Backends.Entries[1].Sources = append(doc.Backends.Entries[1].Sources, "legacy_order")
-			},
-			message: "backend source alias legacy_order remapped from orders to pricing",
-		},
-		{
-			name: "default backend changed",
-			mutate: func(doc *Document) {
-				doc.Backends.Entries[0].Default = false
-				doc.Backends.Entries[1].Default = true
-			},
-			message: "default backend changed from orders to pricing",
 		},
 		{
 			name: "alias removed",
@@ -267,13 +221,6 @@ func TestCheckCompatibilityRejectsBreakingChanges(t *testing.T) {
 			message: "receiver CreateOrderReceiver returns changed",
 		},
 		{
-			name: "receiver backend changed",
-			mutate: func(doc *Document) {
-				doc.Receivers[0].Backend = "pricing"
-			},
-			message: "receiver CreateOrderReceiver backend changed from orders to pricing",
-		},
-		{
 			name: "cube removed",
 			mutate: func(doc *Document) {
 				doc.Cubes = doc.Cubes[1:]
@@ -295,13 +242,6 @@ func TestCheckCompatibilityRejectsBreakingChanges(t *testing.T) {
 			message: "cube ValidateOrder output changed",
 		},
 		{
-			name: "cube backend changed",
-			mutate: func(doc *Document) {
-				doc.Cubes[0].Backend = "pricing"
-			},
-			message: "cube ValidateOrder backend changed from orders to pricing",
-		},
-		{
 			name: "task removed",
 			mutate: func(doc *Document) {
 				doc.Tasks = nil
@@ -321,13 +261,6 @@ func TestCheckCompatibilityRejectsBreakingChanges(t *testing.T) {
 				doc.Tasks[0].Output = "OrderCreated"
 			},
 			message: "task ReviewOrder output changed",
-		},
-		{
-			name: "task backend changed",
-			mutate: func(doc *Document) {
-				doc.Tasks[0].Backend = "pricing"
-			},
-			message: "task ReviewOrder backend changed from orders to pricing",
 		},
 		{
 			name: "flow removed",

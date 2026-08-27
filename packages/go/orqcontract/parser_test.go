@@ -3,7 +3,6 @@ package orqcontract
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -13,17 +12,11 @@ func TestParseContract(t *testing.T) {
 package demo.orders.v1;
 option go_package = "github.com/acme/demo;demov1";
 
-backends {
-  orders = order, legacy_order @default;
-  risk;
-}
-
 type UUID = uuid;
 
 entity Order {
   id: UUID = 1;
   customer_id: UUID = 2;
-  relation customer: Customer by customer_id -> Customer.id;
 }
 
 entity Customer {
@@ -39,7 +32,6 @@ event OrderCreated {
 }
 
 receiver CreateOrderReceiver {
-  backend = orders;
   accepts CreateOrder;
   returns OrderCreated;
   emits OrderCreated;
@@ -51,7 +43,6 @@ receiver ApproveOrderReceiver {
 }
 
 cube ValidateOrder {
-  backend = risk;
   input CreateOrder;
   output CreateOrder;
 }
@@ -85,14 +76,48 @@ flow CreateOrderFlow {
 	if got := doc.Flows[0].Steps[2]; got.Kind != FlowStepKindWait || got.Receiver != "ApproveOrderReceiver" {
 		t.Fatalf("unexpected wait step %#v", got)
 	}
-	if got := doc.Structs[0].Relations[0].RemoteType; got != "Customer" {
-		t.Fatalf("unexpected remote type %q", got)
+}
+
+func TestParseAndFormatInterruptibleScope(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo;
+
+command Input {
+  cancelled: bool = 1;
+}
+
+receiver Start {
+  accepts Input;
+}
+
+flow Demo {
+  start Start -> review;
+  task review -> done;
+  end cancel cancelled;
+  end ok done;
+  scope approval {
+    block review;
+    after PT1H -> cancelled;
+    when cancelled == true -> cancelled;
+  }
+}
+`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if doc.Receivers[0].Backend != "orders" || doc.Cubes[0].Backend != "risk" {
-		t.Fatalf("unexpected backend metadata: receivers=%+v cubes=%+v", doc.Receivers, doc.Cubes)
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
 	}
-	if !doc.Backends.Declared || len(doc.Backends.Entries) != 2 || !slices.Equal(doc.Backends.Entries[0].Sources, []string{"order", "legacy_order"}) || !doc.Backends.Entries[0].Default {
-		t.Fatalf("unexpected backends: %+v", doc.Backends)
+	scope := doc.Flows[0].Scopes[0]
+	if scope.Name != "approval" || len(scope.Blocks) != 1 || len(scope.Interrupts) != 2 || scope.Interrupts[0].Delay != "PT1H" || scope.Interrupts[1].Condition != "cancelled == true" {
+		t.Fatalf("unexpected scope: %+v", scope)
+	}
+	formatted, err := FormatDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(formatted), "scope approval {\n    block review;\n    after PT1H -> cancelled;\n    when cancelled == true -> cancelled;\n  }") {
+		t.Fatalf("scope was not formatted:\n%s", formatted)
 	}
 }
 
@@ -136,7 +161,7 @@ flow CreateOrderFlow {
     when id != "" -> review;
     default -> failed;
   }
-  task review ReviewOrder mode manual -> wait_approval;
+  task review ReviewOrder -> wait_approval;
   wait wait_approval ApproveOrderReceiver timeout 24h -> done;
   repeat retry timeout 2m -> timeout {
     again when id == "" after 1s -> validate;
@@ -146,7 +171,7 @@ flow CreateOrderFlow {
     -> done;
     -> failed;
   }
-  end failure failed rollback;
+  end failure failed;
   end cancel timeout;
   end ok done returns validate.output;
 }
@@ -175,6 +200,60 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestParseSetFlowStep(t *testing.T) {
+	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+flow CreateOrderFlow {
+  start CreateOrderReceiver -> enrich;
+  set enrich {
+    status = "accepted";
+    attempts = 1;
+    expedited = true;
+    copied_id = ${customer.id};
+    empty = null;
+  } -> done;
+  end ok done;
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(doc); err != nil {
+		t.Fatal(err)
+	}
+	step := doc.Flows[0].Steps[1]
+	if step.Kind != FlowStepKindSet || step.Name != "enrich" || step.Next != "done" {
+		t.Fatalf("unexpected set step: %+v", step)
+	}
+	if len(step.Set) != 5 {
+		t.Fatalf("expected 5 set assignments, got %+v", step.Set)
+	}
+	if step.Set[0].Path != "status" || step.Set[0].Value != "accepted" {
+		t.Fatalf("unexpected string assignment: %+v", step.Set[0])
+	}
+	if step.Set[1].Path != "attempts" || step.Set[1].Value != float64(1) {
+		t.Fatalf("unexpected numeric assignment: %+v", step.Set[1])
+	}
+	if step.Set[2].Path != "expedited" || step.Set[2].Value != true {
+		t.Fatalf("unexpected bool assignment: %+v", step.Set[2])
+	}
+	if step.Set[3].Path != "copied_id" || step.Set[3].SourcePath != "customer.id" {
+		t.Fatalf("unexpected source assignment: %+v", step.Set[3])
+	}
+	if step.Set[4].Path != "empty" || step.Set[4].Value != nil {
+		t.Fatalf("unexpected null assignment: %+v", step.Set[4])
+	}
+}
+
 func TestParseFileAndChooseRoutes(t *testing.T) {
 	source := `syntax = "orq/v1";
 package demo.orders.v1;
@@ -190,8 +269,8 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> choose;
-  choose choose color purple {
-    when total > 100 -> manual_review note "High value";
+  choose choose {
+    when total > 100 -> manual_review;
     default -> done;
   }
   task manual_review -> done;
@@ -207,10 +286,10 @@ flow CreateOrderFlow {
 		t.Fatal(err)
 	}
 	step := doc.Flows[0].Steps[1]
-	if step.Kind != FlowStepKindChoose || step.Color != "purple" || len(step.Routes) != 2 {
+	if step.Kind != FlowStepKindChoose || len(step.Routes) != 2 {
 		t.Fatalf("unexpected choose step: %+v", step)
 	}
-	if step.Routes[0].Condition != "total > 100" || step.Routes[0].Annotation != "High value" || !step.Routes[1].IsDefault {
+	if step.Routes[0].Condition != "total > 100" || !step.Routes[1].IsDefault {
 		t.Fatalf("unexpected routes: %+v", step.Routes)
 	}
 }
@@ -274,6 +353,88 @@ flow CreateOrderFlow {
 	}
 }
 
+func TestParseRejectsRemovedPreV1Syntax(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+	}{
+		{name: "backends", source: `backends {
+  orders;
+}`},
+		{name: "layout", source: `layout CreateOrderFlow {
+  block start at 0,0;
+}`},
+		{name: "receiver backend", source: `receiver OtherReceiver {
+  backend = orders;
+  accepts CreateOrder;
+}`},
+		{name: "cube backend", source: `cube OtherCube {
+  backend = orders;
+  input CreateOrder;
+  output CreateOrder;
+}`},
+		{name: "cube undo", source: `cube OtherCube {
+  input CreateOrder;
+  output CreateOrder;
+  undo UndoValidateOrder;
+}`},
+		{name: "relation", source: `entity Order {
+  id: string = 1;
+  relation customer: Customer by id -> Customer.id;
+}`},
+		{name: "color", source: `flow OtherFlow {
+  start CreateOrderReceiver -> choose;
+  choose choose color purple {
+    default -> done;
+  }
+}`},
+		{name: "note", source: `flow OtherFlow {
+  start CreateOrderReceiver -> choose;
+  choose choose {
+    default -> done note "done";
+  }
+}`},
+		{name: "task mode", source: `flow OtherFlow {
+  task review ReviewOrder mode system -> done;
+}`},
+		{name: "rollback", source: `flow OtherFlow {
+  end failure failed rollback;
+}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseBytes([]byte(`syntax = "orq/v1";
+package demo.orders.v1;
+
+command CreateOrder {
+  id: string = 1;
+}
+
+entity Customer {
+  id: string = 1;
+}
+
+receiver CreateOrderReceiver {
+  accepts CreateOrder;
+}
+
+task ReviewOrder {
+  input CreateOrder;
+}
+
+cube ValidateOrder {
+  input CreateOrder;
+  output CreateOrder;
+}
+
+` + tt.source))
+			if err == nil {
+				t.Fatal("expected removed syntax parse error")
+			}
+		})
+	}
+}
+
 func TestParseSuggestsKeywordTypoFixes(t *testing.T) {
 	_, err := ParseBytes([]byte(`syntax = "orq/v1"
 package demo.orders.v1
@@ -285,7 +446,7 @@ reciever CreateOrderReceiver {
 	if err == nil {
 		t.Fatal("expected typo diagnostic")
 	}
-	if got := err.Error(); !strings.Contains(got, `did you mean "receiver"`) || !strings.Contains(got, "use one of backends") {
+	if got := err.Error(); !strings.Contains(got, `did you mean "receiver"`) || !strings.Contains(got, "use one of entity") {
 		t.Fatalf("unexpected typo diagnostic: %s", got)
 	}
 }
@@ -320,10 +481,10 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> choose;
-  choose choose color green {
-    -> auto_approve note "Fast lane";
+  choose choose {
+    -> auto_approve;
     when total > 100 -> manual_review;
-    default -> reject_order note "Fallback";
+    default -> reject_order;
   }
   task auto_approve -> done;
   task manual_review -> done;
@@ -335,16 +496,16 @@ flow CreateOrderFlow {
 		t.Fatal(err)
 	}
 	step := doc.Flows[0].Steps[1]
-	if step.Name != "choose" || step.Kind != FlowStepKindChoose || step.Color != "green" {
+	if step.Name != "choose" || step.Kind != FlowStepKindChoose {
 		t.Fatalf("unexpected choose step: %+v", step)
 	}
 	if len(step.Routes) != 3 {
 		t.Fatalf("expected 3 routes, got %+v", step.Routes)
 	}
-	if got := step.Routes[0]; got.Target != "auto_approve" || got.Condition != "" || got.IsDefault || got.Annotation != "Fast lane" {
+	if got := step.Routes[0]; got.Target != "auto_approve" || got.Condition != "" || got.IsDefault {
 		t.Fatalf("unexpected arrow route: %+v", got)
 	}
-	if got := step.Routes[2]; got.Target != "reject_order" || !got.IsDefault || got.Annotation != "Fallback" {
+	if got := step.Routes[2]; got.Target != "reject_order" || !got.IsDefault {
 		t.Fatalf("unexpected default route: %+v", got)
 	}
 }
@@ -363,9 +524,9 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> finish_route
-  choose finish_route color purple {
-    when customer_id != "" -> done note "Valid customer"
-    default -> reject note "Fallback"
+  choose finish_route {
+    when customer_id != "" -> done
+    default -> reject
   }
   end ok done
   end failure reject
@@ -378,16 +539,16 @@ flow CreateOrderFlow {
 		t.Fatal(err)
 	}
 	step := doc.Flows[0].Steps[1]
-	if step.Name != "finish_route" || step.Kind != FlowStepKindChoose || step.Color != "purple" {
+	if step.Name != "finish_route" || step.Kind != FlowStepKindChoose {
 		t.Fatalf("unexpected choose step: %+v", step)
 	}
 	if len(step.Routes) != 2 {
 		t.Fatalf("expected 2 routes, got %+v", step.Routes)
 	}
-	if got := step.Routes[0]; got.Condition != `customer_id != ""` || got.Target != "done" || got.Annotation != "Valid customer" {
+	if got := step.Routes[0]; got.Condition != `customer_id != ""` || got.Target != "done" {
 		t.Fatalf("unexpected if route: %+v", got)
 	}
-	if got := step.Routes[1]; !got.IsDefault || got.Target != "reject" || got.Annotation != "Fallback" {
+	if got := step.Routes[1]; !got.IsDefault || got.Target != "reject" {
 		t.Fatalf("unexpected default route: %+v", got)
 	}
 }
@@ -406,9 +567,9 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> reprice;
-  repeat reprice timeout 2m -> timeout color purple {
-    again when status == "retry" after 1s -> price note "Try again";
-    exit default -> done note "Accepted";
+  repeat reprice timeout 2m -> timeout {
+    again when status == "retry" after 1s -> price;
+    exit default -> done;
   }
   task price -> reprice;
   end cancel timeout;
@@ -422,16 +583,16 @@ flow CreateOrderFlow {
 		t.Fatal(err)
 	}
 	step := doc.Flows[0].Steps[1]
-	if step.Name != "reprice" || step.Kind != FlowStepKindRepeat || step.Color != "purple" {
+	if step.Name != "reprice" || step.Kind != FlowStepKindRepeat {
 		t.Fatalf("unexpected repeat step: %+v", step)
 	}
 	if len(step.Routes) != 2 {
 		t.Fatalf("expected 2 loop routes, got %+v", step.Routes)
 	}
-	if got := step.Routes[0]; got.Role != FlowRouteRoleAgain || got.Condition != `status == "retry"` || got.Delay != "1s" || got.Target != "price" || got.Annotation != "Try again" {
+	if got := step.Routes[0]; got.Role != FlowRouteRoleAgain || got.Condition != `status == "retry"` || got.Delay != "1s" || got.Target != "price" {
 		t.Fatalf("unexpected again route: %+v", got)
 	}
-	if got := step.Routes[1]; got.Role != FlowRouteRoleExit || !got.IsDefault || got.Target != "done" || got.Annotation != "Accepted" {
+	if got := step.Routes[1]; got.Role != FlowRouteRoleExit || !got.IsDefault || got.Target != "done" {
 		t.Fatalf("unexpected exit route: %+v", got)
 	}
 }
@@ -450,9 +611,9 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> notify_all;
-  fork notify_all color purple {
-    -> send_email note "Notify customer";
-    -> audit_order note "Audit trail";
+  fork notify_all {
+    -> send_email;
+    -> audit_order;
   }
   task send_email -> done;
   task audit_order -> done;
@@ -466,13 +627,13 @@ flow CreateOrderFlow {
 		t.Fatal(err)
 	}
 	step := doc.Flows[0].Steps[1]
-	if step.Name != "notify_all" || step.Kind != FlowStepKindFork || step.Color != "purple" {
+	if step.Name != "notify_all" || step.Kind != FlowStepKindFork {
 		t.Fatalf("unexpected fork step: %+v", step)
 	}
 	if len(step.Routes) != 2 {
 		t.Fatalf("expected 2 parallel routes, got %+v", step.Routes)
 	}
-	if got := step.Routes[0]; got.Target != "send_email" || got.Condition != "" || got.IsDefault || got.Annotation != "Notify customer" {
+	if got := step.Routes[0]; got.Target != "send_email" || got.Condition != "" || got.IsDefault {
 		t.Fatalf("unexpected parallel route: %+v", got)
 	}
 }
@@ -492,10 +653,10 @@ receiver CreateOrderReceiver {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> optional_work;
-  choose optional_work mode many color purple {
-    when needs_email == true -> send_email note "Optional email";
-    when needs_audit == true -> audit_order note "Optional audit";
-    default -> skip_optional note "Nothing optional";
+  choose optional_work mode many {
+    when needs_email == true -> send_email;
+    when needs_audit == true -> audit_order;
+    default -> skip_optional;
   }
   task send_email -> done;
   task audit_order -> done;
@@ -510,16 +671,16 @@ flow CreateOrderFlow {
 		t.Fatal(err)
 	}
 	step := doc.Flows[0].Steps[1]
-	if step.Name != "optional_work" || step.Kind != FlowStepKindChoose || step.Mode != "many" || step.Color != "purple" {
+	if step.Name != "optional_work" || step.Kind != FlowStepKindChoose || step.Mode != "many" {
 		t.Fatalf("unexpected choose many step: %+v", step)
 	}
 	if len(step.Routes) != 3 {
 		t.Fatalf("expected 3 inclusive routes, got %+v", step.Routes)
 	}
-	if got := step.Routes[0]; got.Condition != "needs_email == true" || got.Target != "send_email" || got.Annotation != "Optional email" {
+	if got := step.Routes[0]; got.Condition != "needs_email == true" || got.Target != "send_email" {
 		t.Fatalf("unexpected inclusive conditional route: %+v", got)
 	}
-	if got := step.Routes[2]; !got.IsDefault || got.Target != "skip_optional" || got.Annotation != "Nothing optional" {
+	if got := step.Routes[2]; !got.IsDefault || got.Target != "skip_optional" {
 		t.Fatalf("unexpected inclusive default route: %+v", got)
 	}
 }
@@ -556,86 +717,6 @@ flow CreateOrderFlow {
 				t.Fatal("expected empty route target error")
 			}
 		})
-	}
-}
-
-func TestParseLayout(t *testing.T) {
-	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
-package demo.orders.v1;
-
-command CreateOrder {
-  id: string = 1;
-}
-
-event OrderCreated {
-  id: string = 1;
-}
-
-receiver CreateOrderReceiver {
-  accepts CreateOrder;
-  returns OrderCreated;
-}
-
-flow CreateOrderFlow {
-  start CreateOrderReceiver -> done;
-  end ok done returns start.output;
-}
-
-layout CreateOrderFlow {
-  block start at -22,0;
-  block done at 352,44;
-}
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := Validate(doc); err != nil {
-		t.Fatal(err)
-	}
-	if len(doc.Layouts) != 1 {
-		t.Fatalf("expected one layout, got %d", len(doc.Layouts))
-	}
-	blocks := doc.Layouts[0].Blocks
-	if len(blocks) != 2 || blocks[0].BlockID != "start" || blocks[0].X != -22 || blocks[1].Y != 44 {
-		t.Fatalf("unexpected layout blocks: %#v", blocks)
-	}
-}
-
-func TestValidateRejectsDuplicateLayout(t *testing.T) {
-	doc, err := ParseBytes([]byte(`syntax = "orq/v1";
-package demo.orders.v1;
-
-command CreateOrder {
-  id: string = 1;
-}
-
-event OrderCreated {
-  id: string = 1;
-}
-
-receiver CreateOrderReceiver {
-  accepts CreateOrder;
-  returns OrderCreated;
-}
-
-flow CreateOrderFlow {
-  start CreateOrderReceiver -> done;
-  end ok done returns start.output;
-}
-
-layout CreateOrderFlow {
-  block start at 0,0;
-}
-
-layout CreateOrderFlow {
-  block done at 352,0;
-}
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := Validate(doc); err == nil {
-		t.Fatal("expected duplicate layout validation error")
 	}
 }
 
@@ -781,8 +862,8 @@ flow CreateOrderFlow {
     -> notify
   }
 
-  task audit ReviewOrder mode system -> audit_done
-  task notify ReviewOrder mode system -> notify_done
+  task audit ReviewOrder -> audit_done
+  task notify ReviewOrder -> notify_done
 
   join joined wait all {
     audit_done

@@ -12,11 +12,6 @@ option go_package = "github.com/acme/demo/ordersv1;ordersv1";
 
 import "./cubes.orq" steps;
 
-backends {
-  orders = legacy_order, order @default;
-  pricing;
-}
-
 type Money = decimal;
 
 command CreateOrder {
@@ -26,7 +21,6 @@ command CreateOrder {
 receiver CreateOrderReceiver {
   accepts CreateOrder;
   returns CreateOrder;
-  backend = orders;
   idempotency_key = customer_id;
   timeout = 5s;
 }
@@ -34,7 +28,6 @@ receiver CreateOrderReceiver {
 cube ValidateOrder {
   input CreateOrder;
   output CreateOrder;
-  backend = orders;
   error ValidationError;
   on_error ValidationError -> reject;
   on_fail -> reject;
@@ -46,15 +39,13 @@ cube ValidateOrder {
 
 flow CreateOrderFlow {
   start CreateOrderReceiver -> validate_order;
-  call validate_order ValidateOrder color blue -> done note "Ship it";
+  call validate_order ValidateOrder -> enrich;
+  set enrich {
+    status = "accepted";
+    copied_id = ${customer_id};
+  } -> done;
   end ok done;
   returns start.output;
-}
-
-layout CreateOrderFlow {
-  block start at 0,0;
-  block validate-order at 520,0;
-  block done at 1040,0;
 }`) + "\n"
 
 	doc, err := ParseBytes([]byte(source))

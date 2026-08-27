@@ -16,7 +16,7 @@ import (
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
 
-func TestHandlerHealthReadyWorkflowAndOpenAPI(t *testing.T) {
+func TestHandlerHealthReadyAndWorkflow(t *testing.T) {
 	service := newFakeService()
 	handler := New(service)
 
@@ -44,11 +44,6 @@ func TestHandlerHealthReadyWorkflowAndOpenAPI(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"OldFlow"`) {
 		t.Fatalf("unexpected workflow version response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
-
-	rec = perform(handler, http.MethodGet, "/api/v1/openapi.json", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openapi":"3.1.0"`) || !strings.Contains(rec.Body.String(), `"/tasks/{taskTopic}/complete"`) {
-		t.Fatalf("unexpected openapi response: code=%d body=%s", rec.Code, rec.Body.String())
-	}
 }
 
 func TestHandlerServesWebAssets(t *testing.T) {
@@ -64,7 +59,7 @@ func TestHandlerServesWebAssets(t *testing.T) {
 	}
 	handler := New(newFakeService(), Options{WebDir: webDir})
 
-	for _, path := range []string{"/", "/runtime", "/modeler"} {
+	for _, path := range []string{"/", "/runtime"} {
 		rec := perform(handler, http.MethodGet, path, "")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "orqflow web") {
 			t.Fatalf("unexpected web response for %s: code=%d body=%s", path, rec.Code, rec.Body.String())
@@ -241,14 +236,6 @@ func TestHandlerInvalidDecodedBodies(t *testing.T) {
 			message: "invalid operator action payload",
 		},
 		{
-			name:    "operator teleport",
-			method:  http.MethodPost,
-			path:    "/api/v1/operator/requests/req-1/teleport",
-			body:    `{`,
-			code:    ErrorCodeInvalidRequest,
-			message: "invalid teleport payload",
-		},
-		{
 			name:    "deployment",
 			method:  http.MethodPost,
 			path:    routeDeployments,
@@ -285,21 +272,12 @@ func TestHandlerOperatorReadEndpoints(t *testing.T) {
 		{http.MethodGet, "/api/v1/system/info", "goVersion"},
 		{http.MethodGet, "/api/v1/operator/requests", `"requestId":"req-1"`},
 		{http.MethodGet, "/api/v1/operator/runtime", `"activeRequests"`},
-		{http.MethodGet, "/api/v1/operator/runtime/queue", `"status":"ready"`},
-		{http.MethodGet, "/api/v1/operator/workers", `"workerId":"worker-a"`},
 		{http.MethodGet, "/api/v1/operator/stream", `"eventId":"event-1"`},
-		{http.MethodGet, "/api/v1/operator/logs", `"message":"ok"`},
-		{http.MethodGet, "/api/v1/operator/topics", `"topic":"validate-order"`},
 	} {
 		rec := perform(handler, item.method, item.path, "")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), item.want) {
 			t.Fatalf("%s %s unexpected response: code=%d body=%s", item.method, item.path, rec.Code, rec.Body.String())
 		}
-	}
-
-	rec := perform(handler, http.MethodPost, "/api/v1/operator/requests/req-1/teleport", `{"targetWorkflowSnapshotId":"snapshot-def","targetWorkflowCommitHash":"def67890","targetBlockId":"review"}`)
-	if rec.Code != http.StatusOK || service.lastTeleport.TargetWorkflowSnapshotID != "snapshot-def" || service.lastTeleport.TargetWorkflowCommitHash != "def67890" || service.lastTeleport.TargetBlockID != "review" || service.lastCorrelation == "" {
-		t.Fatalf("unexpected teleport response: code=%d teleport=%+v correlation=%q body=%s", rec.Code, service.lastTeleport, service.lastCorrelation, rec.Body.String())
 	}
 }
 
@@ -358,11 +336,7 @@ func TestHandlerMethodGuardsAndNotFoundRoutes(t *testing.T) {
 		{http.MethodPatch, "/api/v1/operator/requests", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/operator/requests/search", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/operator/runtime", http.StatusMethodNotAllowed},
-		{http.MethodPost, "/api/v1/operator/runtime/queue", http.StatusMethodNotAllowed},
-		{http.MethodPost, "/api/v1/operator/workers", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/operator/stream", http.StatusMethodNotAllowed},
-		{http.MethodPost, "/api/v1/operator/logs", http.StatusMethodNotAllowed},
-		{http.MethodPost, "/api/v1/operator/topics", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/api/v1/operator/requests/req-1/actions", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/operator/requests/req-1/retry", http.StatusNotFound},
 	} {
@@ -459,21 +433,6 @@ func TestHandlerRequestValidationAndServiceErrors(t *testing.T) {
 			want:    http.StatusInternalServerError,
 			code:    `"code":"internal_error"`,
 		},
-		{
-			name:    "operator topics error",
-			service: withErr(newFakeService(), errors.New("topics failed")),
-			method:  http.MethodGet,
-			path:    "/api/v1/operator/topics",
-			want:    http.StatusInternalServerError,
-			code:    `"code":"internal_error"`,
-		},
-		{
-			name:    "operator logs method guard",
-			service: newFakeService(),
-			method:  http.MethodPost,
-			path:    "/api/v1/operator/logs",
-			want:    http.StatusMethodNotAllowed,
-		},
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			rec := perform(New(item.service, Options{OperatorCreateRequestsEnabled: true}), item.method, item.path, item.body)
@@ -493,7 +452,7 @@ func TestHandlerRequestValidationAndServiceErrors(t *testing.T) {
 	}
 }
 
-func TestHandlerOperatorActionAndTeleportErrors(t *testing.T) {
+func TestHandlerOperatorActionErrors(t *testing.T) {
 	for _, item := range []struct {
 		name string
 		path string
@@ -524,21 +483,6 @@ func TestHandlerOperatorActionAndTeleportErrors(t *testing.T) {
 			err:  appruntime.ErrConflict,
 			want: http.StatusConflict,
 			code: `"code":"conflict"`,
-		},
-		{
-			name: "invalid teleport json",
-			path: "/api/v1/operator/requests/req-1/teleport",
-			body: `{`,
-			want: http.StatusBadRequest,
-			code: "invalid teleport payload",
-		},
-		{
-			name: "teleport no active workflow",
-			path: "/api/v1/operator/requests/req-1/teleport",
-			body: `{"targetBlockId":"review"}`,
-			err:  appruntime.ErrNoActiveWorkflow,
-			want: http.StatusConflict,
-			code: `"code":"no_active_workflow"`,
 		},
 	} {
 		t.Run(item.name, func(t *testing.T) {
@@ -589,7 +533,7 @@ func TestHandlerNoActiveWorkflowResponses(t *testing.T) {
 	service := withErr(newFakeService(), workflow.ErrNoActiveWorkflow)
 	handler := New(service)
 
-	for _, path := range []string{"/api/v1/workflow", "/api/v1/openapi.json"} {
+	for _, path := range []string{"/api/v1/workflow"} {
 		rec := perform(handler, http.MethodGet, path, "")
 		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"no_active_workflow"`) {
 			t.Fatalf("%s unexpected response: code=%d body=%s", path, rec.Code, rec.Body.String())
@@ -635,7 +579,11 @@ type fakeService struct {
 	lastReceiveTopic string
 	lastTask         workflow.TaskCompletionInput
 	lastAction       appruntime.OperatorAction
-	lastTeleport     appruntime.TeleportInput
+	lastActivate     workflow.ActivateJobsInput
+	lastCompleteJob  workflow.CompleteJobInput
+	lastFailJob      workflow.FailJobInput
+	lastExtendJob    workflow.LeaseJobInput
+	lastReleaseJob   workflow.LeaseJobInput
 }
 
 func newFakeService() *fakeService {
@@ -690,6 +638,12 @@ func (s *fakeService) CreateRequest(_ context.Context, payload map[string]any, c
 	return request, s.err
 }
 
+func (s *fakeService) CreateRequestWithBusinessKey(ctx context.Context, payload map[string]any, businessKey, correlationID string) (workflow.Request, error) {
+	request, err := s.CreateRequest(ctx, payload, correlationID)
+	request.BusinessKey = businessKey
+	return request, err
+}
+
 func (s *fakeService) GetRequest(context.Context, string) (workflow.Request, error) {
 	return s.requests[0], s.err
 }
@@ -706,20 +660,48 @@ func (s *fakeService) RuntimeSummary(context.Context) (workflow.RuntimeSummary, 
 	return workflow.RuntimeSummary{WorkflowStatus: s.workflowStatus, RecentEvents: []workflow.RequestEvent{{EventID: "event-1"}}, WorkflowDefinition: s.version.Definition}, s.err
 }
 
-func (s *fakeService) RuntimeQueue(context.Context) (workflow.RuntimeQueueSummary, error) {
-	return workflow.RuntimeQueueSummary{Statuses: []workflow.RuntimeQueueStatus{{Status: workflow.WorkflowExecutionStatusReady, Count: 2}}}, s.err
+func (s *fakeService) ListJobs(context.Context, int) ([]workflow.ServiceCallResult, error) {
+	return []workflow.ServiceCallResult{{IdempotencyKey: "job-1", Topic: "orders", Status: workflow.ServiceCallStatusAvailable}}, s.err
 }
 
-func (s *fakeService) RuntimeWorkers(context.Context) ([]workflow.RuntimeWorkerSummary, error) {
-	return []workflow.RuntimeWorkerSummary{{WorkerID: "worker-a", LeasedCount: 1, LastSeenAt: time.Now().UTC()}}, s.err
+func (s *fakeService) ActivateJobs(_ context.Context, input workflow.ActivateJobsInput) ([]workflow.ServiceCallResult, error) {
+	s.lastActivate = input
+	return []workflow.ServiceCallResult{{IdempotencyKey: "job-1", WorkerID: input.WorkerID, Topic: input.Topics[0], LeaseToken: "lease-1"}}, s.err
 }
 
-func (s *fakeService) RecentLogs() []workflow.LogEntry {
-	return []workflow.LogEntry{{Level: "INFO", Message: "ok"}}
+func (s *fakeService) CompleteJob(_ context.Context, _ string, input workflow.CompleteJobInput) (workflow.ServiceCallResult, error) {
+	s.lastCompleteJob = input
+	return workflow.ServiceCallResult{IdempotencyKey: "job-1", Status: workflow.ServiceCallStatusCompleted}, s.err
+}
+
+func (s *fakeService) FailJob(_ context.Context, _ string, input workflow.FailJobInput) (workflow.ServiceCallResult, error) {
+	s.lastFailJob = input
+	return workflow.ServiceCallResult{IdempotencyKey: "job-1", Status: workflow.ServiceCallStatusFailed}, s.err
+}
+
+func (s *fakeService) ExtendJob(_ context.Context, _ string, input workflow.LeaseJobInput) (workflow.ServiceCallResult, error) {
+	s.lastExtendJob = input
+	return workflow.ServiceCallResult{IdempotencyKey: "job-1", LeaseToken: input.LeaseToken}, s.err
+}
+
+func (s *fakeService) ReleaseJob(_ context.Context, _ string, input workflow.LeaseJobInput) (workflow.ServiceCallResult, error) {
+	s.lastReleaseJob = input
+	return workflow.ServiceCallResult{IdempotencyKey: "job-1", Status: workflow.ServiceCallStatusAvailable}, s.err
 }
 
 func (s *fakeService) HandleReceive(_ context.Context, _, _, topic string, _ map[string]any, correlationID string) (workflow.Request, error) {
 	s.lastReceiveTopic = topic
+	s.lastCorrelation = correlationID
+	return s.requests[0], s.err
+}
+
+func (s *fakeService) CorrelateMessage(_ context.Context, _, _, topic string, _ map[string]any, correlationID string) (workflow.Request, error) {
+	s.lastReceiveTopic = topic
+	s.lastCorrelation = correlationID
+	return s.requests[0], s.err
+}
+
+func (s *fakeService) UpdateVariables(_ context.Context, _ string, _ workflow.UpdateVariablesInput, correlationID string) (workflow.Request, error) {
 	s.lastCorrelation = correlationID
 	return s.requests[0], s.err
 }
@@ -736,16 +718,6 @@ func (s *fakeService) ApplyOperatorAction(_ context.Context, _ string, action ap
 		return workflow.Request{}, nil
 	}
 	return s.requests[0], s.err
-}
-
-func (s *fakeService) TeleportRequest(_ context.Context, _ string, input appruntime.TeleportInput, correlationID string) (workflow.Request, error) {
-	s.lastTeleport = input
-	s.lastCorrelation = correlationID
-	return s.requests[0], s.err
-}
-
-func (s *fakeService) TopicUsages(context.Context) ([]workflow.TopicUsage, error) {
-	return []workflow.TopicUsage{{Topic: "validate-order", Kind: "cube", SafeToRemove: true}}, s.err
 }
 
 func (s *fakeService) ActiveWorkflow(context.Context) (workflow.WorkflowSnapshot, error) {

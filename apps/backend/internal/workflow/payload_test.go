@@ -2,8 +2,6 @@ package workflow
 
 import (
 	"testing"
-
-	"github.com/samber/lo"
 )
 
 func TestValidatePayloadNestedObjectsAndArrays(t *testing.T) {
@@ -39,9 +37,10 @@ func TestValidatePayloadNestedObjectsAndArrays(t *testing.T) {
 	if len(issues) != 2 {
 		t.Fatalf("expected two validation issues, got %+v", issues)
 	}
-	paths := lo.SliceToMap(issues, func(issue ValidationIssue) (string, bool) {
-		return issue.Path, true
-	})
+	paths := make(map[string]bool, len(issues))
+	for _, issue := range issues {
+		paths[issue.Path] = true
+	}
 	if !paths["payload.customer.id"] || !paths["payload.items[0].quantity"] {
 		t.Fatalf("expected nested paths, got %+v", issues)
 	}

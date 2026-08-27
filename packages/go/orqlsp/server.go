@@ -202,15 +202,6 @@ func DefinitionResult(uri string, text string, position Position) any {
 		}
 		return declaration.location(uri)
 	}
-	if declaration, ok := index.Backends[word]; ok {
-		if declaration.contains(position) {
-			references := References(uri, text, position, false)
-			if len(references) > 0 {
-				return references
-			}
-		}
-		return declaration.location(uri)
-	}
 	if declaration, ok := index.FlowBlocks[word]; ok {
 		if declaration.contains(position) {
 			references := References(uri, text, position, false)
@@ -359,7 +350,6 @@ type documentIndex struct {
 	Lines                []indexedLine
 	TopLevel             map[string]indexedDeclaration
 	TopLevelDeclarations []indexedDeclaration
-	Backends             map[string]indexedDeclaration
 	FlowBlocks           map[string]indexedDeclaration
 	ReferenceAliases     map[string][]string
 	Cubes                []indexedCube
@@ -367,10 +357,9 @@ type documentIndex struct {
 }
 
 var (
-	topLevelDeclarationPattern         = regexp.MustCompile(`^\s*(?:` + keywordAlternation(orqcontract.TopLevelBlockKeywords()) + `)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
-	namelessTopLevelDeclarationPattern = regexp.MustCompile(`^\s*(` + keywordAlternation(namelessTopLevelBlockKeywords()) + `)\s*\{`)
-	flowBlockPatterns                  = compileFlowBlockPatterns()
-	cubeErrorPattern                   = regexp.MustCompile(`^\s*error\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$`)
+	topLevelDeclarationPattern = regexp.MustCompile(`^\s*(?:` + keywordAlternation(orqcontract.TopLevelBlockKeywords()) + `)\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	flowBlockPatterns          = compileFlowBlockPatterns()
+	cubeErrorPattern           = regexp.MustCompile(`^\s*error\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$`)
 )
 
 type flowBlockDeclarationPattern struct {
@@ -384,7 +373,6 @@ func newDocumentIndex(text string) documentIndex {
 	index := documentIndex{
 		Lines:            make([]indexedLine, len(rawLines)),
 		TopLevel:         map[string]indexedDeclaration{},
-		Backends:         map[string]indexedDeclaration{},
 		FlowBlocks:       map[string]indexedDeclaration{},
 		ReferenceAliases: map[string][]string{},
 	}
@@ -399,15 +387,6 @@ func newDocumentIndex(text string) documentIndex {
 				index.TopLevel[declaration.Name] = declaration
 				index.TopLevelDeclarations = append(index.TopLevelDeclarations, declaration)
 			}
-		} else if declaration, ok := index.declaration(lineNumber, line, namelessTopLevelDeclarationPattern); ok {
-			if _, exists := index.TopLevel[declaration.Name]; !exists {
-				declaration.SymbolKind = topLevelSymbolKind(line)
-				index.TopLevel[declaration.Name] = declaration
-				index.TopLevelDeclarations = append(index.TopLevelDeclarations, declaration)
-			}
-		}
-		if isBackendsHeader(line) {
-			index.indexBackendsBlock(lineNumber)
 		}
 		kind, _, ok := blockHeader(line)
 		if !ok {
@@ -472,15 +451,6 @@ func keywordAlternation(keywords []string) string {
 	return strings.Join(quoted, "|")
 }
 
-func namelessTopLevelBlockKeywords() []string {
-	return []string{orqcontract.KeywordBackends}
-}
-
-func isBackendsHeader(line string) bool {
-	fields := strings.Fields(line)
-	return len(fields) > 0 && fields[0] == orqcontract.KeywordBackends && strings.Contains(line, "{")
-}
-
 func compileFlowBlockPatterns() []flowBlockDeclarationPattern {
 	metadata := orqcontract.FlowBlockMetadata()
 	patterns := make([]flowBlockDeclarationPattern, 0, len(metadata))
@@ -522,85 +492,6 @@ func (d documentIndex) declaration(lineNumber int, line string, pattern *regexp.
 	}
 	name := line[match[2]:match[3]]
 	return indexedDeclaration{Name: name, Range: d.rangeForBytes(lineNumber, match[2], match[3])}, true
-}
-
-func (d *documentIndex) indexBackendsBlock(startLine int) {
-	endLine := d.blockEndLine(startLine)
-	for lineNumber := startLine + 1; lineNumber <= endLine && lineNumber < len(d.Lines); lineNumber++ {
-		local, aliases, ok := d.backendEntryDeclarations(lineNumber)
-		if !ok {
-			continue
-		}
-		d.Backends[local.Name] = local
-		for _, alias := range aliases {
-			d.Backends[alias] = local
-		}
-	}
-}
-
-func (d documentIndex) backendEntryDeclarations(lineNumber int) (indexedDeclaration, []string, bool) {
-	line := strings.TrimRight(d.Lines[lineNumber].Stripped, " \t")
-	if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "}") {
-		return indexedDeclaration{}, nil, false
-	}
-	line = strings.TrimSuffix(line, ";")
-	if attrStart := strings.Index(line, " @"); attrStart >= 0 {
-		line = strings.TrimRight(line[:attrStart], " \t")
-	}
-	nameStart := firstBackendNameOffset(line)
-	if nameStart < 0 {
-		return indexedDeclaration{}, nil, false
-	}
-	nameEnd := nameStart
-	for nameEnd < len(line) && isBackendNameByte(line[nameEnd]) {
-		nameEnd++
-	}
-	if nameStart == nameEnd {
-		return indexedDeclaration{}, nil, false
-	}
-	local := indexedDeclaration{
-		Name:  line[nameStart:nameEnd],
-		Range: d.rangeForBytes(lineNumber, nameStart, nameEnd),
-	}
-	eq := strings.Index(line[nameEnd:], "=")
-	if eq < 0 {
-		return local, nil, true
-	}
-	sourceOffset := nameEnd + eq + 1
-	sourcesText := line[sourceOffset:]
-	aliases := make([]string, 0)
-	cursor := 0
-	for cursor < len(sourcesText) {
-		for cursor < len(sourcesText) && (sourcesText[cursor] == ' ' || sourcesText[cursor] == '\t' || sourcesText[cursor] == ',') {
-			cursor++
-		}
-		start := cursor
-		for cursor < len(sourcesText) && isBackendNameByte(sourcesText[cursor]) {
-			cursor++
-		}
-		if start == cursor {
-			break
-		}
-		aliases = append(aliases, sourcesText[start:cursor])
-	}
-	return local, aliases, true
-}
-
-func firstBackendNameOffset(line string) int {
-	for offset := 0; offset < len(line); offset++ {
-		if line[offset] == ' ' || line[offset] == '\t' {
-			continue
-		}
-		if isBackendNameByte(line[offset]) {
-			return offset
-		}
-		return -1
-	}
-	return -1
-}
-
-func isBackendNameByte(b byte) bool {
-	return b == '-' || b == '_' || b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
 }
 
 func (d documentIndex) rangeForBytes(lineNumber int, startByte int, endByte int) Range {
@@ -667,9 +558,6 @@ func (d documentIndex) declarationForWordAtPosition(word string, position Positi
 		}
 	}
 	if declaration, ok := d.TopLevel[word]; ok {
-		return declaration, true
-	}
-	if declaration, ok := d.Backends[word]; ok {
 		return declaration, true
 	}
 	if declaration, ok := d.FlowBlocks[word]; ok {
@@ -831,7 +719,7 @@ func (d documentIndex) wordAtPosition(position Position) (string, bool) {
 }
 
 func isIdentifierByte(b byte) bool {
-	return isBackendNameByte(b)
+	return b == '_' || b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
 }
 
 func deprecatedDiagnostics(index documentIndex) []Diagnostic {

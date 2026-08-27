@@ -2,6 +2,8 @@ package workflow
 
 import "time"
 
+const DefaultRuntimeName = "default"
+
 type RequestStatus string
 
 const (
@@ -75,9 +77,12 @@ type WorkflowExecution struct {
 type ServiceCallStatus string
 
 const (
-	ServiceCallStatusInFlight  ServiceCallStatus = "in_flight"
+	ServiceCallStatusAvailable ServiceCallStatus = "available"
+	ServiceCallStatusLeased    ServiceCallStatus = "leased"
 	ServiceCallStatusCompleted ServiceCallStatus = "completed"
 	ServiceCallStatusFailed    ServiceCallStatus = "failed"
+	ServiceCallStatusCancelled ServiceCallStatus = "cancelled"
+	ServiceCallStatusInFlight                    = ServiceCallStatusAvailable
 )
 
 type ServiceCallResult struct {
@@ -85,29 +90,48 @@ type ServiceCallResult struct {
 	RequestID      string            `json:"requestId"`
 	ExecutionID    string            `json:"executionId"`
 	BlockID        string            `json:"blockId"`
+	Topic          string            `json:"topic"`
+	Input          map[string]any    `json:"input"`
 	Status         ServiceCallStatus `json:"status"`
 	Response       map[string]any    `json:"response,omitempty"`
 	Error          string            `json:"error,omitempty"`
+	WorkerID       string            `json:"workerId,omitempty"`
+	LeaseToken     string            `json:"leaseToken,omitempty"`
+	LeaseExpiresAt *time.Time        `json:"leaseExpiresAt,omitempty"`
+	Attempt        int               `json:"attempt"`
+	AvailableAt    time.Time         `json:"availableAt"`
 	CreatedAt      time.Time         `json:"createdAt"`
 	UpdatedAt      time.Time         `json:"updatedAt"`
 }
 
-type RuntimeQueueStatus struct {
-	Status          WorkflowExecutionStatus `json:"status"`
-	Count           int                     `json:"count"`
-	OldestRunAt     *time.Time              `json:"oldestRunAt,omitempty"`
-	NextLeaseExpiry *time.Time              `json:"nextLeaseExpiry,omitempty"`
+type ActivateJobsInput struct {
+	WorkerID       string        `json:"workerId"`
+	Topics         []string      `json:"topics"`
+	MaxJobs        int           `json:"maxJobs"`
+	LeaseDuration  time.Duration `json:"-"`
+	RequestTimeout time.Duration `json:"-"`
 }
 
-type RuntimeQueueSummary struct {
-	Statuses []RuntimeQueueStatus `json:"statuses"`
+type CompleteJobInput struct {
+	LeaseToken string         `json:"leaseToken"`
+	Output     map[string]any `json:"output"`
 }
 
-type RuntimeWorkerSummary struct {
-	WorkerID        string     `json:"workerId"`
-	LeasedCount     int        `json:"leasedCount"`
-	LastSeenAt      time.Time  `json:"lastSeenAt"`
-	NextLeaseExpiry *time.Time `json:"nextLeaseExpiry,omitempty"`
+type FailJobInput struct {
+	LeaseToken string `json:"leaseToken"`
+	ErrorCode  string `json:"errorCode,omitempty"`
+	Error      string `json:"error"`
+}
+
+type LeaseJobInput struct {
+	LeaseToken    string        `json:"leaseToken"`
+	LeaseDuration time.Duration `json:"-"`
+}
+
+type UpdateVariablesInput struct {
+	ExpectedRevision int64          `json:"expectedRevision"`
+	Set              map[string]any `json:"set,omitempty"`
+	Delete           []string       `json:"delete,omitempty"`
 }
 
 type RequestStatusCounts struct {
@@ -118,6 +142,7 @@ type RequestStatusCounts struct {
 
 type Request struct {
 	RequestID               string                `json:"requestId"`
+	BusinessKey             string                `json:"businessKey,omitempty"`
 	WorkflowName            string                `json:"workflowName"`
 	WorkflowSnapshotID      string                `json:"workflowSnapshotId,omitempty"`
 	WorkflowCommitHash      string                `json:"workflowCommitHash"`
@@ -150,6 +175,8 @@ type ExecutionState struct {
 	RaceGroupID       string          `json:"raceGroupId,omitempty"`
 	RaceTarget        string          `json:"raceTarget,omitempty"`
 	RaceEdgeID        string          `json:"raceEdgeId,omitempty"`
+	ScopeID           string          `json:"scopeId,omitempty"`
+	ScopeInterruptID  string          `json:"scopeInterruptId,omitempty"`
 	Attempts          int             `json:"attempts,omitempty"`
 	UpdatedAt         time.Time       `json:"updatedAt"`
 	StartedAt         time.Time       `json:"startedAt"`
@@ -199,24 +226,6 @@ type TaskCompletionInput struct {
 	TaskID    string         `json:"taskId"`
 	Topic     string         `json:"topic,omitempty"`
 	Output    map[string]any `json:"output,omitempty"`
-}
-
-type TeleportInput struct {
-	TargetWorkflowSnapshotID string `json:"targetWorkflowSnapshotId,omitempty"`
-	TargetWorkflowCommitHash string `json:"targetWorkflowCommitHash,omitempty"`
-	TargetBlockID            string `json:"targetBlockId"`
-}
-
-type TopicUsage struct {
-	Topic                string   `json:"topic"`
-	Kind                 string   `json:"kind"`
-	Name                 string   `json:"name"`
-	Backend              string   `json:"backend,omitempty"`
-	Deprecated           string   `json:"deprecated,omitempty"`
-	ActiveRequests       int      `json:"activeRequests"`
-	WaitingRequests      int      `json:"waitingRequests"`
-	WorkflowCommitHashes []string `json:"workflowCommitHashes,omitempty"`
-	SafeToRemove         bool     `json:"safeToRemove"`
 }
 
 type WorkflowSnapshot struct {
@@ -310,7 +319,6 @@ type RuntimeSummary struct {
 	IncidentRequests              int                         `json:"incidentRequests"`
 	ServiceTopics                 []string                    `json:"serviceTopics"`
 	RecentEvents                  []RequestEvent              `json:"recentEvents"`
-	RecentLogs                    []LogEntry                  `json:"recentLogs,omitempty"`
 	WorkflowDefinition            WorkflowDefinition          `json:"workflowDefinition"`
 	WorkflowValidation            []ValidationIssue           `json:"workflowValidation,omitempty"`
 	LatestRequestByID             map[string]Request          `json:"latestRequestById,omitempty"`
@@ -330,10 +338,4 @@ type WorkflowCommitSummary struct {
 
 type RuntimeSystem struct {
 	Now time.Time `json:"now"`
-}
-
-type LogEntry struct {
-	Timestamp time.Time `json:"timestamp"`
-	Level     string    `json:"level"`
-	Message   string    `json:"message"`
 }

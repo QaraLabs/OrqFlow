@@ -58,18 +58,6 @@ command CreateOrder {
 			wantErr: "CreateOrder.customer: unknown type MissingType",
 		},
 		{
-			name: "unknown relation target",
-			source: `syntax = "orq/v1";
-package demo.v1;
-
-entity Order {
-  customer_id: string = 1;
-  relation customer: MissingCustomer by customer_id -> MissingCustomer.id;
-}
-`,
-			wantErr: "relation Order.customer: unknown type MissingCustomer",
-		},
-		{
 			name: "unknown receiver accepts",
 			source: `syntax = "orq/v1";
 package demo.v1;
@@ -166,26 +154,6 @@ func TestValidateRejectsImportAndFlowShapeErrors(t *testing.T) {
 			wantErr: "cube ValidateOrder retry max_attempts must be at least 1",
 		},
 		{
-			name: "invalid receiver backend",
-			doc: &Document{
-				Syntax:    "orq/v1",
-				Package:   "demo.v1",
-				Structs:   []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "id", Type: TypeRef{Name: "string"}, Tag: 1}}}},
-				Receivers: []Receiver{{Name: "CreateOrderReceiver", Accepts: "CreateOrder", Backend: "orders api"}},
-			},
-			wantErr: `receiver CreateOrderReceiver backend: backend name "orders api" contains invalid character`,
-		},
-		{
-			name: "invalid cube backend",
-			doc: &Document{
-				Syntax:  "orq/v1",
-				Package: "demo.v1",
-				Structs: []Struct{{Kind: StructCommand, Name: "CreateOrder", Fields: []Field{{Name: "id", Type: TypeRef{Name: "string"}, Tag: 1}}}},
-				Cubes:   []Cube{{Name: "ValidateOrder", Input: "CreateOrder", Output: "CreateOrder", Backend: "risk/api"}},
-			},
-			wantErr: `cube ValidateOrder backend: backend name "risk/api" contains invalid character`,
-		},
-		{
 			name: "invalid cube error name",
 			doc: &Document{
 				Syntax:  "orq/v1",
@@ -212,132 +180,6 @@ func TestValidateRejectsImportAndFlowShapeErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := Validate(tt.doc)
-			if err == nil {
-				t.Fatal("expected validation error")
-			}
-			if !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("Validate() error = %q, want substring %q", err, tt.wantErr)
-			}
-		})
-	}
-}
-
-func TestValidateBackendsBlock(t *testing.T) {
-	tests := []struct {
-		name    string
-		source  string
-		wantErr string
-	}{
-		{
-			name: "receiver backend without backends block",
-			source: `syntax = "orq/v1";
-package demo.v1;
-
-command CreateOrder {
-  id: string = 1;
-}
-
-receiver CreateOrderReceiver {
-  backend = orders;
-  accepts CreateOrder;
-}
-`,
-			wantErr: "receiver CreateOrderReceiver backend: backend orders is declared but no backends block exists",
-		},
-		{
-			name: "cube backend missing from backends block",
-			source: `syntax = "orq/v1";
-package demo.v1;
-
-backends {
-  orders @default;
-}
-
-command CreateOrder {
-  id: string = 1;
-}
-
-cube ValidateOrder {
-  backend = risk;
-  input CreateOrder;
-  output CreateOrder;
-}
-`,
-			wantErr: "cube ValidateOrder backend: backend risk is not declared in backends",
-		},
-		{
-			name: "invalid backends value",
-			source: `syntax = "orq/v1";
-package demo.v1;
-
-backends {
-  orders_api;
-  risk/api;
-}
-`,
-			wantErr: `backend risk/api: backend name "risk/api" contains invalid character`,
-		},
-		{
-			name: "multiple backends without default",
-			source: `syntax = "orq/v1";
-package demo.v1;
-
-backends {
-  orders;
-  pricing;
-}
-`,
-			wantErr: "backends block with multiple entries must declare exactly one @default backend",
-		},
-		{
-			name: "duplicate backend source alias",
-			source: `syntax = "orq/v1";
-package demo.v1;
-
-backends {
-  orders = order @default;
-  fulfillment = order;
-}
-`,
-			wantErr: "backends maps source backend order more than once",
-		},
-		{
-			name: "duplicate source alias in one backend",
-			source: `syntax = "orq/v1";
-package demo.v1;
-
-backends {
-  orders = order, order @default;
-}
-`,
-			wantErr: "backend orders repeats source alias order",
-		},
-		{
-			name: "backends after contract declarations",
-			source: `syntax = "orq/v1";
-package demo.v1;
-
-command CreateOrder {
-  id: string = 1;
-}
-
-backends {
-  orders @default;
-}
-`,
-			wantErr: "backends must be declared before contract declarations",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			doc, err := ParseBytes([]byte(tt.source))
-			if err != nil {
-				if !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("ParseBytes() error = %q, want substring %q", err, tt.wantErr)
-				}
-				return
-			}
-			err = Validate(doc)
 			if err == nil {
 				t.Fatal("expected validation error")
 			}

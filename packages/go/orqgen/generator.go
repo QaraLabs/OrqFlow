@@ -1,7 +1,8 @@
-// Package orqgen generates transport code from OrqFlow contracts.
+// Package orqgen generates Go contract types and worker adapters.
 package orqgen
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,73 +10,50 @@ import (
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
 
-type Options struct {
-	OutDir string
-}
-
-type outputLayout struct {
-	packageName    string
-	nativeDir      string
-	rpcDir         string
-	rpcImportPath  string
-	rpcPackageName string
-	gatewayPath    string
-}
+type Options struct{ OutDir string }
 
 func GenerateGo(doc *orqcontract.Document, options Options) error {
 	if err := orqcontract.Validate(doc); err != nil {
 		return err
 	}
-
-	layout, err := prepareOutputLayout(doc, options)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(layout.rpcDir, 0o755); err != nil {
-		return err
-	}
-	if err := renderProtoTransport(doc, layout); err != nil {
-		return err
-	}
-	if err := runProtoc(layout.rpcDir, layout.gatewayPath); err != nil {
-		return err
-	}
-	source, err := renderNativeGo(doc, layout.packageName, layout.rpcImportPath)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(layout.nativeDir, "contract.gen.go"), source, 0o644)
-}
-
-func prepareOutputLayout(doc *orqcontract.Document, options Options) (outputLayout, error) {
 	pkg := generatedPackage(doc)
-	goPackagePath, err := generatedGoPackagePath(doc)
-	if err != nil {
-		return outputLayout{}, err
+	if _, err := generatedGoPackagePath(doc); err != nil {
+		return err
 	}
 	dir := filepath.Join(options.OutDir, pkg)
-	rpcImportPath := strings.TrimRight(goPackagePath, "/") + "/rpc"
-	return outputLayout{
-		packageName:    pkg,
-		nativeDir:      dir,
-		rpcDir:         filepath.Join(dir, "rpc"),
-		rpcImportPath:  rpcImportPath,
-		rpcPackageName: pkg + "rpc",
-		gatewayPath:    filepath.Join(dir, "rpc", "contract.gateway.yaml"),
-	}, nil
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	source, err := renderNativeGo(doc, pkg)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "contract.gen.go"), source, 0o644)
 }
 
-func renderProtoTransport(doc *orqcontract.Document, layout outputLayout) error {
-	protoSource, err := renderProto(doc, layout.rpcImportPath, layout.rpcPackageName)
-	if err != nil {
-		return err
+func generatedPackage(doc *orqcontract.Document) string {
+	goPackage := doc.Options["go_package"]
+	if goPackage != "" {
+		if _, pkg, ok := strings.Cut(goPackage, ";"); ok && strings.TrimSpace(pkg) != "" {
+			return orqcontract.PackageName(pkg)
+		}
+		parts := strings.Split(strings.TrimSuffix(goPackage, "/"), "/")
+		return orqcontract.PackageName(parts[len(parts)-1])
 	}
-	if err := os.WriteFile(filepath.Join(layout.rpcDir, "contract.proto"), protoSource, 0o644); err != nil {
-		return err
+	parts := strings.Split(doc.Package, ".")
+	return orqcontract.PackageName(parts[len(parts)-1])
+}
+
+func generatedGoPackagePath(doc *orqcontract.Document) (string, error) {
+	goPackage := strings.TrimSpace(doc.Options["go_package"])
+	if goPackage == "" {
+		return "", fmt.Errorf("Go generation requires option go_package")
 	}
-	gatewayConfig, err := renderGatewayConfig(doc)
-	if err != nil {
-		return err
+	if path, _, ok := strings.Cut(goPackage, ";"); ok {
+		goPackage = strings.TrimSpace(path)
 	}
-	return os.WriteFile(layout.gatewayPath, gatewayConfig, 0o644)
+	if goPackage == "" || (!strings.Contains(goPackage, "/") && !strings.Contains(goPackage, ".")) {
+		return "", fmt.Errorf("option go_package must include a Go import path")
+	}
+	return goPackage, nil
 }

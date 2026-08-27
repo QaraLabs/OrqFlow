@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "packageManager": "pnpm@11.0.0",
   "engines": {
-    "node": ">=25",
+    "node": ">=24",
     "pnpm": ">=11"
   },
   "scripts": {
@@ -14,18 +14,6 @@
     "generate": "task generate",
     "lint": "task lint",
     "test": "task test",
-    "dev": "run-p dev:runtime dev:web",
-    "dev:runtime": "./bin/orqflow serve",
-    "dev:web": "pnpm --filter @orqflow/web dev",
-    "example": "run-p example:runtime example:worker example:deploy-and-web",
-    "example:runtime": "./bin/orqflow serve",
-    "example:deploy-and-web": "run-s example:deploy example:web",
-    "example:deploy": "bash scripts/example-deploy.sh",
-    "example:worker": "go run ./examples/orders-mini",
-    "example:demo": "go run ./examples/orders-mini/cmd/run-demo",
-    "example:web": "pnpm --filter @orqflow/web dev"
-  },
-  "devDependencies": {
-    "npm-run-all2": "^8.0.4"
+    "example": "task example"
   }
 }

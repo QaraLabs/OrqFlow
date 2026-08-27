@@ -1,9 +1,7 @@
 package orqcontract
 
 // RewriteQualifiedReferences rewrites alias-qualified symbol references inside a
-// root document. It is intended for modeler-managed edits such as import alias
-// renames where the UI updates the import declaration first and the backend
-// keeps the remaining references consistent before validation/save.
+// root document after import alias changes.
 func RewriteQualifiedReferences(doc *Document, aliases map[string]string) {
 	if doc == nil || len(aliases) == 0 {
 		return
@@ -15,10 +13,6 @@ func RewriteQualifiedReferences(doc *Document, aliases map[string]string) {
 	for index := range doc.Structs {
 		for fieldIndex := range doc.Structs[index].Fields {
 			doc.Structs[index].Fields[fieldIndex].Type = rewriteTypeRefAlias(doc.Structs[index].Fields[fieldIndex].Type, aliases)
-		}
-		for relationIndex := range doc.Structs[index].Relations {
-			doc.Structs[index].Relations[relationIndex].Target = rewriteTypeRefAlias(doc.Structs[index].Relations[relationIndex].Target, aliases)
-			doc.Structs[index].Relations[relationIndex].RemoteType = rewriteQualifiedAlias(doc.Structs[index].Relations[relationIndex].RemoteType, aliases)
 		}
 	}
 	for index := range doc.Receivers {

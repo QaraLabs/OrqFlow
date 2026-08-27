@@ -154,13 +154,8 @@ func TestDeployCommandPostsLocalWorkflow(t *testing.T) {
 	}))
 	defer server.Close()
 
-	cmd := newDeployCommand()
-	cmd.SilenceUsage = true
 	var output bytes.Buffer
-	cmd.SetOut(&output)
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"--local", "--url", server.URL, "--token", "token-1", workflowPath})
-	if err := cmd.Execute(); err != nil {
+	if err := runDeploy(context.Background(), []string{workflowPath, "--local", "--url", server.URL, "--token", "token-1"}, &output, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	if input.Source.Type != "local" || input.Source.Content == "" {

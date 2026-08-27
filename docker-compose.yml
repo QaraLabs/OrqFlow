@@ -1,23 +1,23 @@
-# Local Postgres helper for OrqFlow.
-#
-# The backend serve command can start this service when the default localhost
-# Postgres URL is unavailable. The service name must remain "postgres". The explicit port mapping
-# keeps localhost:5432 working across Linux, macOS, and Docker Desktop setups.
-# Data lives in a Docker volume so container-owned Postgres files do not make
-# the repository-local .orqflow directory unreadable to local tooling.
-
 services:
   postgres:
     image: docker.io/library/postgres:16-alpine
-    network_mode: bridge
+    env_file:
+      - path: .env
+        required: false
     ports:
-      - "5432:5432"
+      - "${ORQFLOW_POSTGRES_PORT:-5432}:5432"
     environment:
-      POSTGRES_DB: orqflow
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ${ORQFLOW_POSTGRES_DB:-orqflow}
+      POSTGRES_USER: ${ORQFLOW_POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${ORQFLOW_POSTGRES_PASSWORD:-postgres}
     volumes:
       - postgres-data:/var/lib/postgresql/data
 
 volumes:
   postgres-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.255.0/28

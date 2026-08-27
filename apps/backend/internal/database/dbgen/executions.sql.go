@@ -11,28 +11,221 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const activateServiceJobs = `-- name: ActivateServiceJobs :many
+WITH picked AS (
+  SELECT job.idempotency_key
+  FROM service_call_results AS job
+  JOIN workflow_executions AS execution ON execution.execution_id = job.execution_id
+  WHERE job.topic = ANY($6::text[])
+    AND job.available_at <= $5
+    AND execution.status = $7
+    AND (
+      job.status = $8
+      OR (job.status = $1 AND job.lease_expires_at < $5)
+    )
+  ORDER BY job.available_at, job.created_at
+  LIMIT $9
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE service_call_results AS job
+SET status = $1,
+    worker_id = $2,
+    lease_token = $3,
+    lease_expires_at = $4,
+    attempt = job.attempt + 1,
+    updated_at = $5
+FROM picked
+WHERE job.idempotency_key = picked.idempotency_key
+RETURNING job.idempotency_key,
+          job.request_id,
+          job.execution_id,
+          job.block_id,
+          job.topic,
+          job.input,
+          job.status,
+          job.response,
+          job.error,
+          job.worker_id,
+          job.lease_token,
+          job.lease_expires_at,
+          job.attempt,
+          job.available_at,
+          job.created_at,
+          job.updated_at
+`
+
+type ActivateServiceJobsParams struct {
+	LeasedStatus           string             `json:"leased_status"`
+	WorkerID               pgtype.Text        `json:"worker_id"`
+	LeaseToken             pgtype.Text        `json:"lease_token"`
+	LeaseExpiresAt         pgtype.Timestamptz `json:"lease_expires_at"`
+	Now                    pgtype.Timestamptz `json:"now"`
+	Topics                 []string           `json:"topics"`
+	WaitingExecutionStatus string             `json:"waiting_execution_status"`
+	AvailableStatus        string             `json:"available_status"`
+	LimitRows              int32              `json:"limit_rows"`
+}
+
+func (q *Queries) ActivateServiceJobs(ctx context.Context, arg ActivateServiceJobsParams) ([]ServiceCallResult, error) {
+	rows, err := q.db.Query(ctx, activateServiceJobs,
+		arg.LeasedStatus,
+		arg.WorkerID,
+		arg.LeaseToken,
+		arg.LeaseExpiresAt,
+		arg.Now,
+		arg.Topics,
+		arg.WaitingExecutionStatus,
+		arg.AvailableStatus,
+		arg.LimitRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ServiceCallResult{}
+	for rows.Next() {
+		var i ServiceCallResult
+		if err := rows.Scan(
+			&i.IdempotencyKey,
+			&i.RequestID,
+			&i.ExecutionID,
+			&i.BlockID,
+			&i.Topic,
+			&i.Input,
+			&i.Status,
+			&i.Response,
+			&i.Error,
+			&i.WorkerID,
+			&i.LeaseToken,
+			&i.LeaseExpiresAt,
+			&i.Attempt,
+			&i.AvailableAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cancelMissingRequestWorkflowExecutions = `-- name: CancelMissingRequestWorkflowExecutions :exec
+UPDATE workflow_executions
+SET status = $1,
+    lease_owner = NULL,
+    lease_expires_at = NULL,
+    updated_at = $2
+WHERE request_id = $3
+  AND status = ANY($4::text[])
+  AND NOT (execution_id = ANY($5::text[]))
+`
+
+type CancelMissingRequestWorkflowExecutionsParams struct {
+	CancelledStatus    string             `json:"cancelled_status"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	RequestID          string             `json:"request_id"`
+	LiveStatuses       []string           `json:"live_statuses"`
+	ActiveExecutionIds []string           `json:"active_execution_ids"`
+}
+
+func (q *Queries) CancelMissingRequestWorkflowExecutions(ctx context.Context, arg CancelMissingRequestWorkflowExecutionsParams) error {
+	_, err := q.db.Exec(ctx, cancelMissingRequestWorkflowExecutions,
+		arg.CancelledStatus,
+		arg.UpdatedAt,
+		arg.RequestID,
+		arg.LiveStatuses,
+		arg.ActiveExecutionIds,
+	)
+	return err
+}
+
+const cancelRequestServiceJobs = `-- name: CancelRequestServiceJobs :exec
+UPDATE service_call_results
+SET status = $1,
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    updated_at = $2
+WHERE request_id = $3
+  AND status = ANY($4::text[])
+`
+
+type CancelRequestServiceJobsParams struct {
+	CancelledStatus string             `json:"cancelled_status"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+	RequestID       string             `json:"request_id"`
+	LiveStatuses    []string           `json:"live_statuses"`
+}
+
+func (q *Queries) CancelRequestServiceJobs(ctx context.Context, arg CancelRequestServiceJobsParams) error {
+	_, err := q.db.Exec(ctx, cancelRequestServiceJobs,
+		arg.CancelledStatus,
+		arg.UpdatedAt,
+		arg.RequestID,
+		arg.LiveStatuses,
+	)
+	return err
+}
+
+const cancelServiceJobsForCancelledExecutions = `-- name: CancelServiceJobsForCancelledExecutions :exec
+UPDATE service_call_results AS job
+SET status = $1,
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    updated_at = $2
+FROM workflow_executions AS execution
+WHERE job.execution_id = execution.execution_id
+  AND execution.request_id = $3
+  AND execution.status = $4
+  AND job.status = ANY($5::text[])
+`
+
+type CancelServiceJobsForCancelledExecutionsParams struct {
+	CancelledStatus          string             `json:"cancelled_status"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	RequestID                string             `json:"request_id"`
+	CancelledExecutionStatus string             `json:"cancelled_execution_status"`
+	LiveStatuses             []string           `json:"live_statuses"`
+}
+
+func (q *Queries) CancelServiceJobsForCancelledExecutions(ctx context.Context, arg CancelServiceJobsForCancelledExecutionsParams) error {
+	_, err := q.db.Exec(ctx, cancelServiceJobsForCancelledExecutions,
+		arg.CancelledStatus,
+		arg.UpdatedAt,
+		arg.RequestID,
+		arg.CancelledExecutionStatus,
+		arg.LiveStatuses,
+	)
+	return err
+}
+
 const claimReadyWorkflowExecutions = `-- name: ClaimReadyWorkflowExecutions :many
 WITH picked AS (
   SELECT execution_id
   FROM workflow_executions
   WHERE (
-      status = 'ready'
-      AND run_at <= $3
+      workflow_executions.status = $5
+      AND run_at <= $4
     )
     OR (
-      status = 'leased'
-      AND lease_expires_at < $3
+      workflow_executions.status = $1
+      AND lease_expires_at < $4
     )
   ORDER BY run_at ASC, created_at ASC
-  LIMIT $4
+  LIMIT $6
   FOR UPDATE SKIP LOCKED
 )
 UPDATE workflow_executions AS e
-SET status = 'leased',
-    lease_owner = $1,
-    lease_expires_at = $2,
+SET status = $1,
+    lease_owner = $2,
+    lease_expires_at = $3,
     attempt = e.attempt + 1,
-    updated_at = $3
+    updated_at = $4
 FROM picked
 WHERE e.execution_id = picked.execution_id
 RETURNING e.execution_id,
@@ -51,17 +244,21 @@ RETURNING e.execution_id,
 `
 
 type ClaimReadyWorkflowExecutionsParams struct {
+	LeasedStatus   string             `json:"leased_status"`
 	LeaseOwner     pgtype.Text        `json:"lease_owner"`
 	LeaseExpiresAt pgtype.Timestamptz `json:"lease_expires_at"`
 	Now            pgtype.Timestamptz `json:"now"`
+	ReadyStatus    string             `json:"ready_status"`
 	LimitRows      int32              `json:"limit_rows"`
 }
 
 func (q *Queries) ClaimReadyWorkflowExecutions(ctx context.Context, arg ClaimReadyWorkflowExecutionsParams) ([]WorkflowExecution, error) {
 	rows, err := q.db.Query(ctx, claimReadyWorkflowExecutions,
+		arg.LeasedStatus,
 		arg.LeaseOwner,
 		arg.LeaseExpiresAt,
 		arg.Now,
+		arg.ReadyStatus,
 		arg.LimitRows,
 	)
 	if err != nil {
@@ -124,6 +321,380 @@ func (q *Queries) CompleteServiceCallResult(ctx context.Context, arg CompleteSer
 	return err
 }
 
+const completeServiceJob = `-- name: CompleteServiceJob :one
+WITH completed AS (
+  UPDATE service_call_results AS job
+  SET status = $1,
+      response = $2::jsonb,
+      error = NULL,
+      updated_at = $3
+  WHERE job.idempotency_key = $4
+    AND job.status = $5
+    AND job.lease_token = $6
+  RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+), wake AS (
+  UPDATE workflow_executions AS execution
+  SET status = $7,
+      run_at = $3,
+      lease_owner = NULL,
+      lease_expires_at = NULL,
+      updated_at = $3
+  FROM completed
+  WHERE execution.execution_id = completed.execution_id
+    AND execution.status = $8
+  RETURNING execution.execution_id
+)
+SELECT completed.idempotency_key, completed.request_id, completed.execution_id, completed.block_id, completed.topic, completed.input, completed.status, completed.response, completed.error, completed.worker_id, completed.lease_token, completed.lease_expires_at, completed.attempt, completed.available_at, completed.created_at, completed.updated_at
+FROM completed
+WHERE EXISTS (SELECT 1 FROM wake)
+`
+
+type CompleteServiceJobParams struct {
+	CompletedStatus string             `json:"completed_status"`
+	Response        []byte             `json:"response"`
+	Now             pgtype.Timestamptz `json:"now"`
+	IdempotencyKey  string             `json:"idempotency_key"`
+	LeasedStatus    string             `json:"leased_status"`
+	LeaseToken      pgtype.Text        `json:"lease_token"`
+	ReadyStatus     string             `json:"ready_status"`
+	WaitingStatus   string             `json:"waiting_status"`
+}
+
+type CompleteServiceJobRow struct {
+	IdempotencyKey string             `json:"idempotency_key"`
+	RequestID      string             `json:"request_id"`
+	ExecutionID    string             `json:"execution_id"`
+	BlockID        string             `json:"block_id"`
+	Topic          string             `json:"topic"`
+	Input          []byte             `json:"input"`
+	Status         string             `json:"status"`
+	Response       []byte             `json:"response"`
+	Error          pgtype.Text        `json:"error"`
+	WorkerID       pgtype.Text        `json:"worker_id"`
+	LeaseToken     pgtype.Text        `json:"lease_token"`
+	LeaseExpiresAt pgtype.Timestamptz `json:"lease_expires_at"`
+	Attempt        int32              `json:"attempt"`
+	AvailableAt    pgtype.Timestamptz `json:"available_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) CompleteServiceJob(ctx context.Context, arg CompleteServiceJobParams) (CompleteServiceJobRow, error) {
+	row := q.db.QueryRow(ctx, completeServiceJob,
+		arg.CompletedStatus,
+		arg.Response,
+		arg.Now,
+		arg.IdempotencyKey,
+		arg.LeasedStatus,
+		arg.LeaseToken,
+		arg.ReadyStatus,
+		arg.WaitingStatus,
+	)
+	var i CompleteServiceJobRow
+	err := row.Scan(
+		&i.IdempotencyKey,
+		&i.RequestID,
+		&i.ExecutionID,
+		&i.BlockID,
+		&i.Topic,
+		&i.Input,
+		&i.Status,
+		&i.Response,
+		&i.Error,
+		&i.WorkerID,
+		&i.LeaseToken,
+		&i.LeaseExpiresAt,
+		&i.Attempt,
+		&i.AvailableAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const extendServiceJob = `-- name: ExtendServiceJob :one
+UPDATE service_call_results
+SET lease_expires_at = $1,
+    updated_at = $2
+WHERE idempotency_key = $3
+  AND status = $4
+  AND lease_token = $5
+RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+`
+
+type ExtendServiceJobParams struct {
+	LeaseExpiresAt pgtype.Timestamptz `json:"lease_expires_at"`
+	Now            pgtype.Timestamptz `json:"now"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	LeasedStatus   string             `json:"leased_status"`
+	LeaseToken     pgtype.Text        `json:"lease_token"`
+}
+
+func (q *Queries) ExtendServiceJob(ctx context.Context, arg ExtendServiceJobParams) (ServiceCallResult, error) {
+	row := q.db.QueryRow(ctx, extendServiceJob,
+		arg.LeaseExpiresAt,
+		arg.Now,
+		arg.IdempotencyKey,
+		arg.LeasedStatus,
+		arg.LeaseToken,
+	)
+	var i ServiceCallResult
+	err := row.Scan(
+		&i.IdempotencyKey,
+		&i.RequestID,
+		&i.ExecutionID,
+		&i.BlockID,
+		&i.Topic,
+		&i.Input,
+		&i.Status,
+		&i.Response,
+		&i.Error,
+		&i.WorkerID,
+		&i.LeaseToken,
+		&i.LeaseExpiresAt,
+		&i.Attempt,
+		&i.AvailableAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const failServiceJob = `-- name: FailServiceJob :one
+WITH failed AS (
+  UPDATE service_call_results AS job
+  SET status = $1,
+      response = '{}'::jsonb,
+      error = $2,
+      updated_at = $3
+  WHERE job.idempotency_key = $4
+    AND job.status = $5
+    AND job.lease_token = $6
+  RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+), wake AS (
+  UPDATE workflow_executions AS execution
+  SET status = $7,
+      run_at = $3,
+      lease_owner = NULL,
+      lease_expires_at = NULL,
+      updated_at = $3
+  FROM failed
+  WHERE execution.execution_id = failed.execution_id
+    AND execution.status = $8
+  RETURNING execution.execution_id
+)
+SELECT failed.idempotency_key, failed.request_id, failed.execution_id, failed.block_id, failed.topic, failed.input, failed.status, failed.response, failed.error, failed.worker_id, failed.lease_token, failed.lease_expires_at, failed.attempt, failed.available_at, failed.created_at, failed.updated_at
+FROM failed
+WHERE EXISTS (SELECT 1 FROM wake)
+`
+
+type FailServiceJobParams struct {
+	FailedStatus   string             `json:"failed_status"`
+	Error          pgtype.Text        `json:"error"`
+	Now            pgtype.Timestamptz `json:"now"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	LeasedStatus   string             `json:"leased_status"`
+	LeaseToken     pgtype.Text        `json:"lease_token"`
+	ReadyStatus    string             `json:"ready_status"`
+	WaitingStatus  string             `json:"waiting_status"`
+}
+
+type FailServiceJobRow struct {
+	IdempotencyKey string             `json:"idempotency_key"`
+	RequestID      string             `json:"request_id"`
+	ExecutionID    string             `json:"execution_id"`
+	BlockID        string             `json:"block_id"`
+	Topic          string             `json:"topic"`
+	Input          []byte             `json:"input"`
+	Status         string             `json:"status"`
+	Response       []byte             `json:"response"`
+	Error          pgtype.Text        `json:"error"`
+	WorkerID       pgtype.Text        `json:"worker_id"`
+	LeaseToken     pgtype.Text        `json:"lease_token"`
+	LeaseExpiresAt pgtype.Timestamptz `json:"lease_expires_at"`
+	Attempt        int32              `json:"attempt"`
+	AvailableAt    pgtype.Timestamptz `json:"available_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) FailServiceJob(ctx context.Context, arg FailServiceJobParams) (FailServiceJobRow, error) {
+	row := q.db.QueryRow(ctx, failServiceJob,
+		arg.FailedStatus,
+		arg.Error,
+		arg.Now,
+		arg.IdempotencyKey,
+		arg.LeasedStatus,
+		arg.LeaseToken,
+		arg.ReadyStatus,
+		arg.WaitingStatus,
+	)
+	var i FailServiceJobRow
+	err := row.Scan(
+		&i.IdempotencyKey,
+		&i.RequestID,
+		&i.ExecutionID,
+		&i.BlockID,
+		&i.Topic,
+		&i.Input,
+		&i.Status,
+		&i.Response,
+		&i.Error,
+		&i.WorkerID,
+		&i.LeaseToken,
+		&i.LeaseExpiresAt,
+		&i.Attempt,
+		&i.AvailableAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const findWaitingExecutions = `-- name: FindWaitingExecutions :many
+SELECT execution.execution_id,
+       execution.request_id,
+       execution.workflow_snapshot_id,
+       execution.block_id,
+       execution.status,
+       execution.run_at,
+       execution.waiting_topic,
+       execution.lease_owner,
+       execution.lease_expires_at,
+       execution.attempt,
+       execution.idempotency_key,
+       execution.created_at,
+       execution.updated_at
+FROM workflow_executions AS execution
+JOIN requests AS request ON request.request_id = execution.request_id
+WHERE execution.status = ANY($1::text[])
+  AND execution.waiting_topic = $2
+  AND ($3::text = '' OR request.request_id = $3)
+  AND ($4::text = '' OR request.business_key = $4)
+ORDER BY execution.created_at
+LIMIT 2
+`
+
+type FindWaitingExecutionsParams struct {
+	WaitingStatuses []string    `json:"waiting_statuses"`
+	Topic           pgtype.Text `json:"topic"`
+	RequestID       string      `json:"request_id"`
+	BusinessKey     string      `json:"business_key"`
+}
+
+func (q *Queries) FindWaitingExecutions(ctx context.Context, arg FindWaitingExecutionsParams) ([]WorkflowExecution, error) {
+	rows, err := q.db.Query(ctx, findWaitingExecutions,
+		arg.WaitingStatuses,
+		arg.Topic,
+		arg.RequestID,
+		arg.BusinessKey,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowExecution{}
+	for rows.Next() {
+		var i WorkflowExecution
+		if err := rows.Scan(
+			&i.ExecutionID,
+			&i.RequestID,
+			&i.WorkflowSnapshotID,
+			&i.BlockID,
+			&i.Status,
+			&i.RunAt,
+			&i.WaitingTopic,
+			&i.LeaseOwner,
+			&i.LeaseExpiresAt,
+			&i.Attempt,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getServiceJob = `-- name: GetServiceJob :one
+SELECT idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+FROM service_call_results
+WHERE idempotency_key = $1
+`
+
+func (q *Queries) GetServiceJob(ctx context.Context, idempotencyKey string) (ServiceCallResult, error) {
+	row := q.db.QueryRow(ctx, getServiceJob, idempotencyKey)
+	var i ServiceCallResult
+	err := row.Scan(
+		&i.IdempotencyKey,
+		&i.RequestID,
+		&i.ExecutionID,
+		&i.BlockID,
+		&i.Topic,
+		&i.Input,
+		&i.Status,
+		&i.Response,
+		&i.Error,
+		&i.WorkerID,
+		&i.LeaseToken,
+		&i.LeaseExpiresAt,
+		&i.Attempt,
+		&i.AvailableAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listServiceJobs = `-- name: ListServiceJobs :many
+SELECT idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+FROM service_call_results
+ORDER BY updated_at DESC
+LIMIT $1
+`
+
+func (q *Queries) ListServiceJobs(ctx context.Context, limitRows int32) ([]ServiceCallResult, error) {
+	rows, err := q.db.Query(ctx, listServiceJobs, limitRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ServiceCallResult{}
+	for rows.Next() {
+		var i ServiceCallResult
+		if err := rows.Scan(
+			&i.IdempotencyKey,
+			&i.RequestID,
+			&i.ExecutionID,
+			&i.BlockID,
+			&i.Topic,
+			&i.Input,
+			&i.Status,
+			&i.Response,
+			&i.Error,
+			&i.WorkerID,
+			&i.LeaseToken,
+			&i.LeaseExpiresAt,
+			&i.Attempt,
+			&i.AvailableAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkflowExecutionsByRequest = `-- name: ListWorkflowExecutionsByRequest :many
 SELECT execution_id,
        request_id,
@@ -184,105 +755,107 @@ SET status = $1,
     lease_expires_at = NULL,
     updated_at = $2
 WHERE request_id = $3
-  AND status IN ('ready', 'leased', 'waiting')
+  AND status = ANY($4::text[])
 `
 
 type MarkRequestWorkflowExecutionsTerminalParams struct {
-	Status    string             `json:"status"`
-	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
-	RequestID string             `json:"request_id"`
+	Status       string             `json:"status"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	RequestID    string             `json:"request_id"`
+	LiveStatuses []string           `json:"live_statuses"`
 }
 
 func (q *Queries) MarkRequestWorkflowExecutionsTerminal(ctx context.Context, arg MarkRequestWorkflowExecutionsTerminalParams) error {
-	_, err := q.db.Exec(ctx, markRequestWorkflowExecutionsTerminal, arg.Status, arg.UpdatedAt, arg.RequestID)
+	_, err := q.db.Exec(ctx, markRequestWorkflowExecutionsTerminal,
+		arg.Status,
+		arg.UpdatedAt,
+		arg.RequestID,
+		arg.LiveStatuses,
+	)
 	return err
 }
 
-const runtimeQueueStatusCounts = `-- name: RuntimeQueueStatusCounts :many
-SELECT status,
-       COUNT(*)::integer AS count,
-       MIN(run_at) AS oldest_run_at,
-       MIN(lease_expires_at) AS next_lease_expiry
-FROM workflow_executions
-WHERE status IN ('ready', 'leased', 'waiting', 'incident')
-GROUP BY status
-ORDER BY status
+const releaseServiceJob = `-- name: ReleaseServiceJob :one
+UPDATE service_call_results
+SET status = $1,
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    available_at = $2,
+    updated_at = $2
+WHERE idempotency_key = $3
+  AND status = $4
+  AND lease_token = $5
+RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
 `
 
-type RuntimeQueueStatusCountsRow struct {
-	Status          string      `json:"status"`
-	Count           int32       `json:"count"`
-	OldestRunAt     interface{} `json:"oldest_run_at"`
-	NextLeaseExpiry interface{} `json:"next_lease_expiry"`
+type ReleaseServiceJobParams struct {
+	AvailableStatus string             `json:"available_status"`
+	Now             pgtype.Timestamptz `json:"now"`
+	IdempotencyKey  string             `json:"idempotency_key"`
+	LeasedStatus    string             `json:"leased_status"`
+	LeaseToken      pgtype.Text        `json:"lease_token"`
 }
 
-func (q *Queries) RuntimeQueueStatusCounts(ctx context.Context) ([]RuntimeQueueStatusCountsRow, error) {
-	rows, err := q.db.Query(ctx, runtimeQueueStatusCounts)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RuntimeQueueStatusCountsRow{}
-	for rows.Next() {
-		var i RuntimeQueueStatusCountsRow
-		if err := rows.Scan(
-			&i.Status,
-			&i.Count,
-			&i.OldestRunAt,
-			&i.NextLeaseExpiry,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) ReleaseServiceJob(ctx context.Context, arg ReleaseServiceJobParams) (ServiceCallResult, error) {
+	row := q.db.QueryRow(ctx, releaseServiceJob,
+		arg.AvailableStatus,
+		arg.Now,
+		arg.IdempotencyKey,
+		arg.LeasedStatus,
+		arg.LeaseToken,
+	)
+	var i ServiceCallResult
+	err := row.Scan(
+		&i.IdempotencyKey,
+		&i.RequestID,
+		&i.ExecutionID,
+		&i.BlockID,
+		&i.Topic,
+		&i.Input,
+		&i.Status,
+		&i.Response,
+		&i.Error,
+		&i.WorkerID,
+		&i.LeaseToken,
+		&i.LeaseExpiresAt,
+		&i.Attempt,
+		&i.AvailableAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
-const runtimeWorkerLeases = `-- name: RuntimeWorkerLeases :many
-SELECT lease_owner,
-       COUNT(*)::integer AS leased_count,
-       MAX(updated_at) AS last_seen_at,
-       MIN(lease_expires_at) AS next_lease_expiry
-FROM workflow_executions
-WHERE status = 'leased'
-  AND lease_owner IS NOT NULL
-GROUP BY lease_owner
-ORDER BY lease_owner
+const retryServiceJob = `-- name: RetryServiceJob :exec
+UPDATE service_call_results
+SET status = $1,
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    available_at = $2,
+    updated_at = $3
+WHERE idempotency_key = $4
+  AND status = $5
 `
 
-type RuntimeWorkerLeasesRow struct {
-	LeaseOwner      pgtype.Text `json:"lease_owner"`
-	LeasedCount     int32       `json:"leased_count"`
-	LastSeenAt      interface{} `json:"last_seen_at"`
-	NextLeaseExpiry interface{} `json:"next_lease_expiry"`
+type RetryServiceJobParams struct {
+	AvailableStatus string             `json:"available_status"`
+	AvailableAt     pgtype.Timestamptz `json:"available_at"`
+	Now             pgtype.Timestamptz `json:"now"`
+	IdempotencyKey  string             `json:"idempotency_key"`
+	FailedStatus    string             `json:"failed_status"`
 }
 
-func (q *Queries) RuntimeWorkerLeases(ctx context.Context) ([]RuntimeWorkerLeasesRow, error) {
-	rows, err := q.db.Query(ctx, runtimeWorkerLeases)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RuntimeWorkerLeasesRow{}
-	for rows.Next() {
-		var i RuntimeWorkerLeasesRow
-		if err := rows.Scan(
-			&i.LeaseOwner,
-			&i.LeasedCount,
-			&i.LastSeenAt,
-			&i.NextLeaseExpiry,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) RetryServiceJob(ctx context.Context, arg RetryServiceJobParams) error {
+	_, err := q.db.Exec(ctx, retryServiceJob,
+		arg.AvailableStatus,
+		arg.AvailableAt,
+		arg.Now,
+		arg.IdempotencyKey,
+		arg.FailedStatus,
+	)
+	return err
 }
 
 const upsertServiceCallResult = `-- name: UpsertServiceCallResult :one
@@ -291,6 +864,8 @@ INSERT INTO service_call_results (
   request_id,
   execution_id,
   block_id,
+  topic,
+  input,
   status,
   response,
   error,
@@ -304,8 +879,10 @@ INSERT INTO service_call_results (
   $5,
   $6::jsonb,
   $7,
-  $8,
-  $9
+  $8::jsonb,
+  $9,
+  $10,
+  $11
 )
 ON CONFLICT (idempotency_key) DO UPDATE
 SET idempotency_key = service_call_results.idempotency_key
@@ -313,6 +890,8 @@ RETURNING idempotency_key,
           request_id,
           execution_id,
           block_id,
+          topic,
+          input,
           status,
           response,
           error,
@@ -326,6 +905,8 @@ type UpsertServiceCallResultParams struct {
 	RequestID      string             `json:"request_id"`
 	ExecutionID    string             `json:"execution_id"`
 	BlockID        string             `json:"block_id"`
+	Topic          string             `json:"topic"`
+	Input          []byte             `json:"input"`
 	Status         string             `json:"status"`
 	Response       []byte             `json:"response"`
 	Error          pgtype.Text        `json:"error"`
@@ -338,6 +919,8 @@ type UpsertServiceCallResultRow struct {
 	RequestID      string             `json:"request_id"`
 	ExecutionID    string             `json:"execution_id"`
 	BlockID        string             `json:"block_id"`
+	Topic          string             `json:"topic"`
+	Input          []byte             `json:"input"`
 	Status         string             `json:"status"`
 	Response       []byte             `json:"response"`
 	Error          pgtype.Text        `json:"error"`
@@ -352,6 +935,8 @@ func (q *Queries) UpsertServiceCallResult(ctx context.Context, arg UpsertService
 		arg.RequestID,
 		arg.ExecutionID,
 		arg.BlockID,
+		arg.Topic,
+		arg.Input,
 		arg.Status,
 		arg.Response,
 		arg.Error,
@@ -364,6 +949,8 @@ func (q *Queries) UpsertServiceCallResult(ctx context.Context, arg UpsertService
 		&i.RequestID,
 		&i.ExecutionID,
 		&i.BlockID,
+		&i.Topic,
+		&i.Input,
 		&i.Status,
 		&i.Response,
 		&i.Error,
@@ -412,11 +999,11 @@ SET request_id = EXCLUDED.request_id,
     run_at = EXCLUDED.run_at,
     waiting_topic = EXCLUDED.waiting_topic,
     lease_owner = CASE
-      WHEN EXCLUDED.status IN ('ready', 'waiting', 'completed', 'cancelled', 'incident') THEN NULL
+      WHEN EXCLUDED.status = ANY($14::text[]) THEN NULL
       ELSE workflow_executions.lease_owner
     END,
     lease_expires_at = CASE
-      WHEN EXCLUDED.status IN ('ready', 'waiting', 'completed', 'cancelled', 'incident') THEN NULL
+      WHEN EXCLUDED.status = ANY($14::text[]) THEN NULL
       ELSE workflow_executions.lease_expires_at
     END,
     idempotency_key = EXCLUDED.idempotency_key,
@@ -437,6 +1024,7 @@ type UpsertWorkflowExecutionParams struct {
 	IdempotencyKey     string             `json:"idempotency_key"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	ClearLeaseStatuses []string           `json:"clear_lease_statuses"`
 }
 
 func (q *Queries) UpsertWorkflowExecution(ctx context.Context, arg UpsertWorkflowExecutionParams) error {
@@ -454,6 +1042,7 @@ func (q *Queries) UpsertWorkflowExecution(ctx context.Context, arg UpsertWorkflo
 		arg.IdempotencyKey,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.ClearLeaseStatuses,
 	)
 	return err
 }

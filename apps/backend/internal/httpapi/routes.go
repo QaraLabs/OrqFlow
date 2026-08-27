@@ -2,9 +2,12 @@
 package httpapi
 
 const (
-	routeOpenAPI     = "/api/v1/openapi.json"
-	routeWorkflow    = "/api/v1/workflow"
-	routeDeployments = "/api/v1/deployments"
+	routeWorkflow     = "/api/v1/workflow"
+	routeDeployments  = "/api/v1/deployments"
+	routeJobs         = "/api/v1/jobs"
+	routeJobsActivate = routeJobs + "/activate"
+	routeJobsByID     = routeJobs + "/"
+	routeMessages     = "/api/v1/messages/"
 
 	routeRequests        = "/api/v1/requests"
 	routeRequestsByID    = routeRequests + "/"
@@ -18,23 +21,19 @@ const (
 	routePublicTasksByID    = routePublicTasks + "/"
 	routePublicTaskComplete = routePublicTasks + "/{taskTopic}/complete"
 
-	routeOperatorRequests        = "/api/v1/operator/requests"
-	routeOperatorRequestsByID    = routeOperatorRequests + "/"
-	routeOperatorRequestsSearch  = routeOperatorRequests + "/search"
-	routeOperatorRequestActions  = routeOperatorRequests + "/{requestId}/actions"
-	routeOperatorRequestTeleport = routeOperatorRequests + "/{requestId}/teleport"
-	routeOperatorRuntime         = "/api/v1/operator/runtime"
-	routeOperatorRuntimeQueue    = "/api/v1/operator/runtime/queue"
-	routeOperatorStream          = "/api/v1/operator/stream"
-	routeOperatorLogs            = "/api/v1/operator/logs"
-	routeOperatorTopics          = "/api/v1/operator/topics"
-	routeOperatorWorkers         = "/api/v1/operator/workers"
+	routeOperatorRequests       = "/api/v1/operator/requests"
+	routeOperatorRequestsByID   = routeOperatorRequests + "/"
+	routeOperatorRequestsSearch = routeOperatorRequests + "/search"
+	routeOperatorRequestActions = routeOperatorRequests + "/{requestId}/actions"
+	routeOperatorRuntime        = "/api/v1/operator/runtime"
+	routeOperatorStream         = "/api/v1/operator/stream"
+	routeOperatorJobs           = "/api/v1/operator/jobs"
 )
 
 const (
 	requestPathExecutions = "executions"
 	requestPathMessages   = "messages"
+	requestPathVariables  = "variables"
 	taskPathComplete      = "complete"
 	operatorPathActions   = "actions"
-	operatorPathTeleport  = "teleport"
 )

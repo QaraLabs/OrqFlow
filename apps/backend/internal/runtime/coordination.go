@@ -1,76 +1,14 @@
 package runtime
 
 import (
-	"fmt"
 	"slices"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
 
 const (
-	systemPathRollbackStack = "rollback.stack"
-	systemPathJoins         = "joins"
+	systemPathJoins = "joins"
 )
-
-func (step advanceStep) recordRollback(block BlockSpec, response map[string]any) {
-	entry := map[string]any{
-		"blockId":  block.ID,
-		"topic":    block.UndoTopic,
-		"response": response,
-	}
-	if block.Backend != "" {
-		entry["backend"] = block.Backend
-	}
-	stack := step.rollbackStack()
-	stack = append(stack, entry)
-	workflow.SetSystemValue(step.request.Context, systemPathRollbackStack, stack)
-}
-
-func (step advanceStep) rollbackStack() []any {
-	value, ok := workflow.Get(step.request.Context, workflow.SystemContextKey+"."+systemPathRollbackStack)
-	if !ok {
-		return nil
-	}
-	stack, _ := value.([]any)
-	return stack
-}
-
-func (step advanceStep) runRollback(executionID string, endBlock BlockSpec) bool {
-	stack := step.rollbackStack()
-	if len(stack) == 0 {
-		return true
-	}
-	step.addEvent(executionID, workflow.EventTypeRollbackStarted, "rollback started", workflow.NewEventPayload(workflow.PayloadBlockID(endBlock.ID)))
-	for index := len(stack) - 1; index >= 0; index-- {
-		entryMap, _ := stack[index].(map[string]any)
-		topic, _ := entryMap["topic"].(string)
-		blockID, _ := entryMap["blockId"].(string)
-		if topic == "" {
-			step.markIncidentByID(executionID, endBlock.ID, fmt.Sprintf("rollback entry for block %s has no undo topic", blockID), "rollback failed", workflow.NewEventPayload(workflow.PayloadBlockID(endBlock.ID)))
-			return false
-		}
-		undoBlock := BlockSpec{ID: fmt.Sprintf("%s-rollback-%d-%s", endBlock.ID, index, blockID), Title: topic, Kind: BlockKindService, Topic: topic, Backend: stringValue(entryMap["backend"])}
-		mutations, err := step.executeService(ExecutionState{ExecutionID: executionID, BlockID: undoBlock.ID}, undoBlock)
-		if err != nil {
-			step.markIncidentByID(executionID, endBlock.ID, err.Error(), "rollback undo failed", workflow.NewEventPayload(workflow.PayloadBlockID(endBlock.ID), workflow.PayloadTopic(topic), workflow.PayloadError(err.Error())))
-			return false
-		}
-		for path, value := range mutations {
-			if err := Set(step.request.Context, path, value); err != nil {
-				step.markIncidentByID(executionID, endBlock.ID, err.Error(), "rollback mutations failed", workflow.NewEventPayload(workflow.PayloadBlockID(endBlock.ID), workflow.PayloadTopic(topic), workflow.PayloadError(err.Error())))
-				return false
-			}
-		}
-		step.addEvent(executionID, workflow.EventTypeRollbackStepCompleted, "rollback undo completed", workflow.NewEventPayload(workflow.PayloadBlockID(blockID), workflow.PayloadTopic(topic)))
-	}
-	workflow.SetSystemValue(step.request.Context, systemPathRollbackStack, []any{})
-	return true
-}
-
-func stringValue(value any) string {
-	text, _ := value.(string)
-	return text
-}
 
 func (step advanceStep) joinArrivals(joinID, groupID string) map[string]bool {
 	value, ok := workflow.Get(step.request.Context, workflow.SystemContextKey+"."+systemPathJoins+"."+joinID+"."+groupID)

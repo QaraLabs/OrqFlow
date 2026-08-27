@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -10,13 +9,6 @@ import (
 
 func (step advanceStep) routeServiceFailure(idx int, execution ExecutionState, block BlockSpec, execErr error) {
 	current := step.request.Blocks[block.ID]
-	failMessage, isFail := failReason(execErr)
-	if errors.Is(execErr, workflow.ErrBackendNotConfigured) {
-		current.LastError = execErr.Error()
-		step.request.Blocks[block.ID] = current
-		step.markIncident(idx, execution, block, execErr.Error(), "service backend is not configured", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend), workflow.PayloadError(execErr.Error())))
-		return
-	}
 	if declared, ok := MatchBlockError(block, execErr.Error()); ok {
 		errorName := declared.Name
 		current.LastError = block.Title + "." + errorName
@@ -24,21 +16,25 @@ func (step advanceStep) routeServiceFailure(idx int, execution ExecutionState, b
 		if target := ErrorRouteTarget(block, errorName); target != "" {
 			step.completeBlock(block.ID)
 			step.activateNextBlock(idx, target, execution.ExecutionID)
-			step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicErrorRouted, "declared service error routed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend), workflow.PayloadError(errorName), workflow.PayloadTo(target)))
+			step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicErrorRouted, "declared service error routed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadError(errorName), workflow.PayloadTo(target)))
 			step.addEvent(execution.ExecutionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", target), workflow.NewEventPayload(workflow.PayloadBlockID(target)))
 			return
 		}
 		if block.FailTarget != "" {
 			step.completeBlock(block.ID)
 			step.activateNextBlock(idx, block.FailTarget, execution.ExecutionID)
-			step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicFailed, "declared service error routed to on_fail target", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend), workflow.PayloadError(errorName), workflow.PayloadTo(block.FailTarget)))
+			step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicFailed, "declared service error routed to on_fail target", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadError(errorName), workflow.PayloadTo(block.FailTarget)))
 			step.addEvent(execution.ExecutionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", block.FailTarget), workflow.NewEventPayload(workflow.PayloadBlockID(block.FailTarget)))
 			return
 		}
-		step.failRequest(idx, execution.ExecutionID, workflow.EventTypeRequestFailed, "declared service error failed request", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend), workflow.PayloadError(errorName)))
+		step.failRequest(idx, execution.ExecutionID, workflow.EventTypeRequestFailed, "declared service error failed request", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadError(errorName)))
 		return
 	}
 	if retryAt, ok := nextRetryAt(block, step.request.ActiveExecutions[idx].Attempts, step.now); ok {
+		if err := step.service.repo.RetryServiceJob(step.ctx, serviceCallID(step.request.RequestID, execution.ExecutionID, block.ID), retryAt, step.now); err != nil {
+			step.markIncident(idx, execution, block, err.Error(), "service job retry persistence failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+			return
+		}
 		current.Status = BlockRuntimeStatusWaiting
 		current.LastError = execErr.Error()
 		current.WakeUpAt = &retryAt
@@ -46,20 +42,16 @@ func (step advanceStep) routeServiceFailure(idx int, execution ExecutionState, b
 		step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
 		step.request.ActiveExecutions[idx].WakeUpAt = &retryAt
 		step.request.ActiveExecutions[idx].UpdatedAt = step.now
-		step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicRetryScheduled, "service topic retry scheduled", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend), workflow.PayloadAttempt(step.request.ActiveExecutions[idx].Attempts), workflow.PayloadRetryAt(retryAt)))
+		step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicRetryScheduled, "service topic retry scheduled", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadAttempt(step.request.ActiveExecutions[idx].Attempts), workflow.PayloadRetryAt(retryAt)))
 		return
 	}
-	if isFail {
-		current.LastError = failMessage
+	if block.FailTarget != "" {
+		current.LastError = execErr.Error()
 		step.request.Blocks[block.ID] = current
-		if block.FailTarget != "" {
-			step.completeBlock(block.ID)
-			step.activateNextBlock(idx, block.FailTarget, execution.ExecutionID)
-			step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicFailed, "service topic failed and routed to on_fail target", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend), workflow.PayloadError(failMessage), workflow.PayloadTo(block.FailTarget)))
-			step.addEvent(execution.ExecutionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", block.FailTarget), workflow.NewEventPayload(workflow.PayloadBlockID(block.FailTarget)))
-			return
-		}
-		step.failRequest(idx, execution.ExecutionID, workflow.EventTypeRequestFailed, "service topic failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadBackend(block.Backend), workflow.PayloadError(failMessage)))
+		step.completeBlock(block.ID)
+		step.activateNextBlock(idx, block.FailTarget, execution.ExecutionID)
+		step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicFailed, "service topic failed and routed to on_fail target", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic), workflow.PayloadError(execErr.Error()), workflow.PayloadTo(block.FailTarget)))
+		step.addEvent(execution.ExecutionID, workflow.EventTypeStepActivated, fmt.Sprintf("block %s activated", block.FailTarget), workflow.NewEventPayload(workflow.PayloadBlockID(block.FailTarget)))
 		return
 	}
 	current.LastError = execErr.Error()
