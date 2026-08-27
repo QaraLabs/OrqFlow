@@ -25,7 +25,7 @@ func TestScopeTimerInterruptCancelsMembersAndIgnoresStaleJob(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{"scope_timeout": "P10D"}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{"scope_timeout": "P10D"}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestScopeConditionInterruptsAfterVariablesAdvance(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{"cancel_requested": false}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{"cancel_requested": false}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestScopeCompletionDisarmsTimer(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}

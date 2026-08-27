@@ -62,23 +62,66 @@ func (s *Service) ConfigureWorker(workerID string, batchSize int, concurrency in
 	}
 }
 
-func (s *Service) BootstrapEmpty(ctx context.Context) error {
-	return s.repo.BootstrapEmpty(ctx, RuntimeStatus{
-		ObservedAt: time.Now().UTC(),
-		Healthy:    true,
-		LastError:  ErrNoActiveWorkflow.Error(),
-	})
+func (s *Service) CreateWorkflowRequest(ctx context.Context, workflowID string, payload map[string]any, correlationID string) (Request, error) {
+	return s.CreateWorkflowRequestWithBusinessKey(ctx, workflowID, payload, "", correlationID)
 }
 
-func (s *Service) CreateRequest(ctx context.Context, payload map[string]any, correlationID string) (Request, error) {
-	return s.CreateRequestWithBusinessKey(ctx, payload, "", correlationID)
-}
-
-func (s *Service) CreateRequestWithBusinessKey(ctx context.Context, payload map[string]any, businessKey, correlationID string) (Request, error) {
-	snapshot, err := s.repo.ActiveSnapshot(ctx)
+func (s *Service) CreateWorkflowRequestWithBusinessKey(ctx context.Context, workflowID string, payload map[string]any, businessKey, correlationID string) (Request, error) {
+	if workflowID == "" {
+		return Request{}, ErrNotFound
+	}
+	snapshot, err := s.repo.ActiveWorkflow(ctx, workflowID)
+	if errors.Is(err, ErrNoActiveWorkflow) {
+		return Request{}, ErrNotFound
+	}
 	if err != nil {
 		return Request{}, err
 	}
+	resolvedBusinessKey, err := resolveBusinessKey(snapshot.Definition.Entry, payload, businessKey)
+	if err != nil {
+		return Request{}, err
+	}
+	if snapshot.Definition.Entry.IdempotencyKey != "" {
+		existing, err := s.repo.RequestByIdempotencyKey(ctx, workflowID, resolvedBusinessKey)
+		if err == nil {
+			return existing, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Request{}, err
+		}
+	}
+	request, err := s.createRequest(ctx, snapshot, payload, resolvedBusinessKey, correlationID)
+	if err != nil && snapshot.Definition.Entry.IdempotencyKey != "" {
+		if existing, lookupErr := s.repo.RequestByIdempotencyKey(ctx, workflowID, resolvedBusinessKey); lookupErr == nil {
+			return existing, nil
+		}
+	}
+	return request, err
+}
+
+func resolveBusinessKey(entry EntrySpec, payload map[string]any, explicit string) (string, error) {
+	explicit = strings.TrimSpace(explicit)
+	if entry.IdempotencyKey == "" {
+		return explicit, nil
+	}
+	value := payload[entry.IdempotencyKey]
+	var derived string
+	switch typed := value.(type) {
+	case string:
+		derived = strings.TrimSpace(typed)
+	case float64, float32, int, int32, int64, uint, uint32, uint64:
+		derived = fmt.Sprint(typed)
+	}
+	if derived == "" {
+		return "", ValidationErrors{Issues: []ValidationIssue{issue("invalid_idempotency_key", "payload", entry.IdempotencyKey, "idempotency key must be a non-empty string or number", "set "+entry.IdempotencyKey)}}
+	}
+	if explicit != "" && explicit != derived {
+		return "", ValidationErrors{Issues: []ValidationIssue{issue("idempotency_key_mismatch", "X-OrqFlow-Business-Key", explicit, "business key does not match payload idempotency key", "use "+derived)}}
+	}
+	return derived, nil
+}
+
+func (s *Service) createRequest(ctx context.Context, snapshot WorkflowSnapshot, payload map[string]any, businessKey, correlationID string) (Request, error) {
 	if issues := ValidatePayload(snapshot.Definition.Entry.Schema, payload); len(issues) > 0 {
 		return Request{}, ValidationErrors{Issues: issues}
 	}
@@ -105,6 +148,8 @@ func (s *Service) CreateRequestWithBusinessKey(ctx context.Context, payload map[
 	request := Request{
 		RequestID:               requestID,
 		BusinessKey:             strings.TrimSpace(businessKey),
+		IdempotencyKey:          idempotencyKey(snapshot.Definition.Entry, businessKey),
+		WorkflowID:              snapshot.Definition.Name,
 		WorkflowName:            snapshot.Definition.Name,
 		WorkflowSnapshotID:      snapshot.SnapshotID,
 		WorkflowCommitHash:      snapshot.CommitHash,
@@ -130,6 +175,13 @@ func (s *Service) CreateRequestWithBusinessKey(ctx context.Context, payload map[
 		return Request{}, err
 	}
 	return request, nil
+}
+
+func idempotencyKey(entry EntrySpec, businessKey string) string {
+	if entry.IdempotencyKey == "" {
+		return ""
+	}
+	return businessKey
 }
 
 func (s *Service) CorrelateMessage(ctx context.Context, requestID, businessKey, topic string, payload map[string]any, correlationID string) (Request, error) {
@@ -217,36 +269,34 @@ func (s *Service) SearchRequests(ctx context.Context, input operator.SearchInput
 }
 
 func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
-	activeSnapshot, err := s.repo.ActiveSnapshot(ctx)
-	noActiveWorkflow := errors.Is(err, ErrNoActiveWorkflow)
-	if err != nil && !noActiveWorkflow {
+	workflows, err := s.repo.ListActiveWorkflows(ctx)
+	if err != nil && !errors.Is(err, ErrNoActiveWorkflow) {
 		return RuntimeSummary{}, err
 	}
 	counts, err := s.repo.RequestStatusCounts(ctx)
 	if err != nil {
 		return RuntimeSummary{}, err
 	}
-	status, _ := s.repo.RuntimeStatus(ctx)
 	workflowCommits, _ := s.repo.RequestWorkflowCommitSummaries(ctx)
 	deployments, _ := s.repo.ListDeployments(ctx, runtimeDeploymentLimit)
 	recentEvents, _ := s.repo.ListRecentEvents(ctx, runtimeRecentEventLimit)
 	serviceTopics := []string{}
-	definition := activeSnapshot.Definition
-	if !noActiveWorkflow {
-		seen := map[string]bool{}
-		for _, block := range definition.Blocks {
+	definition := WorkflowDefinition{Blocks: []BlockSpec{}}
+	seen := map[string]bool{}
+	for _, activeWorkflow := range workflows {
+		for _, block := range activeWorkflow.Definition.Blocks {
 			if block.Kind == BlockKindService && block.Topic != "" && !seen[block.Topic] {
 				seen[block.Topic] = true
 				serviceTopics = append(serviceTopics, block.Topic)
 			}
 		}
-		sort.Strings(serviceTopics)
-	} else {
-		definition.Blocks = []BlockSpec{}
+	}
+	sort.Strings(serviceTopics)
+	if len(workflows) == 1 {
+		definition = workflows[0].Definition
 	}
 	return RuntimeSummary{
 		System:             RuntimeSystem{Now: time.Now().UTC()},
-		WorkflowStatus:     status,
 		Deployments:        deployments,
 		WorkflowCommits:    workflowCommits,
 		ActiveRequests:     counts.Active,
@@ -255,7 +305,6 @@ func (s *Service) RuntimeSummary(ctx context.Context) (RuntimeSummary, error) {
 		ServiceTopics:      serviceTopics,
 		RecentEvents:       recentEvents,
 		WorkflowDefinition: definition,
-		WorkflowValidation: status.ValidationIssues,
 	}, nil
 }
 
@@ -470,25 +519,42 @@ func (s *Service) ApplyOperatorAction(ctx context.Context, requestID string, act
 }
 
 func (s *Service) ActiveWorkflow(ctx context.Context) (WorkflowSnapshot, error) {
-	return s.repo.ActiveSnapshot(ctx)
+	workflows, err := s.repo.ListActiveWorkflows(ctx)
+	if err != nil {
+		return WorkflowSnapshot{}, err
+	}
+	if len(workflows) != 1 {
+		return WorkflowSnapshot{}, ErrNoActiveWorkflow
+	}
+	return workflows[0], nil
+}
+
+func (s *Service) ListWorkflows(ctx context.Context) ([]WorkflowSnapshot, error) {
+	return s.repo.ListActiveWorkflows(ctx)
+}
+
+func (s *Service) Workflow(ctx context.Context, workflowID string) (WorkflowSnapshot, error) {
+	if workflowID == "" {
+		return WorkflowSnapshot{}, ErrNotFound
+	}
+	snapshot, err := s.repo.ActiveWorkflow(ctx, workflowID)
+	if errors.Is(err, ErrNoActiveWorkflow) {
+		return WorkflowSnapshot{}, ErrNotFound
+	}
+	return snapshot, err
 }
 
 func (s *Service) WorkflowByCommitHash(ctx context.Context, commitHash string) (WorkflowSnapshot, error) {
 	return s.repo.WorkflowSnapshotByCommitHash(ctx, commitHash)
 }
 
-func (s *Service) RuntimeStatus(ctx context.Context) (RuntimeStatus, error) {
-	return s.repo.RuntimeStatus(ctx)
-}
-
 func (s *Service) publishWorkflowForTest(ctx context.Context, definition WorkflowDefinition, sourceContract string, source SourceMetadata) (WorkflowSnapshot, error) {
 	source = ensureSourceMetadata(source, sourceContract)
-	if current, err := s.repo.ActiveSnapshot(ctx); err == nil && current.SnapshotID == source.SourceGraphHash {
+	if current, err := s.repo.ActiveWorkflow(ctx, definition.Name); err == nil && current.SnapshotID == source.SourceGraphHash {
 		return current, nil
 	}
 	if existing, err := s.repo.WorkflowSnapshot(ctx, source.SourceGraphHash); err == nil {
-		status := RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, SnapshotID: existing.SnapshotID, CommitHash: existing.CommitHash, ShortCommitHash: existing.ShortCommitHash, SourceRef: existing.SourceRef, SourceGraphHash: existing.SourceGraphHash}
-		if err := s.repo.PublishSnapshot(ctx, existing, status); err != nil {
+		if err := s.repo.PublishSnapshot(ctx, existing); err != nil {
 			return WorkflowSnapshot{}, err
 		}
 		return existing, nil
@@ -503,32 +569,25 @@ func (s *Service) publishWorkflowForTest(ctx context.Context, definition Workflo
 	if err != nil {
 		return WorkflowSnapshot{}, err
 	}
-	status := RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, SnapshotID: published.SnapshotID, CommitHash: published.CommitHash, ShortCommitHash: published.ShortCommitHash, SourceRef: published.SourceRef, SourceGraphHash: published.SourceGraphHash}
-	if err := s.repo.PublishSnapshot(ctx, published, status); err != nil {
+	if err := s.repo.PublishSnapshot(ctx, published); err != nil {
 		return WorkflowSnapshot{}, err
 	}
 	return published, nil
-}
-
-func (s *Service) MarkWorkflowDeploymentError(ctx context.Context, err error) error {
-	status, _ := s.repo.RuntimeStatus(ctx)
-	status.ObservedAt = time.Now().UTC()
-	status.Healthy = false
-	status.LastError = err.Error()
-	return s.repo.UpdateRuntimeStatus(ctx, status)
 }
 
 func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInput) (WorkflowDeployment, error) {
 	if input.Source.Type == "" {
 		input.Source.Type = "git"
 	}
-	current, currentErr := s.repo.ActiveSnapshot(ctx)
 	definition, sourceContract, sourceMeta, err := LoadDefinitionDeploymentSource(ctx, input.Source)
 	if err != nil {
-		_ = s.MarkWorkflowDeploymentError(ctx, err)
 		return WorkflowDeployment{}, err
 	}
 	sourceMeta = ensureSourceMetadata(sourceMeta, sourceContract)
+	current, currentErr := s.repo.ActiveWorkflow(ctx, definition.Name)
+	if currentErr != nil && !errors.Is(currentErr, ErrNotFound) && !errors.Is(currentErr, ErrNoActiveWorkflow) {
+		return WorkflowDeployment{}, currentErr
+	}
 	status := WorkflowDeploymentStatusActive
 	var snapshot WorkflowSnapshot
 	if currentErr == nil && current.SnapshotID == sourceMeta.SourceGraphHash {
@@ -537,17 +596,14 @@ func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInpu
 	} else if existing, err := s.repo.WorkflowSnapshot(ctx, sourceMeta.SourceGraphHash); err == nil {
 		snapshot = existing
 	} else if !errors.Is(err, ErrNotFound) {
-		_ = s.MarkWorkflowDeploymentError(ctx, err)
 		return WorkflowDeployment{}, err
 	} else {
 		latestRevision, err := s.repo.LatestSnapshotRevision(ctx, sourceMeta.SourceGraphHash)
 		if err != nil {
-			_ = s.MarkWorkflowDeploymentError(ctx, err)
 			return WorkflowDeployment{}, err
 		}
 		snapshot, err = buildSnapshot(definition, sourceContract, sourceMeta, latestRevision+1, WorkflowSnapshotLifecycleActive)
 		if err != nil {
-			_ = s.MarkWorkflowDeploymentError(ctx, err)
 			return WorkflowDeployment{}, err
 		}
 	}
@@ -566,8 +622,7 @@ func (s *Service) DeployWorkflow(ctx context.Context, input CreateDeploymentInpu
 	}
 	deployment.Source.ShortCommitHash = snapshot.ShortCommitHash
 	deployment.Source.Content = ""
-	runtimeStatus := RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, SnapshotID: snapshot.SnapshotID, CommitHash: snapshot.CommitHash, ShortCommitHash: snapshot.ShortCommitHash, SourceRef: snapshot.SourceRef, SourceGraphHash: snapshot.SourceGraphHash}
-	if err := s.repo.PublishDeployment(ctx, snapshot, runtimeStatus, deployment); err != nil {
+	if err := s.repo.PublishDeployment(ctx, snapshot, deployment); err != nil {
 		return WorkflowDeployment{}, err
 	}
 	return deployment, nil

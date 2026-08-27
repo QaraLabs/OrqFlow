@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,34 @@ type Job struct {
 	AvailableAt    time.Time      `json:"availableAt"`
 	CreatedAt      time.Time      `json:"createdAt"`
 	UpdatedAt      time.Time      `json:"updatedAt"`
+}
+
+type Request struct {
+	RequestID  string `json:"requestId"`
+	WorkflowID string `json:"workflowId"`
+	Status     string `json:"status"`
+}
+
+func StartRequest(ctx context.Context, baseURL, workflowID, businessKey string, input any) (Request, error) {
+	w := New(Config{BaseURL: baseURL})
+	var output Request
+	path := "/api/v1/workflows/" + url.PathEscape(workflowID) + "/requests"
+	err := w.requestWithHeaders(ctx, http.MethodPost, path, input, &output, map[string]string{"X-OrqFlow-Business-Key": businessKey})
+	return output, err
+}
+
+func SendMessage(ctx context.Context, baseURL, topic, requestID, businessKey string, payload any) (Request, error) {
+	w := New(Config{BaseURL: baseURL})
+	input := map[string]any{"payload": payload}
+	if requestID != "" {
+		input["requestId"] = requestID
+	}
+	if businessKey != "" {
+		input["businessKey"] = businessKey
+	}
+	var output Request
+	err := w.request(ctx, http.MethodPost, "/api/v1/messages/"+url.PathEscape(topic), input, &output)
+	return output, err
 }
 
 type Handler func(context.Context, Job) (map[string]any, error)
@@ -267,6 +296,10 @@ func (w *Worker) release(ctx context.Context, job Job) error {
 }
 
 func (w *Worker) request(ctx context.Context, method, path string, input, output any) error {
+	return w.requestWithHeaders(ctx, method, path, input, output, nil)
+}
+
+func (w *Worker) requestWithHeaders(ctx context.Context, method, path string, input, output any, headers map[string]string) error {
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return err
@@ -276,6 +309,11 @@ func (w *Worker) request(ctx context.Context, method, path string, input, output
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for name, value := range headers {
+		if value != "" {
+			req.Header.Set(name, value)
+		}
+	}
 	if w.config.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+w.config.Token)
 	}

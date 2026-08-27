@@ -39,6 +39,32 @@ describe("flow layout", () => {
     ]);
   });
 
+  it("keeps disconnected terminal outcomes in the last workflow column", () => {
+    const positions = autoLayout([
+      {
+        id: "start",
+        title: "Start",
+        kind: "start",
+        outgoing: [{ id: "start-review", from: "start", to: "review" }],
+      },
+      {
+        id: "review",
+        title: "Review",
+        kind: "receive",
+        outgoing: [{ id: "review-approved", from: "review", to: "approved" }],
+      },
+      { id: "approved", title: "Approved", kind: "finish" },
+      { id: "rejected", title: "Rejected", kind: "finish" },
+      { id: "expired", title: "Expired", kind: "finish" },
+    ]);
+
+    expect(positions.get("rejected")?.x).toBe(positions.get("approved")?.x);
+    expect(positions.get("expired")?.x).toBe(positions.get("approved")?.x);
+    expect(
+      (positions.get("approved")?.x ?? 0) - (positions.get("start")?.x ?? 0),
+    ).toBeLessThan(1000);
+  });
+
   it("routes backward loop repeat edges above the main lane", () => {
     const blocks: WorkflowBlock[] = [
       {
@@ -155,7 +181,7 @@ describe("flow layout", () => {
         kind: "service",
         description: "Cube steps.PriceOrder",
         topic: "steps-price-order",
-        backend: "pricing",
+        duration: "30s",
         retry: { maxAttempts: 3, backoff: "1s" },
       }).height,
     ).toBeGreaterThan(nodeSize("service").height);

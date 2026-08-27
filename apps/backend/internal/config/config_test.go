@@ -24,7 +24,6 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	t.Setenv("ORQFLOW_ENGINE_IDLE_POLL_INTERVAL", "750ms")
 	t.Setenv("ORQFLOW_ENGINE_BUSY_POLL_INTERVAL", "50ms")
 	t.Setenv("ORQFLOW_DB_MAX_CONNS", "12")
-	t.Setenv("ORQFLOW_OPERATOR_CREATE_REQUESTS", "true")
 
 	cfg, err := LoadRuntime()
 	if err != nil {
@@ -33,7 +32,7 @@ func TestLoadUsesEnvironmentAndDefaults(t *testing.T) {
 	if cfg.ProjectRoot != dir {
 		t.Fatalf("unexpected paths: %+v", cfg)
 	}
-	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.ControlToken != "control-secret" || cfg.DeployToken != "secret" || cfg.WorkerToken != "worker-secret" || cfg.Role != "engine" || !cfg.OperatorCreateRequestsEnabled {
+	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL == "" || cfg.ControlToken != "control-secret" || cfg.DeployToken != "secret" || cfg.WorkerToken != "worker-secret" || cfg.Role != "engine" {
 		t.Fatalf("unexpected loaded config: %+v", cfg)
 	}
 	if cfg.WorkerID != "engine-a" || cfg.WorkerBatchSize != 64 || cfg.WorkerConcurrency != 8 || cfg.WorkerLeaseTTL != 45*time.Second || cfg.WorkerIdlePollInterval != 750*time.Millisecond || cfg.WorkerBusyPollInterval != 50*time.Millisecond || cfg.DBMaxConns != 12 {
@@ -75,11 +74,10 @@ func TestLoadRuntimeLoadsDotenvWithoutOverridingEnvironment(t *testing.T) {
 		"ORQFLOW_CONTROL_TOKEN",
 		"ORQFLOW_ENGINE_BATCH_SIZE",
 		"ORQFLOW_ENGINE_LEASE_TTL",
-		"ORQFLOW_OPERATOR_CREATE_REQUESTS",
 	} {
 		unsetenv(t, name)
 	}
-	if err := os.WriteFile(".env", []byte("ORQFLOW_HTTP_ADDR=:18000\nORQFLOW_DATABASE_URL=postgres://dotenv\nORQFLOW_CONTROL_TOKEN='dotenv token'\nORQFLOW_ENGINE_BATCH_SIZE=9\nORQFLOW_ENGINE_LEASE_TTL=42s\nORQFLOW_OPERATOR_CREATE_REQUESTS=true\n"), 0o600); err != nil {
+	if err := os.WriteFile(".env", []byte("ORQFLOW_HTTP_ADDR=:18000\nORQFLOW_DATABASE_URL=postgres://dotenv\nORQFLOW_CONTROL_TOKEN='dotenv token'\nORQFLOW_ENGINE_BATCH_SIZE=9\nORQFLOW_ENGINE_LEASE_TTL=42s\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ORQFLOW_HTTP_ADDR", ":19000")
@@ -88,7 +86,7 @@ func TestLoadRuntimeLoadsDotenvWithoutOverridingEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL != "postgres://dotenv" || cfg.ControlToken != "dotenv token" || cfg.WorkerBatchSize != 9 || cfg.WorkerLeaseTTL != 42*time.Second || !cfg.OperatorCreateRequestsEnabled {
+	if cfg.HTTPAddr != ":19000" || cfg.DatabaseURL != "postgres://dotenv" || cfg.ControlToken != "dotenv token" || cfg.WorkerBatchSize != 9 || cfg.WorkerLeaseTTL != 42*time.Second {
 		t.Fatalf("unexpected dotenv config: %+v", cfg)
 	}
 }
@@ -96,10 +94,9 @@ func TestLoadRuntimeLoadsDotenvWithoutOverridingEnvironment(t *testing.T) {
 func TestLoadRuntimeReportsInvalidTypedEnvironment(t *testing.T) {
 	chdir(t, t.TempDir())
 	for name, value := range map[string]string{
-		"ORQFLOW_ENGINE_BATCH_SIZE":        "nope",
-		"ORQFLOW_ENGINE_LEASE_TTL":         "soon",
-		"ORQFLOW_DB_MAX_CONNS":             "many",
-		"ORQFLOW_OPERATOR_CREATE_REQUESTS": "perhaps",
+		"ORQFLOW_ENGINE_BATCH_SIZE": "nope",
+		"ORQFLOW_ENGINE_LEASE_TTL":  "soon",
+		"ORQFLOW_DB_MAX_CONNS":      "many",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, value)

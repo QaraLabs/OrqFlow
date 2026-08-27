@@ -21,12 +21,12 @@ const (
 )
 
 type SearchInput struct {
-	Tab                string
-	WorkflowCommitHash string
-	RequestSearch      string
-	ExecutionSearch    string
-	Page               int
-	PageSize           int
+	Tab             string
+	WorkflowID      string
+	RequestSearch   string
+	ExecutionSearch string
+	Page            int
+	PageSize        int
 }
 
 type RequestsPage struct {
@@ -47,7 +47,7 @@ func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
 	executionSearch := strings.TrimSpace(strings.ToLower(input.ExecutionSearch))
 	filtered := make([]workflow.Request, 0, len(items))
 	for _, item := range items {
-		if MatchesCommit(item, input.WorkflowCommitHash) && MatchesTab(item, input.Tab) && MatchesSearch(item, requestSearch, executionSearch) {
+		if MatchesWorkflowID(item, input.WorkflowID) && MatchesTab(item, input.Tab) && MatchesSearch(item, requestSearch, executionSearch) {
 			filtered = append(filtered, item)
 		}
 	}
@@ -66,9 +66,9 @@ func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
 	return RequestsPage{Items: filtered[start:end], Total: len(filtered), Page: page, PageSize: pageSize}
 }
 
-func MatchesCommit(request workflow.Request, commitHash string) bool {
-	commitHash = strings.TrimSpace(commitHash)
-	return commitHash == "" || commitHash == SearchAll || request.WorkflowCommitHash == commitHash
+func MatchesWorkflowID(request workflow.Request, workflowID string) bool {
+	workflowID = strings.TrimSpace(workflowID)
+	return workflowID == "" || request.WorkflowID == workflowID
 }
 
 func MatchesTab(request workflow.Request, tab string) bool {
@@ -128,6 +128,9 @@ func CurrentStep(request workflow.Request) string {
 }
 
 func BusinessKey(request workflow.Request) string {
+	if request.BusinessKey != "" {
+		return request.BusinessKey
+	}
 	for _, key := range []string{"customer_id", "business_key", "order_id", "id"} {
 		value := request.Context[key]
 		switch typed := value.(type) {

@@ -35,7 +35,7 @@ import { cn } from "@/lib/utils";
 
 import type { RoutedHandle } from "./flow-layout";
 import type { BlockStatus, ExecutionStatus, RequestStatus } from "./status";
-import type { WorkflowBlock } from "./types";
+import type { WorkflowBlock, WorkflowScope } from "./types";
 
 import {
   blockKindLabel,
@@ -115,6 +115,7 @@ type FlowTypesRegistry = {
 
 type FlowCanvasSharedProps = {
   blocks: WorkflowBlock[];
+  scopes?: WorkflowScope[];
   framed?: boolean;
 };
 
@@ -144,9 +145,13 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
   > | null>(null);
   const flowTypes = stableFlowTypes();
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const graphBlocks = useMemo(
+    () => withScopeInterruptEdges(props.blocks, props.scopes ?? []),
+    [props.blocks, props.scopes],
+  );
   const blockStructureKey = useMemo(
     () =>
-      props.blocks
+      graphBlocks
         .map((block) =>
           [
             block.id,
@@ -157,15 +162,15 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
           ].join("|"),
         )
         .join("::"),
-    [props.blocks],
+    [graphBlocks],
   );
   const tokensByBlock = useMemo(
     () => groupTokensByBlock(props.tokens ?? []),
     [props.tokens],
   );
   const baseCanvasNodes = useMemo(
-    () => layoutBlocks(props.blocks),
-    [props.blocks],
+    () => layoutBlocks(graphBlocks),
+    [graphBlocks],
   );
   const canvasNodes = baseCanvasNodes;
   const routedEdges = useMemo(() => routeEdges(canvasNodes), [canvasNodes]);
@@ -372,6 +377,46 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
       </ReactFlow>
     </section>
   );
+}
+
+export function withScopeInterruptEdges(
+  blocks: WorkflowBlock[],
+  scopes: WorkflowScope[],
+) {
+  const blockIDs = new Set(blocks.map((block) => block.id));
+  const extraEdges = new Map<string, NonNullable<WorkflowBlock["outgoing"]>>();
+  for (const scope of scopes) {
+    for (const source of scope.blocks) {
+      if (!blockIDs.has(source)) {
+        continue;
+      }
+      for (const interrupt of scope.interrupts) {
+        if (!blockIDs.has(interrupt.target)) {
+          continue;
+        }
+        const label = interrupt.duration
+          ? `after ${interrupt.duration}`
+          : interrupt.condition
+            ? `when ${interrupt.condition}`
+            : "interrupt";
+        extraEdges.set(source, [
+          ...(extraEdges.get(source) ?? []),
+          {
+            id: `scope:${scope.id}:${source}:${interrupt.id}`,
+            from: source,
+            to: interrupt.target,
+            label,
+          },
+        ]);
+      }
+    }
+  }
+  return blocks.map((block) => {
+    const edges = extraEdges.get(block.id);
+    return edges
+      ? { ...block, outgoing: [...(block.outgoing ?? []), ...edges] }
+      : block;
+  });
 }
 
 export function nodeHandles(
@@ -769,11 +814,6 @@ function BlockContent(props: {
           <div className="rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
             {blockTopicLabel(props.block.kind)}:{" "}
             <span translate="no">{props.block.topic}</span>
-          </div>
-        ) : null}
-        {props.block.backend ? (
-          <div className="rounded-lg border border-border bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-            backend: <span translate="no">{props.block.backend}</span>
           </div>
         ) : null}
         {props.block.duration ? (

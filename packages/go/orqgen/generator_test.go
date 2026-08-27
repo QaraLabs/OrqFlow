@@ -25,6 +25,17 @@ cube ValidateOrder {
   output Order;
   error Invalid;
 }
+receiver ValidateOrderReceiver {
+  accepts ValidateOrder;
+}
+receiver ApproveOrderReceiver {
+  accepts ValidateOrder;
+}
+flow ValidationFlow {
+  start ValidateOrderReceiver -> approval;
+  wait approval ApproveOrderReceiver timeout 24h -> done;
+  end ok done;
+}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +56,10 @@ cube ValidateOrder {
 		"func RegisterValidateOrderWorker(worker *orqclient.Worker",
 		"worker.Handle(\"validate-order\", orqclient.Adapt(handler.Run))",
 		"var ErrValidateOrderInvalid",
+		"func StartValidationFlow(ctx context.Context, baseURL, businessKey string, input ValidateOrder) (orqclient.Request, error)",
+		`orqclient.StartRequest(ctx, baseURL, "ValidationFlow", businessKey, input)`,
+		"func SendApproveOrderReceiver(ctx context.Context, baseURL, requestID, businessKey string, input ValidateOrder) (orqclient.Request, error)",
+		`orqclient.SendMessage(ctx, baseURL, "approve-order-receiver", requestID, businessKey, input)`,
 	} {
 		if !strings.Contains(source, want) {
 			t.Fatalf("generated source missing %q:\n%s", want, source)

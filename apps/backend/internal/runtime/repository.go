@@ -8,13 +8,13 @@ import (
 )
 
 type Repository interface {
-	BootstrapEmpty(ctx context.Context, status RuntimeStatus) error
 	ListRequests(ctx context.Context, includeCompleted bool, limit int) ([]Request, error)
 	SearchRequests(ctx context.Context, input operator.SearchInput) (operator.RequestsPage, error)
 	RequestStatusCounts(ctx context.Context) (RequestStatusCounts, error)
 	RequestWorkflowCommitSummaries(ctx context.Context) ([]WorkflowCommitSummary, error)
 	ListDeployments(ctx context.Context, limit int) ([]WorkflowDeploymentSummary, error)
 	GetRequest(ctx context.Context, requestID string) (Request, error)
+	RequestByIdempotencyKey(ctx context.Context, workflowID, idempotencyKey string) (Request, error)
 	FindWaitingExecutions(ctx context.Context, requestID, businessKey, topic string) ([]WorkflowExecution, error)
 	CreateRequest(ctx context.Context, request Request, events []RequestEvent) error
 	UpdateRequest(ctx context.Context, request Request, events []RequestEvent, expectedRevision int64) error
@@ -30,12 +30,11 @@ type Repository interface {
 	ListServiceJobs(ctx context.Context, limit int) ([]ServiceCallResult, error)
 	ListEvents(ctx context.Context, requestID string, limit int) ([]RequestEvent, error)
 	ListRecentEvents(ctx context.Context, limit int) ([]RequestEvent, error)
-	PublishSnapshot(ctx context.Context, snapshot WorkflowSnapshot, status RuntimeStatus) error
-	PublishDeployment(ctx context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, deployment WorkflowDeployment) error
-	ActiveSnapshot(ctx context.Context) (WorkflowSnapshot, error)
+	PublishSnapshot(ctx context.Context, snapshot WorkflowSnapshot) error
+	PublishDeployment(ctx context.Context, snapshot WorkflowSnapshot, deployment WorkflowDeployment) error
+	ListActiveWorkflows(ctx context.Context) ([]WorkflowSnapshot, error)
+	ActiveWorkflow(ctx context.Context, workflowID string) (WorkflowSnapshot, error)
 	WorkflowSnapshot(ctx context.Context, snapshotID string) (WorkflowSnapshot, error)
 	WorkflowSnapshotByCommitHash(ctx context.Context, commitHash string) (WorkflowSnapshot, error)
 	LatestSnapshotRevision(ctx context.Context, sourceGraphHash string) (int, error)
-	UpdateRuntimeStatus(ctx context.Context, status RuntimeStatus) error
-	RuntimeStatus(ctx context.Context) (RuntimeStatus, error)
 }

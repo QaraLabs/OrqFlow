@@ -2,12 +2,15 @@
 package httpapi
 
 const (
-	routeWorkflow     = "/api/v1/workflow"
-	routeDeployments  = "/api/v1/deployments"
-	routeJobs         = "/api/v1/jobs"
-	routeJobsActivate = routeJobs + "/activate"
-	routeJobsByID     = routeJobs + "/"
-	routeMessages     = "/api/v1/messages/"
+	routeWorkflows     = "/api/v1/workflows"
+	routeWorkflowsByID = routeWorkflows + "/"
+	routeOpenAPI       = "/api/v1/openapi.json"
+	routePublicOpenAPI = "/openapi.json"
+	routeDeployments   = "/api/v1/deployments"
+	routeJobs          = "/api/v1/jobs"
+	routeJobsActivate  = routeJobs + "/activate"
+	routeJobsByID      = routeJobs + "/"
+	routeMessages      = "/api/v1/messages/"
 
 	routeRequests        = "/api/v1/requests"
 	routeRequestsByID    = routeRequests + "/"

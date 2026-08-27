@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS requests (
   request_id TEXT PRIMARY KEY,
   business_key TEXT NOT NULL DEFAULT '',
+  idempotency_key TEXT NOT NULL DEFAULT '',
   workflow_name TEXT NOT NULL,
   workflow_snapshot_id TEXT NOT NULL,
   workflow_commit_hash TEXT NOT NULL,
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS service_call_results (
 
 CREATE TABLE IF NOT EXISTS workflow_snapshots (
   snapshot_id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
   commit_hash TEXT NOT NULL,
   short_commit_hash TEXT NOT NULL,
   source_ref TEXT NOT NULL,
@@ -79,15 +81,15 @@ CREATE TABLE IF NOT EXISTS workflow_snapshots (
   contract_updated_at TIMESTAMP NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS workflow_runtime (
-  name TEXT PRIMARY KEY,
-  active_snapshot_id TEXT,
-  active_commit_hash TEXT,
-  status JSONB NOT NULL
+CREATE TABLE IF NOT EXISTS active_workflows (
+  workflow_id TEXT PRIMARY KEY,
+  active_snapshot_id TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS workflow_deployments (
   deployment_id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
   status TEXT NOT NULL,
   snapshot_id TEXT NOT NULL,
   source JSONB NOT NULL,
@@ -101,6 +103,7 @@ CREATE TABLE IF NOT EXISTS workflow_deployments (
 
 CREATE INDEX IF NOT EXISTS idx_requests_updated_at ON requests(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_requests_business_key ON requests(business_key) WHERE business_key <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_requests_workflow_idempotency_key ON requests(workflow_name, idempotency_key) WHERE idempotency_key <> '';
 CREATE INDEX IF NOT EXISTS idx_requests_status_updated_at ON requests(status, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_request_events_request_id_occurred_at ON request_events(request_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_request_events_occurred_at ON request_events(occurred_at DESC);
@@ -111,6 +114,8 @@ CREATE INDEX IF NOT EXISTS idx_workflow_executions_status_waiting_topic ON workf
 CREATE INDEX IF NOT EXISTS idx_service_jobs_activation ON service_call_results(status, topic, available_at, created_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_commit_hash ON workflow_snapshots(commit_hash, published_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_source_graph_hash_revision ON workflow_snapshots(source_graph_hash, revision DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_workflow_graph_revision ON workflow_snapshots(workflow_id, source_graph_hash, revision DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_deployments_workflow_created_at ON workflow_deployments(workflow_id, created_at DESC);
 
 ALTER TABLE workflow_executions SET (
   autovacuum_vacuum_scale_factor = 0.02,

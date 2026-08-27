@@ -11,22 +11,53 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const activeSnapshotID = `-- name: ActiveSnapshotID :one
-SELECT active_snapshot_id
-FROM workflow_runtime
-WHERE name = $1
+const activeWorkflow = `-- name: ActiveWorkflow :one
+SELECT snapshot.snapshot_id,
+       snapshot.workflow_id,
+       snapshot.commit_hash,
+       snapshot.short_commit_hash,
+       snapshot.source_ref,
+       snapshot.source_graph_hash,
+       snapshot.source_graph,
+       snapshot.revision,
+       snapshot.lifecycle,
+       snapshot.definition,
+       snapshot.source_contract,
+       snapshot.validation,
+       snapshot.published_at,
+       snapshot.contract_updated_at
+FROM active_workflows AS active
+JOIN workflow_snapshots AS snapshot ON snapshot.snapshot_id = active.active_snapshot_id
+  AND snapshot.workflow_id = active.workflow_id
+WHERE active.workflow_id = $1
 `
 
-func (q *Queries) ActiveSnapshotID(ctx context.Context, runtimeName string) (pgtype.Text, error) {
-	row := q.db.QueryRow(ctx, activeSnapshotID, runtimeName)
-	var active_snapshot_id pgtype.Text
-	err := row.Scan(&active_snapshot_id)
-	return active_snapshot_id, err
+func (q *Queries) ActiveWorkflow(ctx context.Context, workflowID string) (WorkflowSnapshot, error) {
+	row := q.db.QueryRow(ctx, activeWorkflow, workflowID)
+	var i WorkflowSnapshot
+	err := row.Scan(
+		&i.SnapshotID,
+		&i.WorkflowID,
+		&i.CommitHash,
+		&i.ShortCommitHash,
+		&i.SourceRef,
+		&i.SourceGraphHash,
+		&i.SourceGraph,
+		&i.Revision,
+		&i.Lifecycle,
+		&i.Definition,
+		&i.SourceContract,
+		&i.Validation,
+		&i.PublishedAt,
+		&i.ContractUpdatedAt,
+	)
+	return i, err
 }
 
 const createWorkflowDeployment = `-- name: CreateWorkflowDeployment :exec
 INSERT INTO workflow_deployments (
   deployment_id,
+  workflow_id,
   status,
   snapshot_id,
   source,
@@ -40,18 +71,20 @@ INSERT INTO workflow_deployments (
   $1,
   $2,
   $3,
-  $4::jsonb,
+  $4,
   $5::jsonb,
-  $6,
+  $6::jsonb,
   $7,
   $8,
   $9,
-  $10
+  $10,
+  $11
 )
 `
 
 type CreateWorkflowDeploymentParams struct {
 	DeploymentID       string           `json:"deployment_id"`
+	WorkflowID         string           `json:"workflow_id"`
 	Status             string           `json:"status"`
 	SnapshotID         string           `json:"snapshot_id"`
 	Source             []byte           `json:"source"`
@@ -66,6 +99,7 @@ type CreateWorkflowDeploymentParams struct {
 func (q *Queries) CreateWorkflowDeployment(ctx context.Context, arg CreateWorkflowDeploymentParams) error {
 	_, err := q.db.Exec(ctx, createWorkflowDeployment,
 		arg.DeploymentID,
+		arg.WorkflowID,
 		arg.Status,
 		arg.SnapshotID,
 		arg.Source,
@@ -82,6 +116,7 @@ func (q *Queries) CreateWorkflowDeployment(ctx context.Context, arg CreateWorkfl
 const createWorkflowSnapshot = `-- name: CreateWorkflowSnapshot :execrows
 INSERT INTO workflow_snapshots (
   snapshot_id,
+  workflow_id,
   commit_hash,
   short_commit_hash,
   source_ref,
@@ -100,20 +135,22 @@ INSERT INTO workflow_snapshots (
   $3,
   $4,
   $5,
-  $6::jsonb,
-  $7,
+  $6,
+  $7::jsonb,
   $8,
-  $9::jsonb,
-  $10,
-  $11::jsonb,
-  $12,
-  $13
+  $9,
+  $10::jsonb,
+  $11,
+  $12::jsonb,
+  $13,
+  $14
 )
 ON CONFLICT (snapshot_id) DO NOTHING
 `
 
 type CreateWorkflowSnapshotParams struct {
 	SnapshotID        string           `json:"snapshot_id"`
+	WorkflowID        string           `json:"workflow_id"`
 	CommitHash        string           `json:"commit_hash"`
 	ShortCommitHash   string           `json:"short_commit_hash"`
 	SourceRef         string           `json:"source_ref"`
@@ -131,6 +168,7 @@ type CreateWorkflowSnapshotParams struct {
 func (q *Queries) CreateWorkflowSnapshot(ctx context.Context, arg CreateWorkflowSnapshotParams) (int64, error) {
 	result, err := q.db.Exec(ctx, createWorkflowSnapshot,
 		arg.SnapshotID,
+		arg.WorkflowID,
 		arg.CommitHash,
 		arg.ShortCommitHash,
 		arg.SourceRef,
@@ -152,6 +190,7 @@ func (q *Queries) CreateWorkflowSnapshot(ctx context.Context, arg CreateWorkflow
 
 const getWorkflowSnapshot = `-- name: GetWorkflowSnapshot :one
 SELECT snapshot_id,
+       workflow_id,
        commit_hash,
        short_commit_hash,
        source_ref,
@@ -173,6 +212,7 @@ func (q *Queries) GetWorkflowSnapshot(ctx context.Context, snapshotID string) (W
 	var i WorkflowSnapshot
 	err := row.Scan(
 		&i.SnapshotID,
+		&i.WorkflowID,
 		&i.CommitHash,
 		&i.ShortCommitHash,
 		&i.SourceRef,
@@ -191,6 +231,7 @@ func (q *Queries) GetWorkflowSnapshot(ctx context.Context, snapshotID string) (W
 
 const getWorkflowSnapshotByCommitHash = `-- name: GetWorkflowSnapshotByCommitHash :one
 SELECT snapshot_id,
+       workflow_id,
        commit_hash,
        short_commit_hash,
        source_ref,
@@ -214,6 +255,7 @@ func (q *Queries) GetWorkflowSnapshotByCommitHash(ctx context.Context, commitHas
 	var i WorkflowSnapshot
 	err := row.Scan(
 		&i.SnapshotID,
+		&i.WorkflowID,
 		&i.CommitHash,
 		&i.ShortCommitHash,
 		&i.SourceRef,
@@ -243,8 +285,65 @@ func (q *Queries) LatestSnapshotRevision(ctx context.Context, sourceGraphHash st
 	return column_1, err
 }
 
+const listActiveWorkflows = `-- name: ListActiveWorkflows :many
+SELECT snapshot.snapshot_id,
+       snapshot.workflow_id,
+       snapshot.commit_hash,
+       snapshot.short_commit_hash,
+       snapshot.source_ref,
+       snapshot.source_graph_hash,
+       snapshot.source_graph,
+       snapshot.revision,
+       snapshot.lifecycle,
+       snapshot.definition,
+       snapshot.source_contract,
+       snapshot.validation,
+       snapshot.published_at,
+       snapshot.contract_updated_at
+FROM active_workflows AS active
+JOIN workflow_snapshots AS snapshot ON snapshot.snapshot_id = active.active_snapshot_id
+  AND snapshot.workflow_id = active.workflow_id
+ORDER BY snapshot.workflow_id
+`
+
+func (q *Queries) ListActiveWorkflows(ctx context.Context) ([]WorkflowSnapshot, error) {
+	rows, err := q.db.Query(ctx, listActiveWorkflows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowSnapshot{}
+	for rows.Next() {
+		var i WorkflowSnapshot
+		if err := rows.Scan(
+			&i.SnapshotID,
+			&i.WorkflowID,
+			&i.CommitHash,
+			&i.ShortCommitHash,
+			&i.SourceRef,
+			&i.SourceGraphHash,
+			&i.SourceGraph,
+			&i.Revision,
+			&i.Lifecycle,
+			&i.Definition,
+			&i.SourceContract,
+			&i.Validation,
+			&i.PublishedAt,
+			&i.ContractUpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkflowDeployments = `-- name: ListWorkflowDeployments :many
 SELECT deployment_id,
+       workflow_id,
        status,
        snapshot_id,
        source,
@@ -270,6 +369,7 @@ func (q *Queries) ListWorkflowDeployments(ctx context.Context, limitCount int32)
 		var i WorkflowDeployment
 		if err := rows.Scan(
 			&i.DeploymentID,
+			&i.WorkflowID,
 			&i.Status,
 			&i.SnapshotID,
 			&i.Source,
@@ -290,50 +390,28 @@ func (q *Queries) ListWorkflowDeployments(ctx context.Context, limitCount int32)
 	return items, nil
 }
 
-const runtimeStatus = `-- name: RuntimeStatus :one
-SELECT status
-FROM workflow_runtime
-WHERE name = $1
-`
-
-func (q *Queries) RuntimeStatus(ctx context.Context, runtimeName string) ([]byte, error) {
-	row := q.db.QueryRow(ctx, runtimeStatus, runtimeName)
-	var status []byte
-	err := row.Scan(&status)
-	return status, err
-}
-
-const upsertWorkflowRuntime = `-- name: UpsertWorkflowRuntime :exec
-INSERT INTO workflow_runtime (
-  name,
+const upsertActiveWorkflow = `-- name: UpsertActiveWorkflow :exec
+INSERT INTO active_workflows (
+  workflow_id,
   active_snapshot_id,
-  active_commit_hash,
-  status
+  updated_at
 ) VALUES (
   $1,
   $2,
-  $3,
-  $4::jsonb
+  $3
 )
-ON CONFLICT (name) DO UPDATE
+ON CONFLICT (workflow_id) DO UPDATE
 SET active_snapshot_id = EXCLUDED.active_snapshot_id,
-    active_commit_hash = EXCLUDED.active_commit_hash,
-    status = EXCLUDED.status
+    updated_at = EXCLUDED.updated_at
 `
 
-type UpsertWorkflowRuntimeParams struct {
-	RuntimeName      string      `json:"runtime_name"`
-	ActiveSnapshotID pgtype.Text `json:"active_snapshot_id"`
-	ActiveCommitHash pgtype.Text `json:"active_commit_hash"`
-	Status           []byte      `json:"status"`
+type UpsertActiveWorkflowParams struct {
+	WorkflowID       string             `json:"workflow_id"`
+	ActiveSnapshotID string             `json:"active_snapshot_id"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) UpsertWorkflowRuntime(ctx context.Context, arg UpsertWorkflowRuntimeParams) error {
-	_, err := q.db.Exec(ctx, upsertWorkflowRuntime,
-		arg.RuntimeName,
-		arg.ActiveSnapshotID,
-		arg.ActiveCommitHash,
-		arg.Status,
-	)
+func (q *Queries) UpsertActiveWorkflow(ctx context.Context, arg UpsertActiveWorkflowParams) error {
+	_, err := q.db.Exec(ctx, upsertActiveWorkflow, arg.WorkflowID, arg.ActiveSnapshotID, arg.UpdatedAt)
 	return err
 }

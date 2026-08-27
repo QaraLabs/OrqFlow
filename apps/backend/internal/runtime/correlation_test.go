@@ -16,7 +16,7 @@ func TestCorrelateMessageByBusinessKey(t *testing.T) {
 	}}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequestWithBusinessKey(ctx, map[string]any{}, "application-42", "create")
+	request, err := service.CreateWorkflowRequestWithBusinessKey(ctx, definition.Name, map[string]any{}, "application-42", "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,13 +30,36 @@ func TestCorrelateMessageByBusinessKey(t *testing.T) {
 	}
 }
 
+func TestReceiverIdempotencyKeyBecomesBusinessKeyAndDeduplicates(t *testing.T) {
+	ctx := context.Background()
+	definition := benchmarkDefinition()
+	definition.Entry.IdempotencyKey = "customer_id"
+	repo := newBenchmarkRepo(t, definition)
+	service := NewService(repo)
+
+	first, err := service.CreateWorkflowRequest(ctx, definition.Name, benchmarkPayload("customer-1"), "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.CreateWorkflowRequest(ctx, definition.Name, benchmarkPayload("customer-1"), "retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.BusinessKey != "customer-1" || second.RequestID != first.RequestID {
+		t.Fatalf("first=%+v second=%+v", first, second)
+	}
+	if _, err := service.CreateWorkflowRequestWithBusinessKey(ctx, definition.Name, benchmarkPayload("customer-2"), "different", "mismatch"); err == nil {
+		t.Fatal("expected mismatched explicit business key to fail")
+	}
+}
+
 func TestUpdateVariablesChecksRevision(t *testing.T) {
 	ctx := context.Background()
 	repo := newBenchmarkRepo(t, benchmarkDefinition())
 	service := NewService(repo)
 	payload := benchmarkPayload("customer-1")
 	payload["state"] = "new"
-	request, err := service.CreateRequest(ctx, payload, "create")
+	request, err := service.CreateWorkflowRequest(ctx, "BenchmarkFlow", payload, "create")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -104,3 +104,44 @@ func TestFailSendsBusinessErrorCode(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStartRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/workflows/ApprovalFlow/requests" {
+			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("X-OrqFlow-Business-Key"); got != "application-1" {
+			t.Fatalf("business key = %q", got)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"requestId":"request-1","workflowId":"ApprovalFlow","status":"running"}`))
+	}))
+	defer server.Close()
+
+	request, err := StartRequest(context.Background(), server.URL, "ApprovalFlow", "application-1", map[string]any{"application_id": "application-1"})
+	if err != nil || request.RequestID != "request-1" || request.WorkflowID != "ApprovalFlow" {
+		t.Fatalf("request = %+v, err = %v", request, err)
+	}
+}
+
+func TestSendMessage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			BusinessKey string         `json:"businessKey"`
+			Payload     map[string]any `json:"payload"`
+		}
+		if r.URL.Path != "/api/v1/messages/decide-application-receiver" {
+			t.Errorf("path = %s", r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.BusinessKey != "application-1" || body.Payload["approved"] != true {
+			t.Errorf("body = %+v, err = %v", body, err)
+		}
+		_, _ = w.Write([]byte(`{"requestId":"request-1","workflowId":"ApprovalFlow","status":"completed"}`))
+	}))
+	defer server.Close()
+
+	request, err := SendMessage(context.Background(), server.URL, "decide-application-receiver", "", "application-1", map[string]any{"approved": true})
+	if err != nil || request.RequestID != "request-1" {
+		t.Fatalf("request = %+v, err = %v", request, err)
+	}
+}

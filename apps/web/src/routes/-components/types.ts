@@ -61,7 +61,8 @@ export type BlockState = {
 
 export type Request = {
   requestId: string;
-  workflowName?: string;
+  businessKey?: string;
+  workflowId: string;
   workflowSnapshotId?: string;
   workflowCommitHash: string;
   workflowShortCommitHash?: string;
@@ -83,17 +84,6 @@ export type Request = {
   metadata?: Record<string, string>;
 };
 
-export type WorkflowCommitSummary = {
-  commitHash: string;
-  shortCommitHash?: string;
-  sourceRef?: string;
-  latestRequestAt: string;
-  activeRequests: number;
-  completedRequests: number;
-  incidentRequests: number;
-  totalRequests: number;
-};
-
 export type WorkflowBlock = {
   id: string;
   title: string;
@@ -103,7 +93,6 @@ export type WorkflowBlock = {
   deprecated?: string;
   outgoing?: WorkflowEdge[];
   topic?: string;
-  backend?: string;
   duration?: string;
   timeout?: string;
   cube?: string;
@@ -111,7 +100,6 @@ export type WorkflowBlock = {
   receiver?: string;
   mode?: string;
   endStatus?: string;
-  rollback?: boolean;
   note?: string;
   retry?: {
     maxAttempts: number;
@@ -143,15 +131,20 @@ export type WorkflowEdge = {
   };
 };
 
+export type WorkflowScope = {
+  id: string;
+  blocks: string[];
+  interrupts: Array<{
+    id: string;
+    target: string;
+    duration?: string;
+    condition?: string;
+  }>;
+};
+
 export type OrqImport = {
   path: string;
   alias: string;
-};
-
-export type OrqBackend = {
-  name: string;
-  sources?: string[];
-  default?: boolean;
 };
 
 export type OrqAlias = {
@@ -173,22 +166,10 @@ export type OrqField = {
   deprecated?: string;
 };
 
-export type OrqRelation = {
-  name: string;
-  target: {
-    name: string;
-    repeated?: boolean;
-  };
-  localField: string;
-  remoteType: string;
-  remoteField: string;
-};
-
 export type OrqStruct = {
   kind: "entity" | "type" | "event" | "command";
   name: string;
   fields?: OrqField[];
-  relations?: OrqRelation[];
   deprecated?: string;
 };
 
@@ -206,7 +187,6 @@ export type OrqReceiver = {
   name: string;
   accepts: string;
   returns?: string;
-  backend?: string;
   idempotencyKey?: string;
   timeout?: string;
   emits?: string[];
@@ -217,7 +197,6 @@ export type OrqCube = {
   name: string;
   input: string;
   output: string;
-  backend?: string;
   errors?: string[];
   onErrors?: Array<{
     error: string;
@@ -228,7 +207,6 @@ export type OrqCube = {
     backoff?: string;
   };
   onFail?: string;
-  undo?: string;
   deprecated?: string;
 };
 
@@ -236,7 +214,6 @@ export type OrqTask = {
   name: string;
   input: string;
   output?: string;
-  backend?: string;
   timeout?: string;
   deprecated?: string;
 };
@@ -270,7 +247,6 @@ export type OrqFlowStep = {
   timeout?: string;
   mode?: string;
   status?: string;
-  rollback?: boolean;
   joinMode?: string;
   joinQuorum?: number;
   color?: "white" | "black" | "blue" | "green" | "amber" | "purple";
@@ -288,24 +264,11 @@ export type OrqFlow = {
   deprecated?: string;
 };
 
-export type OrqLayout = {
-  flow: string;
-  blocks?: Array<{
-    blockId: string;
-    x: number;
-    y: number;
-  }>;
-};
-
 export type OrqDocument = {
   syntax: string;
   package: string;
   options?: Record<string, string>;
   imports?: OrqImport[];
-  backends?: {
-    declared?: boolean;
-    entries?: OrqBackend[];
-  };
   aliases?: OrqAlias[];
   structs?: OrqStruct[];
   enums?: OrqEnum[];
@@ -313,7 +276,6 @@ export type OrqDocument = {
   cubes?: OrqCube[];
   tasks?: OrqTask[];
   flows?: OrqFlow[];
-  layouts?: OrqLayout[];
 };
 
 export type OrqImportState = {
@@ -338,49 +300,22 @@ export type WorkflowDoc = {
     schema?: Record<string, unknown>;
   };
   blocks: WorkflowBlock[];
+  scopes?: WorkflowScope[];
 };
 
-export type RuntimeSummary = {
-  system: {
-    now: string;
-  };
-  deployments?: WorkflowDeploymentSummary[];
-  workflowCommits?: WorkflowCommitSummary[];
-  activeRequests: number;
-  completedRequests: number;
-  incidentRequests: number;
-  operatorCreateRequestsEnabled?: boolean;
-  workflowDefinition: WorkflowDoc;
-  workflowStatus: {
-    healthy: boolean;
-    snapshotId?: string;
-    commitHash?: string;
-    shortCommitHash?: string;
-    sourceRef?: string;
-    sourceGraphHash?: string;
-    lastError?: string;
-    contractUpdatedAt?: string;
-    validationIssues?: ValidationIssue[];
-  };
-  recentEvents: RequestEvent[];
-};
-
-export type WorkflowDeploymentSummary = {
-  deploymentId: string;
-  status: string;
-  snapshotId?: string;
+export type WorkflowSnapshot = {
+  snapshotId: string;
   commitHash: string;
   shortCommitHash?: string;
   sourceRef?: string;
-  workflowPath?: string;
-  snapshotCommitHash: string;
-  createdAt: string;
+  sourceGraphHash?: string;
+  revision: number;
+  lifecycle: string;
+  definition: WorkflowDoc;
+  sourceContract?: string;
+  publishedAt: string;
+  lastContractUpdatedAt?: string;
+  validationIssues?: ValidationIssue[];
 };
 
-export type Modal =
-  | null
-  | "request-details"
-  | "issues"
-  | "runtime"
-  | "block"
-  | "create-request";
+export type Modal = null | "request-details" | "block";

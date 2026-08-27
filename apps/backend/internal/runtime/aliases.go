@@ -22,7 +22,6 @@ type (
 	Request                   = workflow.Request
 	RequestEvent              = workflow.RequestEvent
 	RequestStatus             = workflow.RequestStatus
-	RuntimeStatus             = workflow.RuntimeStatus
 	RuntimeSummary            = workflow.RuntimeSummary
 	RuntimeSystem             = workflow.RuntimeSystem
 	RequestStatusCounts       = workflow.RequestStatusCounts

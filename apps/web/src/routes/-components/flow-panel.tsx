@@ -1,7 +1,8 @@
-import { ClipboardList, EyeOff, ListFilter, Square } from "lucide-react";
+import { ListFilter } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,78 +15,40 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 
 import type { FlowToken } from "./flow-canvas";
 import type { RequestCounts, RequestTab } from "./operator-state";
 import type { Request, WorkflowDoc } from "./types";
 
 import { RuntimeFlowCanvas } from "./flow-canvas";
-import {
-  CopyableText,
-  Empty,
-  RequestStateBadge,
-  useVerticalResize,
-} from "./operator-components";
-import {
-  businessKey,
-  currentStep,
-  displayWorkflowVersion,
-  formatDateTime,
-} from "./operator-state";
+import { CopyableText, Empty, RequestStateBadge } from "./operator-components";
+import { businessKey, currentStep, formatDateTime } from "./operator-state";
 
 export function FlowPanel(props: {
   workflow?: WorkflowDoc;
   tokens: FlowToken[];
   now?: string;
-  isWorkbenchOpen: boolean;
-  requestSidebar: RequestWorkbenchProps;
+  requests: RequestListProps;
   onSelectBlock: (blockId: string) => void;
-  onShowWorkbench: () => void;
 }) {
   return (
-    <Card className="h-full min-h-0 gap-0 overflow-hidden py-0">
-      <div className="relative min-h-0 flex-1">
+    <div className="grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-3">
+      <Card className="relative min-h-0 overflow-hidden py-0">
         <RuntimeFlowCanvas
           framed={false}
           blocks={props.workflow?.blocks ?? []}
+          scopes={props.workflow?.scopes}
           tokens={props.tokens}
           now={props.now}
           onSelectBlock={props.onSelectBlock}
         />
-      </div>
-
-      {props.isWorkbenchOpen ? (
-        <RequestWorkbench
-          embedded
-          className="m-0 shrink-0 border-t"
-          {...props.requestSidebar}
-        />
-      ) : (
-        <div className="shrink-0 border-t bg-card/95 px-3 py-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 w-full justify-center gap-2 text-xs text-muted-foreground hover:text-foreground"
-            onClick={props.onShowWorkbench}
-          >
-            <ClipboardList className="h-3.5 w-3.5" />
-            Process instances hidden
-          </Button>
-        </div>
-      )}
-    </Card>
+      </Card>
+      <RequestList {...props.requests} />
+    </div>
   );
 }
 
-type RequestWorkbenchProps = {
-  className?: string;
-  embedded?: boolean;
+type RequestListProps = {
   activeTab: RequestTab;
   counts: RequestCounts;
   requests: Request[];
@@ -94,143 +57,78 @@ type RequestWorkbenchProps = {
   page: number;
   pageSize: number;
   requestFilter: string;
-  executionFilter: string;
   onChangeTab: (tab: RequestTab) => void;
   onChangeRequestFilter: (value: string) => void;
-  onChangeExecutionFilter: (value: string) => void;
   onChangePage: (page: number) => void;
   onOpenDetails: (requestId: string) => void;
-  onHide: () => void;
 };
 
-function RequestWorkbench(props: RequestWorkbenchProps) {
+export function RequestList(props: RequestListProps) {
   const tabs: { id: RequestTab; label: string }[] = [
     { id: "active", label: "Active" },
     { id: "incidents", label: "Incidents" },
     { id: "history", label: "History" },
   ];
-  const { height, startResize } = useVerticalResize({
-    defaultHeight: 256,
-    minHeight: 192,
-    maxHeight: 720,
-  });
 
   return (
-    <Card
-      className={cn(
-        "gap-0 overflow-hidden rounded-md border-border bg-card/95 py-0 text-card-foreground shadow-sm",
-        props.embedded &&
-          "rounded-none border-x-0 border-b-0 bg-transparent shadow-none",
-        props.className,
-      )}
-      style={{ height: `${height}px` }}
-    >
-      <div className="flex h-full flex-col">
-        <button
-          type="button"
-          aria-label="Resize process instances"
-          className="group relative block h-3 w-full shrink-0 cursor-row-resize border-b border-border/70 bg-muted/20"
-          onPointerDown={startResize}
-        >
-          <span className="absolute inset-x-0 top-1/2 mx-auto h-1 w-16 -translate-y-1/2 rounded-full bg-border transition-colors group-hover:bg-muted-foreground" />
-        </button>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2">
-          <div className="flex min-w-0 items-center">
-            <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold tracking-tight">
-                Process Instances
-              </h1>
-              <p className="truncate text-xs text-muted-foreground">
-                Live tokens, incidents, and completed request history.
-              </p>
-            </div>
-          </div>
-          <Tabs
-            value={props.activeTab}
-            onValueChange={(value) => props.onChangeTab(value as RequestTab)}
-          >
-            <TabsList className="h-8">
-              {tabs.map((tab) => (
-                <TabsTrigger key={tab.id} value={tab.id} className="gap-2">
-                  {tab.label}
-                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {props.counts[tab.id]}
-                  </span>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-          <div className="flex items-center gap-2">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="secondary"
-                  aria-label="Hide process instances"
-                  onClick={props.onHide}
-                >
-                  <EyeOff className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Hide workbench</TooltipContent>
-            </Tooltip>
-          </div>
+    <Card className="flex max-h-[36svh] flex-col gap-0 overflow-hidden py-0">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-sm font-semibold tracking-tight">
+            Requests
+          </h2>
+          <p className="truncate text-xs text-muted-foreground">
+            Selected workflow · {props.total} rows
+          </p>
         </div>
-
-        <div className="grid gap-2 border-b border-border bg-muted/25 px-4 py-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
-          <label className="min-w-0 space-y-0.5 text-xs font-medium text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <ListFilter className="h-3.5 w-3.5" />
-              Request Search
-            </span>
+        <Tabs
+          value={props.activeTab}
+          onValueChange={(value) => props.onChangeTab(value as RequestTab)}
+        >
+          <TabsList className="h-8">
+            {tabs.map((tab) => (
+              <TabsTrigger key={tab.id} value={tab.id} className="gap-2">
+                {tab.label}
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {props.counts[tab.id]}
+                </span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <Field className="w-full max-w-xs">
+          <FieldLabel htmlFor="request-search" className="sr-only">
+            Request Search
+          </FieldLabel>
+          <div className="relative">
+            <ListFilter className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
-              className="h-8"
+              id="request-search"
+              className="h-8 pl-8"
               name="request-search"
               autoComplete="off"
               aria-label="Filter by request id, customer, or status"
-              placeholder="e.g. request id, customer, status..."
+              placeholder="Search requests..."
               value={props.requestFilter}
               onChange={(event) =>
                 props.onChangeRequestFilter(event.target.value)
               }
             />
-          </label>
-          <label className="min-w-0 space-y-0.5 text-xs font-medium text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <Square className="h-3.5 w-3.5" />
-              Execution Search
-            </span>
-            <Input
-              className="h-8"
-              name="execution-search"
-              autoComplete="off"
-              aria-label="Filter by execution id or current step"
-              placeholder="e.g. execution id or current step..."
-              value={props.executionFilter}
-              onChange={(event) =>
-                props.onChangeExecutionFilter(event.target.value)
-              }
-            />
-          </label>
-          <div className="flex items-end justify-end text-sm font-medium text-muted-foreground">
-            <span className="rounded-md border border-border bg-background px-3 py-1.5 font-mono tabular-nums">
-              {props.total} rows
-            </span>
           </div>
-        </div>
-
-        <RequestTable
-          requests={props.requests}
-          isLoading={props.isLoading}
-          onOpenDetails={props.onOpenDetails}
-        />
-        <PaginationBar
-          page={props.page}
-          pageSize={props.pageSize}
-          total={props.total}
-          onChangePage={props.onChangePage}
-        />
+        </Field>
       </div>
+
+      <RequestTable
+        requests={props.requests}
+        isLoading={props.isLoading}
+        onOpenDetails={props.onOpenDetails}
+      />
+      <PaginationBar
+        page={props.page}
+        pageSize={props.pageSize}
+        total={props.total}
+        onChangePage={props.onChangePage}
+      />
     </Card>
   );
 }
@@ -243,8 +141,8 @@ function RequestTable(props: {
   if (props.isLoading) {
     return (
       <div className="space-y-2 p-4">
-        {Array.from({ length: 5 }).map((_, index) => (
-          <Skeleton key={index} className="h-10 w-full" />
+        {Array.from({ length: 4 }).map((_, index) => (
+          <Skeleton key={index} className="h-9 w-full" />
         ))}
       </div>
     );
@@ -260,14 +158,12 @@ function RequestTable(props: {
   return (
     <ScrollArea className="min-h-0 flex-1">
       <div className="px-4">
-        <Table className="min-w-[980px]">
+        <Table className="min-w-[760px]">
           <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur">
             <TableRow>
-              <TableHead className="w-36">State</TableHead>
+              <TableHead className="w-32">State</TableHead>
               <TableHead>ID</TableHead>
               <TableHead>Current Step</TableHead>
-              <TableHead>Version</TableHead>
-              <TableHead>Start Time</TableHead>
               <TableHead>Updated</TableHead>
               <TableHead>Business Key</TableHead>
               <TableHead className="text-right">Action</TableHead>
@@ -288,7 +184,7 @@ function RequestTable(props: {
                 >
                   <CopyableText
                     value={request.requestId}
-                    className="max-w-[18rem]"
+                    className="max-w-[14rem]"
                     buttonClassName="w-full font-mono text-xs font-medium text-primary"
                   />
                 </TableCell>
@@ -296,22 +192,9 @@ function RequestTable(props: {
                   className="pr-4 text-muted-foreground"
                   translate="no"
                 >
-                  <span className="block max-w-[14rem] truncate">
+                  <span className="block max-w-[12rem] truncate">
                     {currentStep(request)}
                   </span>
-                </TableCell>
-                <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
-                  <CopyableText
-                    value={request.workflowCommitHash}
-                    displayValue={request.workflowCommitHash}
-                    shortValue={displayWorkflowVersion(request)}
-                    expandable
-                    className="max-w-[18rem]"
-                    buttonClassName="w-full font-mono text-xs text-muted-foreground tabular-nums"
-                  />
-                </TableCell>
-                <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
-                  {formatDateTime(request.createdAt)}
                 </TableCell>
                 <TableCell className="pr-4 font-mono text-xs text-muted-foreground tabular-nums">
                   {formatDateTime(request.updatedAt)}
@@ -322,7 +205,7 @@ function RequestTable(props: {
                 >
                   <CopyableText
                     value={businessKey(request)}
-                    className="max-w-[12rem]"
+                    className="max-w-[10rem]"
                     buttonClassName="w-full"
                   />
                 </TableCell>
@@ -358,7 +241,7 @@ function PaginationBar(props: {
   const start = (props.page - 1) * props.pageSize + 1;
   const end = Math.min(props.total, props.page * props.pageSize);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-4 py-2 text-xs text-muted-foreground">
       <span className="font-mono tabular-nums">
         {start}-{end} of {props.total}
       </span>
@@ -371,7 +254,7 @@ function PaginationBar(props: {
         >
           Previous
         </Button>
-        <span className="rounded-md border border-border bg-background px-3 py-1.5 font-mono text-xs tabular-nums">
+        <span className="rounded-md border bg-background px-3 py-1.5 font-mono tabular-nums">
           Page {props.page} of {totalPages}
         </span>
         <Button

@@ -1,19 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import type { Request, RuntimeSummary } from "./types";
+import type { Request, WorkflowSnapshot } from "./types";
 
 import {
   buildFlowTokens,
-  buildRequestCountsForWorkflowCommit,
-  buildWorkflowCommitOptions,
+  buildRequestCountsForWorkflowId,
+  buildWorkflowOptions,
+  businessKey,
   formatDateTime,
   shortCommitHash,
-  shouldLoadWorkflowCommit,
-  workflowForSelectedCommit,
+  workflowForSelectedId,
 } from "./operator-state";
 
 const baseRequest: Request = {
   requestId: "req_1",
+  workflowId: "ApprovalFlow",
   workflowCommitHash: "abc123456789",
   status: "active",
   createdAt: "2026-05-08T00:00:00Z",
@@ -25,6 +26,11 @@ const baseRequest: Request = {
 };
 
 describe("operator console helpers", () => {
+  it("uses the persisted business key", () => {
+    expect(businessKey({ ...baseRequest, businessKey: "application-1" })).toBe(
+      "application-1",
+    );
+  });
   it("keeps active and incident tokens visible for the same block", () => {
     const tokens = buildFlowTokens([
       {
@@ -131,106 +137,59 @@ describe("operator console helpers", () => {
     ).toEqual([]);
   });
 
-  it("sorts workflow commits by deployment time with the latest first", () => {
-    const runtime = {
-      system: {
-        now: "2026-05-08T00:05:00Z",
-      },
-      workflowStatus: {
-        healthy: true,
-        commitHash: "def678901234",
-        contractUpdatedAt: "2026-05-08T00:03:00Z",
-      },
-      deployments: [
-        {
-          deploymentId: "dep-1",
-          status: "active",
-          commitHash: "abc123456789",
-          snapshotCommitHash: "abc123456789",
-          createdAt: "2026-05-08T00:01:00Z",
-        },
-        {
-          deploymentId: "dep-2",
-          status: "active",
-          commitHash: "def678901234",
-          snapshotCommitHash: "def678901234",
-          createdAt: "2026-05-08T00:03:00Z",
-        },
-      ],
-    } as RuntimeSummary;
+  it("builds sorted workflow options from active workflow snapshots", () => {
+    const workflows = [
+      workflowSnapshot("BillingFlow"),
+      workflowSnapshot("ApprovalFlow"),
+    ];
 
+    expect(buildWorkflowOptions(workflows)).toEqual([
+      { workflowId: "ApprovalFlow", label: "ApprovalFlow" },
+      { workflowId: "BillingFlow", label: "BillingFlow" },
+    ]);
+  });
+
+  it("filters counts by workflow id", () => {
     expect(
-      buildWorkflowCommitOptions(
+      buildRequestCountsForWorkflowId(
         [
-          baseRequest,
+          {
+            ...baseRequest,
+            status: "active",
+          },
           {
             ...baseRequest,
             requestId: "req_2",
-            workflowCommitHash: "789abc123456",
+            status: "completed",
+          },
+          {
+            ...baseRequest,
+            requestId: "req_3",
+            workflowId: "BillingFlow",
+            status: "active",
           },
         ],
-        runtime,
+        "ApprovalFlow",
       ),
-    ).toEqual(["def678901234", "abc123456789", "789abc123456"]);
-  });
-
-  it("uses runtime workflow commit summaries for options and counts", () => {
-    const runtime = {
-      system: {
-        now: "2026-05-08T00:05:00Z",
-      },
-      workflowStatus: {
-        healthy: true,
-        commitHash: "active123456",
-      },
-      workflowCommits: [
-        {
-          commitHash: "older123456",
-          latestRequestAt: "2026-05-08T00:04:00Z",
-          activeRequests: 4,
-          completedRequests: 120,
-          incidentRequests: 2,
-          totalRequests: 124,
-        },
-      ],
-    } as RuntimeSummary;
-
-    expect(buildWorkflowCommitOptions([], runtime)).toContain("older123456");
-    expect(
-      buildRequestCountsForWorkflowCommit([], runtime, "older123456"),
     ).toEqual({
-      active: 4,
-      incidents: 2,
-      history: 120,
+      active: 1,
+      incidents: 0,
+      history: 1,
     });
   });
 
-  it("uses the selected workflow definition for older commits", () => {
-    const activeWorkflow = { name: "CurrentFlow", blocks: [] };
-    const selectedWorkflow = { name: "OldFlow", blocks: [] };
-
-    expect(shouldLoadWorkflowCommit("old123456789", "new123456789")).toBe(true);
+  it("uses the selected workflow definition by workflow id", () => {
+    const workflows = [workflowSnapshot("OldFlow")];
     expect(
-      workflowForSelectedCommit({
-        activeWorkflow,
-        selectedWorkflow,
-        selectedCommitHash: "old123456789",
-        activeCommitHash: "new123456789",
+      workflowForSelectedId({
+        workflows,
+        selectedWorkflowId: "OldFlow",
       }),
-    ).toBe(selectedWorkflow);
+    ).toBe(workflows[0].definition);
     expect(
-      workflowForSelectedCommit({
-        activeWorkflow,
-        selectedWorkflow,
-        selectedCommitHash: "new123456789",
-        activeCommitHash: "new123456789",
-      }),
-    ).toBe(activeWorkflow);
-    expect(
-      workflowForSelectedCommit({
-        activeWorkflow,
-        selectedCommitHash: "old123456789",
-        activeCommitHash: "new123456789",
+      workflowForSelectedId({
+        workflows,
+        selectedWorkflowId: "MissingFlow",
       }),
     ).toBeUndefined();
   });
@@ -249,3 +208,14 @@ describe("operator console helpers", () => {
     );
   });
 });
+
+function workflowSnapshot(name: string): WorkflowSnapshot {
+  return {
+    snapshotId: `${name}-snapshot`,
+    commitHash: `${name}-commit`,
+    revision: 1,
+    lifecycle: "active",
+    definition: { name, blocks: [] },
+    publishedAt: "2026-05-08T00:00:00Z",
+  };
+}

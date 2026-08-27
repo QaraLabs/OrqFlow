@@ -4,6 +4,7 @@ package workflow
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -61,9 +62,10 @@ const (
 )
 
 type EntrySpec struct {
-	Description string         `json:"description,omitempty"`
-	Example     map[string]any `json:"example,omitempty"`
-	Schema      map[string]any `json:"schema,omitempty"`
+	Description    string         `json:"description,omitempty"`
+	Example        map[string]any `json:"example,omitempty"`
+	Schema         map[string]any `json:"schema,omitempty"`
+	IdempotencyKey string         `json:"idempotencyKey,omitempty"`
 }
 
 type BlockSpec struct {
@@ -73,6 +75,7 @@ type BlockSpec struct {
 	Description  string            `json:"description,omitempty"`
 	Outgoing     []FlowEdgeSpec    `json:"outgoing,omitempty"`
 	Topic        string            `json:"topic,omitempty"`
+	Input        EntrySpec         `json:"input,omitempty"`
 	Duration     string            `json:"duration,omitempty"`
 	Retry        *RetryPolicy      `json:"retry,omitempty"`
 	Errors       []CubeErrorSpec   `json:"errors,omitempty"`
@@ -198,8 +201,8 @@ func LoadDefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, 
 }
 
 func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, error) {
-	if len(doc.Flows) == 0 {
-		return WorkflowDefinition{}, fmt.Errorf("contract must declare at least one flow for runtime")
+	if len(doc.Flows) != 1 {
+		return WorkflowDefinition{}, fmt.Errorf("contract must declare exactly one flow for runtime, found %d", len(doc.Flows))
 	}
 	flow := doc.Flows[0]
 	index := newContractIndex(doc)
@@ -260,14 +263,22 @@ func DefinitionFromContract(doc *orqcontract.Document) (WorkflowDefinition, erro
 			if err != nil {
 				return WorkflowDefinition{}, err
 			}
-			blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Receive message %s", step.Receiver), Topic: orqcontract.KebabName(step.Receiver), Deprecated: receiver.Deprecated})
+			input, err := inputFromReceiver(index, receiver, fmt.Sprintf("flow %s receive %s", flow.Name, step.Name))
+			if err != nil {
+				return WorkflowDefinition{}, err
+			}
+			blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Receive message %s", step.Receiver), Topic: orqcontract.KebabName(step.Receiver), Input: input, Deprecated: receiver.Deprecated})
 		case orqcontract.FlowStepKindWait:
 			if step.Receiver != "" {
 				receiver, err := index.receiver(step.Receiver, fmt.Sprintf("flow %s wait %s", flow.Name, step.Name))
 				if err != nil {
 					return WorkflowDefinition{}, err
 				}
-				blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Wait for message %s", step.Receiver), Topic: orqcontract.KebabName(step.Receiver), Duration: step.Timeout, Deprecated: receiver.Deprecated})
+				input, err := inputFromReceiver(index, receiver, fmt.Sprintf("flow %s wait %s", flow.Name, step.Name))
+				if err != nil {
+					return WorkflowDefinition{}, err
+				}
+				blocks = append(blocks, BlockSpec{ID: id, Title: step.Receiver, Kind: BlockKindReceive, Description: fmt.Sprintf("Wait for message %s", step.Receiver), Topic: orqcontract.KebabName(step.Receiver), Input: input, Duration: step.Timeout, Deprecated: receiver.Deprecated})
 			} else {
 				blocks = append(blocks, BlockSpec{ID: id, Title: titleFromID(id), Kind: BlockKindTimer, Description: fmt.Sprintf("Wait %s", step.Duration), Duration: step.Duration})
 			}
@@ -616,11 +627,18 @@ func titleFromReceiver(receiver string) string {
 }
 
 func entryFromContract(index contractIndex, flow orqcontract.Flow, receiver orqcontract.Receiver) (EntrySpec, error) {
-	command, err := index.structType(receiver.Accepts, fmt.Sprintf("flow %s entry receiver %s accepts", flow.Name, receiver.Name))
+	return inputFromReceiver(index, receiver, fmt.Sprintf("flow %s entry", flow.Name))
+}
+
+func inputFromReceiver(index contractIndex, receiver orqcontract.Receiver, context string) (EntrySpec, error) {
+	command, err := index.structType(receiver.Accepts, fmt.Sprintf("%s receiver %s accepts", context, receiver.Name))
 	if err != nil {
 		return EntrySpec{}, err
 	}
-	return EntrySpec{Description: fmt.Sprintf("Payload accepted by %s", receiver.Name), Example: exampleForStruct(index, command), Schema: schemaForStruct(index, command)}, nil
+	if receiver.IdempotencyKey != "" && !slices.ContainsFunc(command.Fields, func(field orqcontract.Field) bool { return field.Name == receiver.IdempotencyKey }) {
+		return EntrySpec{}, fmt.Errorf("%s receiver %s idempotency_key references unknown field %s", context, receiver.Name, receiver.IdempotencyKey)
+	}
+	return EntrySpec{Description: fmt.Sprintf("Payload accepted by %s", receiver.Name), Example: exampleForStruct(index, command), Schema: schemaForStruct(index, command), IdempotencyKey: receiver.IdempotencyKey}, nil
 }
 
 func retryFromContract(policy *orqcontract.RetryPolicy) *RetryPolicy {

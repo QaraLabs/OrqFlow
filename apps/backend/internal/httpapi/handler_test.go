@@ -16,7 +16,7 @@ import (
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
 
-func TestHandlerHealthReadyAndWorkflow(t *testing.T) {
+func TestHandlerHealthReadyAndWorkflows(t *testing.T) {
 	service := newFakeService()
 	handler := New(service)
 
@@ -30,19 +30,57 @@ func TestHandlerHealthReadyAndWorkflow(t *testing.T) {
 		t.Fatalf("unexpected ready response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	rec = perform(handler, http.MethodGet, "/api/v1/workflow", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"shortCommitHash":"abc12345"`) {
-		t.Fatalf("unexpected workflow response: code=%d body=%s", rec.Code, rec.Body.String())
+	rec = perform(handler, http.MethodGet, "/api/v1/workflows", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"TestFlow"`) {
+		t.Fatalf("unexpected workflows response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	oldSnapshot := service.version
 	oldSnapshot.CommitHash = "old12345"
 	oldSnapshot.ShortCommitHash = "old12345"
 	oldSnapshot.Definition.Name = "OldFlow"
-	service.versionsByCommit[oldSnapshot.CommitHash] = oldSnapshot
-	rec = perform(handler, http.MethodGet, "/api/v1/workflow?commitHash=old12345", "")
+	service.workflows = append(service.workflows, oldSnapshot)
+	rec = perform(handler, http.MethodGet, "/api/v1/workflows/OldFlow", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"name":"OldFlow"`) {
 		t.Fatalf("unexpected workflow version response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandlerWorkflowRequestsAndOpenAPIAreExplicitAndCaseSensitive(t *testing.T) {
+	service := newFakeService()
+	service.workflows[0].Definition.Entry = workflow.EntrySpec{
+		Schema:  map[string]any{"type": "object", "required": []any{"orderId"}},
+		Example: map[string]any{"orderId": "order-1"},
+	}
+	service.workflows[0].Definition.Blocks = append(service.workflows[0].Definition.Blocks, workflow.BlockSpec{
+		ID: "decision", Title: "DecideApplicationReceiver", Kind: workflow.BlockKindReceive, Topic: "decide-application-receiver",
+		Input: workflow.EntrySpec{Schema: map[string]any{"type": "object", "required": []any{"approved"}}, Example: map[string]any{"approved": true}},
+	})
+	handler := New(service)
+
+	for _, path := range []string{
+		"/api/v1/workflows/testflow",
+		"/api/v1/openapi.json?workflowId=testflow",
+	} {
+		rec := perform(handler, http.MethodGet, path, "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s should be case-sensitive: code=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := perform(handler, http.MethodPost, "/api/v1/requests", `{"orderId":"order-1"}`)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("implicit request creation should be unavailable: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = perform(handler, http.MethodGet, "/openapi.json?workflowId=TestFlow", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openapi":"3.1.0"`) || !strings.Contains(rec.Body.String(), `"/api/v1/workflows/TestFlow/requests"`) || !strings.Contains(rec.Body.String(), `"orderId":"order-1"`) || !strings.Contains(rec.Body.String(), `"X-OrqFlow-Business-Key"`) {
+		t.Fatalf("unexpected OpenAPI document: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	for _, want := range []string{`"/api/v1/messages/decide-application-receiver"`, `"/api/v1/requests/{requestId}/executions/{executionId}/messages/decide-application-receiver"`, `"approved":true`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("OpenAPI missing %s: body=%s", want, rec.Body.String())
+		}
 	}
 }
 
@@ -59,7 +97,7 @@ func TestHandlerServesWebAssets(t *testing.T) {
 	}
 	handler := New(newFakeService(), Options{WebDir: webDir})
 
-	for _, path := range []string{"/", "/runtime"} {
+	for _, path := range []string{"/", "/jobs", "/swagger"} {
 		rec := perform(handler, http.MethodGet, path, "")
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "orqflow web") {
 			t.Fatalf("unexpected web response for %s: code=%d body=%s", path, rec.Code, rec.Body.String())
@@ -81,17 +119,23 @@ func TestHandlerRequestsReceiveAndOperatorActions(t *testing.T) {
 	service := newFakeService()
 	handler := New(service)
 
-	rec := perform(handler, http.MethodPost, "/api/v1/requests", `{"customer_id":"c-1"}`)
+	rec := performWithBusinessKey(handler, http.MethodPost, "/api/v1/workflows/TestFlow/requests", `{"customer_id":"c-1"}`, "order-1")
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("unexpected create response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 	if service.lastCorrelation == "" {
 		t.Fatalf("expected correlation id to be propagated")
 	}
+	if service.lastWorkflowID != "TestFlow" || !strings.Contains(rec.Body.String(), `"businessKey":"order-1"`) {
+		t.Fatalf("expected workflow id and business key: workflow=%q body=%s", service.lastWorkflowID, rec.Body.String())
+	}
 
-	rec = perform(handler, http.MethodGet, "/api/v1/operator/requests/search?requestSearch=c-1&pageSize=1", "")
+	rec = perform(handler, http.MethodGet, "/api/v1/operator/requests/search?workflowId=TestFlow&requestSearch=c-1&pageSize=1", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total":1`) {
 		t.Fatalf("unexpected search response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if service.lastSearch.WorkflowID != "TestFlow" {
+		t.Fatalf("expected workflowId query filter, got %+v", service.lastSearch)
 	}
 
 	rec = perform(handler, http.MethodPost, "/api/v1/requests/req-1/executions/exec-1/messages/approval", `{"payload":{"approved":true}}`)
@@ -110,23 +154,17 @@ func TestHandlerRequestsReceiveAndOperatorActions(t *testing.T) {
 	}
 }
 
-func TestHandlerOperatorCreateRequestsFlag(t *testing.T) {
+func TestHandlerOperatorRequestsAreReadOnly(t *testing.T) {
 	service := newFakeService()
 	handler := New(service)
 	rec := perform(handler, http.MethodPost, "/api/v1/operator/requests", `{"customer_id":"c-1"}`)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("operator create should be disabled by default: code=%d body=%s", rec.Code, rec.Body.String())
-	}
-
-	handler = New(service, Options{OperatorCreateRequestsEnabled: true})
-	rec = perform(handler, http.MethodPost, "/api/v1/operator/requests", `{"customer_id":"c-2"}`)
-	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"customer_id":"c-2"`) {
-		t.Fatalf("unexpected enabled operator create response: code=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("operator create should be unavailable: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	rec = perform(handler, http.MethodGet, "/api/v1/operator/runtime", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"operatorCreateRequestsEnabled":true`) {
-		t.Fatalf("runtime summary should expose create flag: code=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "operatorCreateRequestsEnabled") {
+		t.Fatalf("runtime summary should not expose a create flag: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -198,14 +236,13 @@ func TestHandlerInvalidDecodedBodies(t *testing.T) {
 		method  string
 		path    string
 		body    string
-		options Options
 		code    APIErrorCode
 		message string
 	}{
 		{
 			name:    "create request",
 			method:  http.MethodPost,
-			path:    routeRequests,
+			path:    routeWorkflows + "/TestFlow/requests",
 			body:    `{`,
 			code:    ErrorCodeInvalidRequest,
 			message: "invalid request body",
@@ -217,15 +254,6 @@ func TestHandlerInvalidDecodedBodies(t *testing.T) {
 			body:    `{`,
 			code:    ErrorCodeInvalidRequest,
 			message: "invalid receive payload",
-		},
-		{
-			name:    "operator create request",
-			method:  http.MethodPost,
-			path:    routeOperatorRequests,
-			body:    `{`,
-			options: Options{OperatorCreateRequestsEnabled: true},
-			code:    ErrorCodeInvalidRequest,
-			message: "invalid request body",
 		},
 		{
 			name:    "operator action",
@@ -245,7 +273,7 @@ func TestHandlerInvalidDecodedBodies(t *testing.T) {
 		},
 	} {
 		t.Run(item.name, func(t *testing.T) {
-			rec := perform(New(newFakeService(), item.options), item.method, item.path, item.body)
+			rec := perform(New(newFakeService()), item.method, item.path, item.body)
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("got %d want %d body=%s", rec.Code, http.StatusBadRequest, rec.Body.String())
 			}
@@ -281,19 +309,11 @@ func TestHandlerOperatorReadEndpoints(t *testing.T) {
 	}
 }
 
-func TestHandlerReadinessDegradedAndUnavailable(t *testing.T) {
+func TestHandlerReadinessUnavailable(t *testing.T) {
 	service := newFakeService()
-	service.workflowStatus.Healthy = false
+	service.err = errors.New("store down")
 	handler := New(service)
 	rec := perform(handler, http.MethodGet, "/readyz", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"degraded"`) {
-		t.Fatalf("unexpected degraded ready response: code=%d body=%s", rec.Code, rec.Body.String())
-	}
-
-	service = newFakeService()
-	service.err = errors.New("store down")
-	handler = New(service)
-	rec = perform(handler, http.MethodGet, "/readyz", "")
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"status":"not_ready"`) {
 		t.Fatalf("unexpected unavailable ready response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -304,7 +324,7 @@ func TestHandlerErrorsAndMethodGuards(t *testing.T) {
 	service.err = workflow.ErrNotFound
 	handler := New(service)
 
-	rec := perform(handler, http.MethodPost, "/api/v1/requests", `{`)
+	rec := perform(handler, http.MethodPost, "/api/v1/workflows/TestFlow/requests", `{`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid json should be bad request, got %d", rec.Code)
 	}
@@ -314,7 +334,7 @@ func TestHandlerErrorsAndMethodGuards(t *testing.T) {
 		t.Fatalf("not found should map to 404, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	rec = perform(handler, http.MethodPost, "/api/v1/workflow", "")
+	rec = perform(handler, http.MethodPost, "/api/v1/workflows", "")
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("unexpected method guard status %d", rec.Code)
 	}
@@ -328,9 +348,10 @@ func TestHandlerMethodGuardsAndNotFoundRoutes(t *testing.T) {
 		path   string
 		want   int
 	}{
-		{http.MethodPost, "/api/v1/workflow", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/workflows", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/api/v1/deployments", http.StatusMethodNotAllowed},
 		{http.MethodPatch, "/api/v1/requests", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/requests", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/api/v1/requests/req-1/executions/exec-1/messages/approval", http.StatusNotFound},
 		{http.MethodGet, "/api/v1/requests/req-1/extra", http.StatusNotFound},
 		{http.MethodPatch, "/api/v1/operator/requests", http.StatusMethodNotAllowed},
@@ -361,7 +382,7 @@ func TestHandlerRequestValidationAndServiceErrors(t *testing.T) {
 			name:    "create validation",
 			service: withErr(newFakeService(), workflow.ValidationErrors{Issues: []workflow.ValidationIssue{{Message: "customer_id is required"}}}),
 			method:  http.MethodPost,
-			path:    "/api/v1/requests",
+			path:    "/api/v1/workflows/TestFlow/requests",
 			body:    `{"customer_id":""}`,
 			want:    http.StatusBadRequest,
 			code:    `"code":"validation_failed"`,
@@ -401,15 +422,6 @@ func TestHandlerRequestValidationAndServiceErrors(t *testing.T) {
 			code:    `"code":"invalid_request"`,
 		},
 		{
-			name:    "operator create invalid json",
-			service: newFakeService(),
-			method:  http.MethodPost,
-			path:    "/api/v1/operator/requests",
-			body:    `{`,
-			want:    http.StatusBadRequest,
-			code:    `"message":"invalid request body"`,
-		},
-		{
 			name:    "operator search list error",
 			service: withErr(newFakeService(), errors.New("search failed")),
 			method:  http.MethodGet,
@@ -435,7 +447,7 @@ func TestHandlerRequestValidationAndServiceErrors(t *testing.T) {
 		},
 	} {
 		t.Run(item.name, func(t *testing.T) {
-			rec := perform(New(item.service, Options{OperatorCreateRequestsEnabled: true}), item.method, item.path, item.body)
+			rec := perform(New(item.service), item.method, item.path, item.body)
 			if rec.Code != item.want {
 				t.Fatalf("got %d want %d body=%s", rec.Code, item.want, rec.Body.String())
 			}
@@ -533,9 +545,9 @@ func TestHandlerNoActiveWorkflowResponses(t *testing.T) {
 	service := withErr(newFakeService(), workflow.ErrNoActiveWorkflow)
 	handler := New(service)
 
-	for _, path := range []string{"/api/v1/workflow"} {
+	for _, path := range []string{"/api/v1/workflows"} {
 		rec := perform(handler, http.MethodGet, path, "")
-		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"no_active_workflow"`) {
+		if rec.Code != http.StatusOK || rec.Body.String() != "[]\n" {
 			t.Fatalf("%s unexpected response: code=%d body=%s", path, rec.Code, rec.Body.String())
 		}
 	}
@@ -543,6 +555,15 @@ func TestHandlerNoActiveWorkflowResponses(t *testing.T) {
 	rec := perform(handler, http.MethodGet, "/readyz", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"awaiting_workflow"`) {
 		t.Fatalf("unexpected awaiting workflow readiness: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandlerReadinessAwaitsAnEmptyWorkflowList(t *testing.T) {
+	service := newFakeService()
+	service.workflows = nil
+	rec := perform(New(service), http.MethodGet, "/readyz", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"awaiting_workflow"`) || !strings.Contains(rec.Body.String(), `"activeWorkflow":{"ok":false}`) {
+		t.Fatalf("unexpected empty workflow readiness: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -563,6 +584,15 @@ func performWithAuth(handler http.Handler, method, target, body string, token st
 	return rec
 }
 
+func performWithBusinessKey(handler http.Handler, method, target, body, businessKey string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-OrqFlow-Business-Key", businessKey)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
 func withErr(service *fakeService, err error) *fakeService {
 	service.err = err
 	return service
@@ -572,10 +602,11 @@ type fakeService struct {
 	err              error
 	requests         []workflow.Request
 	version          workflow.WorkflowSnapshot
+	workflows        []workflow.WorkflowSnapshot
 	versionsByCommit map[string]workflow.WorkflowSnapshot
-	workflowStatus   workflow.RuntimeStatus
 	deployment       workflow.WorkflowDeployment
 	lastCorrelation  string
+	lastWorkflowID   string
 	lastReceiveTopic string
 	lastTask         workflow.TaskCompletionInput
 	lastAction       appruntime.OperatorAction
@@ -584,6 +615,7 @@ type fakeService struct {
 	lastFailJob      workflow.FailJobInput
 	lastExtendJob    workflow.LeaseJobInput
 	lastReleaseJob   workflow.LeaseJobInput
+	lastSearch       operator.SearchInput
 }
 
 func newFakeService() *fakeService {
@@ -604,19 +636,14 @@ func newFakeService() *fakeService {
 		},
 	}
 	return &fakeService{
-		version: version,
+		version:   version,
+		workflows: []workflow.WorkflowSnapshot{version},
 		versionsByCommit: map[string]workflow.WorkflowSnapshot{
 			version.CommitHash: version,
 		},
-		workflowStatus: workflow.RuntimeStatus{
-			ObservedAt:      now,
-			Healthy:         true,
-			CommitHash:      "abc12345",
-			ShortCommitHash: "abc12345",
-			SourceRef:       "workflow.orq",
-		},
 		requests: []workflow.Request{{
 			RequestID:               "req-1",
+			WorkflowID:              "TestFlow",
 			Status:                  workflow.RequestStatusActive,
 			Context:                 map[string]any{"customer_id": "c-1"},
 			Blocks:                  map[string]workflow.BlockState{},
@@ -631,15 +658,17 @@ func newFakeService() *fakeService {
 	}
 }
 
-func (s *fakeService) CreateRequest(_ context.Context, payload map[string]any, correlationID string) (workflow.Request, error) {
+func (s *fakeService) CreateWorkflowRequest(_ context.Context, workflowID string, payload map[string]any, correlationID string) (workflow.Request, error) {
 	s.lastCorrelation = correlationID
+	s.lastWorkflowID = workflowID
 	request := s.requests[0]
 	request.Context = payload
+	request.WorkflowName = workflowID
 	return request, s.err
 }
 
-func (s *fakeService) CreateRequestWithBusinessKey(ctx context.Context, payload map[string]any, businessKey, correlationID string) (workflow.Request, error) {
-	request, err := s.CreateRequest(ctx, payload, correlationID)
+func (s *fakeService) CreateWorkflowRequestWithBusinessKey(ctx context.Context, workflowID string, payload map[string]any, businessKey, correlationID string) (workflow.Request, error) {
+	request, err := s.CreateWorkflowRequest(ctx, workflowID, payload, correlationID)
 	request.BusinessKey = businessKey
 	return request, err
 }
@@ -653,11 +682,12 @@ func (s *fakeService) ListRequests(context.Context, bool, int) ([]workflow.Reque
 }
 
 func (s *fakeService) SearchRequests(_ context.Context, input operator.SearchInput) (operator.RequestsPage, error) {
+	s.lastSearch = input
 	return operator.SearchRequests(s.requests, input), s.err
 }
 
 func (s *fakeService) RuntimeSummary(context.Context) (workflow.RuntimeSummary, error) {
-	return workflow.RuntimeSummary{WorkflowStatus: s.workflowStatus, RecentEvents: []workflow.RequestEvent{{EventID: "event-1"}}, WorkflowDefinition: s.version.Definition}, s.err
+	return workflow.RuntimeSummary{RecentEvents: []workflow.RequestEvent{{EventID: "event-1"}}, WorkflowDefinition: s.version.Definition}, s.err
 }
 
 func (s *fakeService) ListJobs(context.Context, int) ([]workflow.ServiceCallResult, error) {
@@ -720,26 +750,23 @@ func (s *fakeService) ApplyOperatorAction(_ context.Context, _ string, action ap
 	return s.requests[0], s.err
 }
 
-func (s *fakeService) ActiveWorkflow(context.Context) (workflow.WorkflowSnapshot, error) {
-	return s.version, s.err
+func (s *fakeService) ListWorkflows(context.Context) ([]workflow.WorkflowSnapshot, error) {
+	return s.workflows, s.err
 }
 
-func (s *fakeService) WorkflowByCommitHash(_ context.Context, commitHash string) (workflow.WorkflowSnapshot, error) {
+func (s *fakeService) Workflow(_ context.Context, workflowID string) (workflow.WorkflowSnapshot, error) {
 	if s.err != nil {
 		return workflow.WorkflowSnapshot{}, s.err
 	}
-	snapshot, ok := s.versionsByCommit[commitHash]
-	if !ok {
-		return workflow.WorkflowSnapshot{}, workflow.ErrNotFound
+	for _, snapshot := range s.workflows {
+		if snapshot.Definition.Name == workflowID {
+			return snapshot, nil
+		}
 	}
-	return snapshot, nil
+	return workflow.WorkflowSnapshot{}, workflow.ErrNotFound
 }
 
 func (s *fakeService) DeployWorkflow(_ context.Context, input workflow.CreateDeploymentInput) (workflow.WorkflowDeployment, error) {
 	s.deployment = workflow.WorkflowDeployment{DeploymentID: "dep-1", Status: workflow.WorkflowDeploymentStatusActive, Source: input.Source, Snapshot: s.version, CreatedAt: time.Now().UTC()}
 	return s.deployment, s.err
-}
-
-func (s *fakeService) RuntimeStatus(context.Context) (workflow.RuntimeStatus, error) {
-	return s.workflowStatus, s.err
 }

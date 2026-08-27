@@ -51,6 +51,35 @@ func TestValidateDefinitionAcceptsKillTerminal(t *testing.T) {
 	}
 }
 
+func TestDefinitionFromContractRequiresExactlyOneFlow(t *testing.T) {
+	for _, count := range []int{0, 2} {
+		flows := make([]orqcontract.Flow, count)
+		if _, err := DefinitionFromContract(&orqcontract.Document{Flows: flows}); err == nil || !strings.Contains(err.Error(), "exactly one flow") {
+			t.Fatalf("expected exactly-one-flow error for %d flows, got %v", count, err)
+		}
+	}
+}
+
+func TestDefinitionRejectsUnknownReceiverIdempotencyField(t *testing.T) {
+	_, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
+package demo;
+command Input {
+  id: string = 1;
+}
+receiver Start {
+  accepts Input;
+  idempotency_key = missing;
+}
+flow Demo {
+  start Start -> done;
+  end ok done;
+}
+`))
+	if err == nil || !strings.Contains(err.Error(), "idempotency_key references unknown field missing") {
+		t.Fatalf("unexpected error %v", err)
+	}
+}
+
 func TestLoadDefinitionFromContractBuildsRuntimeFlow(t *testing.T) {
 	definition, _, err := LoadDefinitionBytes([]byte(`syntax = "orq/v1";
 package demo.orders.v1;
@@ -69,6 +98,7 @@ event OrderCreated {
 receiver CreateOrderReceiver {
   accepts CreateOrder;
   returns OrderCreated;
+  idempotency_key = customer_id;
 }
 
 receiver ApproveOrderReceiver {
@@ -112,11 +142,17 @@ flow CreateOrderFlow {
 	if definition.Blocks[2].ID != "approval" || definition.Blocks[2].Kind != BlockKindReceive || definition.Blocks[2].Topic != "approve-order-receiver" || definition.Blocks[2].Duration != "24h" {
 		t.Fatalf("unexpected wait block %+v", definition.Blocks[2])
 	}
+	if definition.Blocks[2].Input.Schema[SchemaKeyType] != string(SchemaTypeObject) || definition.Blocks[2].Input.Example["customer_id"] == nil {
+		t.Fatalf("unexpected wait receiver input %+v", definition.Blocks[2].Input)
+	}
 	if got := definition.Blocks[1].Outgoing[0]; got.To != "approval" {
 		t.Fatalf("unexpected explicit edge %+v", got)
 	}
 	if got := definition.Entry.Schema["type"]; got != "object" {
 		t.Fatalf("unexpected entry schema type %v", got)
+	}
+	if definition.Entry.IdempotencyKey != "customer_id" {
+		t.Fatalf("unexpected entry idempotency key %q", definition.Entry.IdempotencyKey)
 	}
 	properties, _ := definition.Entry.Schema[SchemaKeyProperties].(map[string]any)
 	customerID, _ := properties["customer_id"].(map[string]any)

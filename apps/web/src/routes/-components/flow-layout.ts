@@ -47,8 +47,8 @@ const CARD_EXTRA_DETAIL_ROW_HEIGHT = 38;
 const CARD_BASE_DETAIL_ROWS = 3;
 const EVENT_SIZE = 78;
 const GATEWAY_SIZE = 88;
-const X_GAP = 740;
-const Y_GAP = 420;
+const X_GAP = 460;
+const Y_GAP = 300;
 const MIN_EDGE_GAP = 132;
 const MIN_TEXT_EDGE_GAP = 420;
 const NODE_PADDING = 38;
@@ -138,9 +138,10 @@ export function autoLayout(blocks: WorkflowBlock[]) {
   const start = blocks.find((block) => block.id === "start") ?? blocks[0];
   assignAutoLayoutLayers(start, byId, layerById, 0, new Set([start.id]));
   orderById.set(start.id, 0);
+  const lastConnectedLayer = Math.max(...layerById.values());
   for (const block of blocks) {
     if (!layerById.has(block.id)) {
-      layerById.set(block.id, layerById.size);
+      layerById.set(block.id, lastConnectedLayer);
     }
   }
   const incomingById = buildIncomingEdges(blocks, layerById, byId);
@@ -1016,7 +1017,6 @@ function detailRowCount(blockOrKind: WorkflowBlock | string) {
   return [
     blockOrKind.description,
     blockOrKind.topic,
-    blockOrKind.backend,
     blockOrKind.duration,
     blockOrKind.retry,
   ].filter(Boolean).length;

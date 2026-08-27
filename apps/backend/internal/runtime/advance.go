@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -16,11 +15,6 @@ func (s *Service) AdvanceAll(ctx context.Context) error {
 }
 
 func (s *Service) AdvanceAllWithCount(ctx context.Context) (int, error) {
-	if _, err := s.repo.ActiveSnapshot(ctx); errors.Is(err, ErrNoActiveWorkflow) {
-		return 0, nil
-	} else if err != nil {
-		return 0, err
-	}
 	now := time.Now().UTC()
 	executions, err := s.repo.ClaimReadyExecutions(ctx, s.workerID, s.workerBatch, now.Add(s.leaseTTL), now)
 	if err != nil {

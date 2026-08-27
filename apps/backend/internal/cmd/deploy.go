@@ -15,6 +15,7 @@ import (
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
 
 type deployContext struct {
@@ -29,7 +30,7 @@ type deployContext struct {
 }
 
 func runDeploy(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("deploy", "Usage: orqflow deploy [workflow.orq] [flags]", stderr)
+	flags := newFlagSet("deploy", "Usage: orqflow deploy <workflow.orq>... [flags]", stderr)
 	url := flags.String("url", "", "OrqFlow API URL (default ORQFLOW_URL, ORQFLOW_API, or http://127.0.0.1:17400)")
 	token := flags.String("token", "", "deployment bearer token (default ORQFLOW_TOKEN, ORQFLOW_CONTROL_TOKEN, or ORQFLOW_DEPLOY_TOKEN)")
 	remoteName := flags.String("remote", "origin", "git remote name")
@@ -39,28 +40,60 @@ func runDeploy(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if err != nil || help {
 		return err
 	}
-	if flags.NArg() > 1 {
-		return fmt.Errorf("deploy accepts at most one workflow path")
+	if flags.NArg() == 0 {
+		return fmt.Errorf("deploy requires at least one workflow path")
 	}
 	deployCfg, err := loadDeployContext(*url, *token, *remoteName, *sourceRemote, *local)
 	if err != nil {
 		return err
 	}
-	var request workflow.CreateDeploymentInput
-	if deployCfg.Local {
-		request, err = deploymentRequestFromLocal(ctx, flags.Args(), deployCfg.Actor)
-	} else {
-		request, err = deploymentRequestFromGit(ctx, flags.Args(), deployCfg)
+	workflowPaths := make(map[string]string, flags.NArg())
+	for _, path := range flags.Args() {
+		workflowID, err := prevalidateDeploymentFile(path)
+		if err != nil {
+			return err
+		}
+		if previous := workflowPaths[workflowID]; previous != "" {
+			return fmt.Errorf("duplicate workflow ID %q in %s and %s", workflowID, previous, path)
+		}
+		workflowPaths[workflowID] = path
 	}
-	if err != nil {
-		return err
+	requests := make([]workflow.CreateDeploymentInput, 0, flags.NArg())
+	for _, path := range flags.Args() {
+		var request workflow.CreateDeploymentInput
+		if deployCfg.Local {
+			request, err = deploymentRequestFromLocal(ctx, []string{path}, deployCfg.Actor)
+		} else {
+			request, err = deploymentRequestFromGit(ctx, []string{path}, deployCfg)
+		}
+		if err != nil {
+			return err
+		}
+		requests = append(requests, request)
 	}
-	deployment, err := postDeployment(ctx, deployCfg.BaseURL, deployCfg.Token, request)
-	if err != nil {
-		return err
+	for _, request := range requests {
+		deployment, err := postDeployment(ctx, deployCfg.BaseURL, deployCfg.Token, request)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Deployed %s as %s\n", deploymentSourceLabel(request.Source), deployment.Snapshot.ShortCommitHash)
 	}
-	fmt.Fprintf(stdout, "Deployed %s as %s\n", deploymentSourceLabel(request.Source), deployment.Snapshot.ShortCommitHash)
 	return nil
+}
+
+func prevalidateDeploymentFile(path string) (string, error) {
+	doc, err := orqcontract.ParseFile(path)
+	if err != nil {
+		return "", fmt.Errorf("validate %s: %w", path, err)
+	}
+	if len(doc.Flows) != 1 {
+		return "", fmt.Errorf("validate %s: workflow file must declare exactly one flow, found %d", path, len(doc.Flows))
+	}
+	definition, _, err := workflow.LoadDefinitionFile(path)
+	if err != nil {
+		return "", fmt.Errorf("validate %s: %w", path, err)
+	}
+	return definition.Name, nil
 }
 
 func loadDeployContext(flagURL, flagToken, remoteName, sourceRemote string, local bool) (deployContext, error) {

@@ -22,10 +22,6 @@ export function useRequestSelection() {
     setModal("block");
   }
 
-  function openCreateRequest() {
-    setModal("create-request");
-  }
-
   function closeModal() {
     setModal(null);
   }
@@ -37,7 +33,6 @@ export function useRequestSelection() {
     closeModal,
     closeRequestDetails,
     openBlockDetails,
-    openCreateRequest,
     openRequestDetails,
   };
 }

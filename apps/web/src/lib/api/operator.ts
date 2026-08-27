@@ -58,7 +58,11 @@ type BlockStateResponse = {
 
 type RequestResponse = {
   requestId: string;
+  workflowId: string;
+  workflowSnapshotId?: string;
   workflowCommitHash: string;
+  workflowShortCommitHash?: string;
+  workflowSourceRef?: string;
   status: RequestStatus;
   createdAt: string;
   updatedAt: string;
@@ -83,7 +87,6 @@ type WorkflowBlockResponse = {
   deprecated?: string;
   outgoing?: WorkflowEdgeResponse[];
   topic?: string;
-  backend?: string;
   duration?: string;
   retry?: {
     maxAttempts: number;
@@ -124,49 +127,31 @@ type WorkflowDocResponse = {
     schema?: Record<string, unknown>;
   };
   blocks: WorkflowBlockResponse[];
+  scopes?: Array<{
+    id: string;
+    blocks: string[];
+    interrupts: Array<{
+      id: string;
+      target: string;
+      duration?: string;
+      condition?: string;
+    }>;
+  }>;
 };
 
-type RuntimeSummaryResponse = {
-  system: {
-    now: string;
-  };
-  deployments?: Array<{
-    deploymentId: string;
-    status: string;
-    snapshotId?: string;
-    commitHash: string;
-    shortCommitHash?: string;
-    sourceRef?: string;
-    workflowPath?: string;
-    snapshotCommitHash: string;
-    createdAt: string;
-  }>;
-  workflowCommits?: Array<{
-    commitHash: string;
-    shortCommitHash?: string;
-    sourceRef?: string;
-    latestRequestAt: string;
-    activeRequests: number;
-    completedRequests: number;
-    incidentRequests: number;
-    totalRequests: number;
-  }>;
-  activeRequests: number;
-  completedRequests: number;
-  incidentRequests: number;
-  operatorCreateRequestsEnabled?: boolean;
-  workflowDefinition: WorkflowDocResponse;
-  workflowStatus: {
-    healthy: boolean;
-    commitHash?: string;
-    shortCommitHash?: string;
-    sourceRef?: string;
-    sourceGraphHash?: string;
-    lastError?: string;
-    contractUpdatedAt?: string;
-    validationIssues?: ValidationIssueResponse[];
-  };
-  recentEvents: RequestEventResponse[];
+type WorkflowSnapshotResponse = {
+  snapshotId: string;
+  commitHash: string;
+  shortCommitHash?: string;
+  sourceRef?: string;
+  sourceGraphHash?: string;
+  revision: number;
+  lifecycle: string;
+  definition: WorkflowDocResponse;
+  sourceContract?: string;
+  publishedAt: string;
+  lastContractUpdatedAt?: string;
+  validationIssues?: ValidationIssueResponse[];
 };
 
 type RequestsPageResponse = {
@@ -201,28 +186,16 @@ export const REQUEST_PAGE_SIZE = 30;
 export const RUNTIME_REFETCH_INTERVAL_MS = 2000;
 
 const operatorQueryKeys = {
-  runtime: ["runtime"] as const,
   jobs: ["jobs"] as const,
-  workflow: (commitHash: string) => ["workflow", commitHash] as const,
+  workflows: ["workflows"] as const,
   requests: ["requests"] as const,
   requestsPage: ["requests-page"] as const,
   request: (requestId: string) => ["request", requestId] as const,
 };
 
-async function fetchRuntimeSummary(options: RequestOptions) {
-  const response = await api.get("/api/v1/operator/runtime", options);
-  return response.data as RuntimeSummaryResponse;
-}
-
-async function fetchWorkflowDefinition(
-  commitHash: string,
-  options: RequestOptions,
-) {
-  const response = await api.get("/api/v1/workflow", {
-    ...options,
-    params: { commitHash },
-  });
-  return (response.data as { definition: WorkflowDocResponse }).definition;
+async function fetchWorkflows(options: RequestOptions) {
+  const response = await api.get("/api/v1/workflows", options);
+  return response.data as WorkflowSnapshotResponse[];
 }
 
 async function fetchRequests(options: RequestOptions) {
@@ -241,9 +214,8 @@ async function fetchJobs(options: RequestOptions) {
 async function fetchRequestsPage(
   input: {
     tab: RequestTab;
-    workflowCommitHash: string;
+    workflowId: string;
     requestSearch: string;
-    executionSearch: string;
     page: number;
     pageSize?: number;
   },
@@ -253,9 +225,8 @@ async function fetchRequestsPage(
     ...options,
     params: {
       tab: input.tab,
-      workflowCommitHash: input.workflowCommitHash,
+      workflowId: input.workflowId,
       requestSearch: input.requestSearch,
-      executionSearch: input.executionSearch,
       page: input.page,
       pageSize: input.pageSize ?? REQUEST_PAGE_SIZE,
     },
@@ -297,11 +268,6 @@ async function postRequestMessage(input: {
   return response.data;
 }
 
-async function createOperatorRequest(payload: unknown) {
-  const response = await api.post("/api/v1/operator/requests", payload);
-  return response.data as RequestResponse;
-}
-
 function invalidateOperatorQueries(
   queryClient: QueryClient,
   detailRequestId?: string,
@@ -310,8 +276,8 @@ function invalidateOperatorQueries(
   void queryClient.invalidateQueries({
     queryKey: operatorQueryKeys.requestsPage,
   });
+  void queryClient.invalidateQueries({ queryKey: operatorQueryKeys.workflows });
   void queryClient.invalidateQueries({ queryKey: operatorQueryKeys.jobs });
-  void queryClient.invalidateQueries({ queryKey: operatorQueryKeys.runtime });
   if (detailRequestId) {
     void queryClient.invalidateQueries({
       queryKey: operatorQueryKeys.request(detailRequestId),
@@ -319,18 +285,10 @@ function invalidateOperatorQueries(
   }
 }
 
-const runtimeQueryOptions = () =>
+const workflowsQueryOptions = () =>
   queryOptions({
-    queryKey: operatorQueryKeys.runtime,
-    queryFn: ({ signal }) => fetchRuntimeSummary({ signal }),
-    refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
-  });
-
-const workflowQueryOptions = (commitHash: string, enabled: boolean) =>
-  queryOptions({
-    queryKey: operatorQueryKeys.workflow(commitHash),
-    queryFn: ({ signal }) => fetchWorkflowDefinition(commitHash, { signal }),
-    enabled,
+    queryKey: operatorQueryKeys.workflows,
+    queryFn: ({ signal }) => fetchWorkflows({ signal }),
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
@@ -350,9 +308,8 @@ const jobsQueryOptions = () =>
 
 const requestsPageQueryOptions = (input: {
   tab: RequestTab;
-  workflowCommitHash: string;
+  workflowId: string;
   requestSearch: string;
-  executionSearch: string;
   page: number;
   pageSize?: number;
 }) =>
@@ -361,11 +318,11 @@ const requestsPageQueryOptions = (input: {
       ...operatorQueryKeys.requestsPage,
       input.tab,
       input.requestSearch,
-      input.executionSearch,
-      input.workflowCommitHash,
+      input.workflowId,
       input.page,
     ],
     queryFn: ({ signal }) => fetchRequestsPage(input, { signal }),
+    enabled: Boolean(input.workflowId),
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
@@ -377,12 +334,8 @@ const requestDetailsQueryOptions = (requestId: string) =>
     refetchInterval: RUNTIME_REFETCH_INTERVAL_MS,
   });
 
-export function useRuntimeQuery() {
-  return useQuery(runtimeQueryOptions());
-}
-
-export function useWorkflowQuery(commitHash: string, enabled: boolean) {
-  return useQuery(workflowQueryOptions(commitHash, enabled));
+export function useWorkflowsQuery() {
+  return useQuery(workflowsQueryOptions());
 }
 
 export function useRequestsQuery() {
@@ -395,9 +348,8 @@ export function useJobsQuery() {
 
 export function useRequestsPageQuery(input: {
   tab: RequestTab;
-  workflowCommitHash: string;
+  workflowId: string;
   requestSearch: string;
-  executionSearch: string;
   page: number;
   pageSize?: number;
 }) {
@@ -447,21 +399,6 @@ export function useRequestMessageMutation(
     mutationFn: postRequestMessage,
     onSuccess: (data, variables, onMutateResult, context) => {
       invalidateOperatorQueries(queryClient, detailRequestId);
-      options?.onSuccess?.(data, variables, onMutateResult, context);
-    },
-  });
-}
-
-export function useCreateOperatorRequestMutation(
-  options?: UseMutationOptions<RequestResponse, Error, unknown>,
-) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    ...options,
-    mutationFn: createOperatorRequest,
-    onSuccess: (data, variables, onMutateResult, context) => {
-      invalidateOperatorQueries(queryClient, data.requestId);
       options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });

@@ -1,6 +1,7 @@
 -- name: CreateWorkflowSnapshot :execrows
 INSERT INTO workflow_snapshots (
   snapshot_id,
+  workflow_id,
   commit_hash,
   short_commit_hash,
   source_ref,
@@ -15,6 +16,7 @@ INSERT INTO workflow_snapshots (
   contract_updated_at
 ) VALUES (
   sqlc.arg(snapshot_id),
+  sqlc.arg(workflow_id),
   sqlc.arg(commit_hash),
   sqlc.arg(short_commit_hash),
   sqlc.arg(source_ref),
@@ -30,26 +32,24 @@ INSERT INTO workflow_snapshots (
 )
 ON CONFLICT (snapshot_id) DO NOTHING;
 
--- name: UpsertWorkflowRuntime :exec
-INSERT INTO workflow_runtime (
-  name,
+-- name: UpsertActiveWorkflow :exec
+INSERT INTO active_workflows (
+  workflow_id,
   active_snapshot_id,
-  active_commit_hash,
-  status
+  updated_at
 ) VALUES (
-  sqlc.arg(runtime_name),
-  sqlc.narg(active_snapshot_id),
-  sqlc.narg(active_commit_hash),
-  sqlc.arg(status)::jsonb
+  sqlc.arg(workflow_id),
+  sqlc.arg(active_snapshot_id),
+  sqlc.arg(updated_at)
 )
-ON CONFLICT (name) DO UPDATE
+ON CONFLICT (workflow_id) DO UPDATE
 SET active_snapshot_id = EXCLUDED.active_snapshot_id,
-    active_commit_hash = EXCLUDED.active_commit_hash,
-    status = EXCLUDED.status;
+    updated_at = EXCLUDED.updated_at;
 
 -- name: CreateWorkflowDeployment :exec
 INSERT INTO workflow_deployments (
   deployment_id,
+  workflow_id,
   status,
   snapshot_id,
   source,
@@ -61,6 +61,7 @@ INSERT INTO workflow_deployments (
   created_at
 ) VALUES (
   sqlc.arg(deployment_id),
+  sqlc.arg(workflow_id),
   sqlc.arg(status),
   sqlc.arg(snapshot_id),
   sqlc.arg(source)::jsonb,
@@ -74,6 +75,7 @@ INSERT INTO workflow_deployments (
 
 -- name: ListWorkflowDeployments :many
 SELECT deployment_id,
+       workflow_id,
        status,
        snapshot_id,
        source,
@@ -89,6 +91,7 @@ LIMIT sqlc.arg(limit_count);
 
 -- name: GetWorkflowSnapshot :one
 SELECT snapshot_id,
+       workflow_id,
        commit_hash,
        short_commit_hash,
        source_ref,
@@ -106,6 +109,7 @@ WHERE snapshot_id = sqlc.arg(snapshot_id);
 
 -- name: GetWorkflowSnapshotByCommitHash :one
 SELECT snapshot_id,
+       workflow_id,
        commit_hash,
        short_commit_hash,
        source_ref,
@@ -128,12 +132,42 @@ SELECT COALESCE(MAX(revision), 0)::integer
 FROM workflow_snapshots
 WHERE source_graph_hash = sqlc.arg(source_graph_hash);
 
--- name: ActiveSnapshotID :one
-SELECT active_snapshot_id
-FROM workflow_runtime
-WHERE name = sqlc.arg(runtime_name);
+-- name: ListActiveWorkflows :many
+SELECT snapshot.snapshot_id,
+       snapshot.workflow_id,
+       snapshot.commit_hash,
+       snapshot.short_commit_hash,
+       snapshot.source_ref,
+       snapshot.source_graph_hash,
+       snapshot.source_graph,
+       snapshot.revision,
+       snapshot.lifecycle,
+       snapshot.definition,
+       snapshot.source_contract,
+       snapshot.validation,
+       snapshot.published_at,
+       snapshot.contract_updated_at
+FROM active_workflows AS active
+JOIN workflow_snapshots AS snapshot ON snapshot.snapshot_id = active.active_snapshot_id
+  AND snapshot.workflow_id = active.workflow_id
+ORDER BY snapshot.workflow_id;
 
--- name: RuntimeStatus :one
-SELECT status
-FROM workflow_runtime
-WHERE name = sqlc.arg(runtime_name);
+-- name: ActiveWorkflow :one
+SELECT snapshot.snapshot_id,
+       snapshot.workflow_id,
+       snapshot.commit_hash,
+       snapshot.short_commit_hash,
+       snapshot.source_ref,
+       snapshot.source_graph_hash,
+       snapshot.source_graph,
+       snapshot.revision,
+       snapshot.lifecycle,
+       snapshot.definition,
+       snapshot.source_contract,
+       snapshot.validation,
+       snapshot.published_at,
+       snapshot.contract_updated_at
+FROM active_workflows AS active
+JOIN workflow_snapshots AS snapshot ON snapshot.snapshot_id = active.active_snapshot_id
+  AND snapshot.workflow_id = active.workflow_id
+WHERE active.workflow_id = sqlc.arg(workflow_id);

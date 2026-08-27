@@ -1,12 +1,10 @@
 # Examples
 
-Run the smallest example:
+Run all bundled workflows in one runtime:
 
 ```sh
 task example
 ```
-
-Choose another workflow with `EXAMPLE=approval` or `EXAMPLE=worker`.
 
 - `quickstart` mutates context and completes without a worker.
 - `approval` waits for a correlated decision and can be interrupted by a timer

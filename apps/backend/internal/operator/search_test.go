@@ -47,21 +47,21 @@ func TestSearchRequestsMatchesExecutionAndCapsPageSize(t *testing.T) {
 	}
 }
 
-func TestSearchRequestsFiltersWorkflowCommitHash(t *testing.T) {
+func TestSearchRequestsFiltersWorkflowID(t *testing.T) {
 	now := time.Now()
 	requests := []workflow.Request{
-		requestWithCommit("old", "abc12345", workflow.RequestStatusCompleted, now.Add(-time.Hour), "customer-old"),
-		requestWithCommit("current", "def67890", workflow.RequestStatusActive, now, "customer-new"),
+		requestWithWorkflowID("old", "ApprovalFlow", workflow.RequestStatusCompleted, now.Add(-time.Hour), "customer-old"),
+		requestWithWorkflowID("current", "WorkerFlow", workflow.RequestStatusActive, now, "customer-new"),
 	}
 
-	page := SearchRequests(requests, SearchInput{WorkflowCommitHash: "abc12345", Tab: "all", Page: 1, PageSize: 10})
+	page := SearchRequests(requests, SearchInput{WorkflowID: "ApprovalFlow", Tab: "all", Page: 1, PageSize: 10})
 
 	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].RequestID != "old" {
-		t.Fatalf("expected only selected workflow commit, got %+v", page.Items)
+		t.Fatalf("expected only selected workflow, got %+v", page.Items)
 	}
-	all := SearchRequests(requests, SearchInput{WorkflowCommitHash: "all", Tab: "all", Page: 1, PageSize: 10})
+	all := SearchRequests(requests, SearchInput{Tab: "all", Page: 1, PageSize: 10})
 	if all.Total != 2 {
-		t.Fatalf("all workflow commits should include every request, got %+v", all)
+		t.Fatalf("empty workflow filter should include every request, got %+v", all)
 	}
 }
 
@@ -82,6 +82,10 @@ func TestRequestDisplayHelpers(t *testing.T) {
 	if got := BusinessKey(numericKey); got != "42" {
 		t.Fatalf("expected numeric business key, got %q", got)
 	}
+	numericKey.BusinessKey = "stored-key"
+	if got := BusinessKey(numericKey); got != "stored-key" {
+		t.Fatalf("expected stored business key, got %q", got)
+	}
 }
 
 func TestParsePositiveInt(t *testing.T) {
@@ -96,19 +100,19 @@ func TestParsePositiveInt(t *testing.T) {
 }
 
 func request(id string, status workflow.RequestStatus, createdAt time.Time, customerID string, executions ...workflow.ExecutionState) workflow.Request {
-	return requestWithCommit(id, "abc12345", status, createdAt, customerID, executions...)
+	return requestWithWorkflowID(id, "TestFlow", status, createdAt, customerID, executions...)
 }
 
-func requestWithCommit(id, commitHash string, status workflow.RequestStatus, createdAt time.Time, customerID string, executions ...workflow.ExecutionState) workflow.Request {
+func requestWithWorkflowID(id, workflowID string, status workflow.RequestStatus, createdAt time.Time, customerID string, executions ...workflow.ExecutionState) workflow.Request {
 	return workflow.Request{
-		RequestID:               id,
-		WorkflowCommitHash:      commitHash,
-		WorkflowShortCommitHash: commitHash,
-		Status:                  status,
-		Context:                 map[string]any{"customer_id": customerID},
-		Blocks:                  map[string]workflow.BlockState{},
-		ActiveExecutions:        executions,
-		CreatedAt:               createdAt,
+		RequestID:        id,
+		WorkflowID:       workflowID,
+		WorkflowName:     workflowID,
+		Status:           status,
+		Context:          map[string]any{"customer_id": customerID},
+		Blocks:           map[string]workflow.BlockState{},
+		ActiveExecutions: executions,
+		CreatedAt:        createdAt,
 	}
 }
 

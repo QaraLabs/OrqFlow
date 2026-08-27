@@ -8,9 +8,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ActiveWorkflow struct {
+	WorkflowID       string             `json:"workflow_id"`
+	ActiveSnapshotID string             `json:"active_snapshot_id"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Request struct {
 	RequestID               string           `json:"request_id"`
 	BusinessKey             string           `json:"business_key"`
+	IdempotencyKey          string           `json:"idempotency_key"`
 	WorkflowName            string           `json:"workflow_name"`
 	WorkflowSnapshotID      string           `json:"workflow_snapshot_id"`
 	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
@@ -59,6 +66,7 @@ type ServiceCallResult struct {
 
 type WorkflowDeployment struct {
 	DeploymentID       string           `json:"deployment_id"`
+	WorkflowID         string           `json:"workflow_id"`
 	Status             string           `json:"status"`
 	SnapshotID         string           `json:"snapshot_id"`
 	Source             []byte           `json:"source"`
@@ -86,15 +94,9 @@ type WorkflowExecution struct {
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
-type WorkflowRuntime struct {
-	Name             string      `json:"name"`
-	ActiveSnapshotID pgtype.Text `json:"active_snapshot_id"`
-	ActiveCommitHash pgtype.Text `json:"active_commit_hash"`
-	Status           []byte      `json:"status"`
-}
-
 type WorkflowSnapshot struct {
 	SnapshotID        string           `json:"snapshot_id"`
+	WorkflowID        string           `json:"workflow_id"`
 	CommitHash        string           `json:"commit_hash"`
 	ShortCommitHash   string           `json:"short_commit_hash"`
 	SourceRef         string           `json:"source_ref"`

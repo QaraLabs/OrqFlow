@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -134,20 +135,20 @@ func TestDiscoverSingleOrqFileAndCleanChecks(t *testing.T) {
 	}
 }
 
-func TestDeployCommandPostsLocalWorkflow(t *testing.T) {
+func TestDeployCommandPostsMultipleLocalWorkflows(t *testing.T) {
 	dir := t.TempDir()
-	workflowPath := filepath.Join(dir, "workflow.orq")
-	if err := os.WriteFile(workflowPath, []byte("syntax = \"orq/v1\";\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var input workflow.CreateDeploymentInput
+	firstPath := writeDeployWorkflow(t, dir, "first.orq", "FirstFlow")
+	secondPath := writeDeployWorkflow(t, dir, "second.orq", "SecondFlow")
+	var inputs []workflow.CreateDeploymentInput
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer token-1" {
 			t.Fatalf("unexpected authorization %q", got)
 		}
+		var input workflow.CreateDeploymentInput
 		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 			t.Fatal(err)
 		}
+		inputs = append(inputs, input)
 		_ = json.NewEncoder(w).Encode(workflow.WorkflowDeployment{
 			Snapshot: workflow.WorkflowSnapshot{ShortCommitHash: "abc12345"},
 		})
@@ -155,14 +156,92 @@ func TestDeployCommandPostsLocalWorkflow(t *testing.T) {
 	defer server.Close()
 
 	var output bytes.Buffer
-	if err := runDeploy(context.Background(), []string{workflowPath, "--local", "--url", server.URL, "--token", "token-1"}, &output, &bytes.Buffer{}); err != nil {
+	if err := runDeploy(context.Background(), []string{firstPath, secondPath, "--local", "--url", server.URL, "--token", "token-1"}, &output, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	if input.Source.Type != "local" || input.Source.Content == "" {
-		t.Fatalf("unexpected posted deployment: %+v", input)
+	if len(inputs) != 2 || inputs[0].Source.Path != filepath.ToSlash(firstPath) || inputs[1].Source.Path != filepath.ToSlash(secondPath) {
+		t.Fatalf("unexpected posted deployments: %+v", inputs)
 	}
-	if !strings.Contains(output.String(), "Deployed local:") || !strings.Contains(output.String(), "abc12345") {
+	if strings.Count(output.String(), "Deployed local:") != 2 || strings.Count(output.String(), "abc12345") != 2 {
 		t.Fatalf("unexpected deploy output %q", output.String())
+	}
+}
+
+func TestDeployCommandPrevalidatesEntireBatch(t *testing.T) {
+	dir := t.TempDir()
+	validPath := writeDeployWorkflow(t, dir, "valid.orq", "ValidFlow")
+	invalidPath := filepath.Join(dir, "invalid.orq")
+	if err := os.WriteFile(invalidPath, []byte(`syntax = "orq/v1";
+package demo;
+flow BrokenFlow {
+  end ok done;
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	posts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { posts++ }))
+	defer server.Close()
+
+	err := runDeploy(context.Background(), []string{validPath, invalidPath, "--local", "--url", server.URL}, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || posts != 0 {
+		t.Fatalf("expected compile error before any POST, posts=%d err=%v", posts, err)
+	}
+
+	firstPath := writeDeployWorkflow(t, dir, "first.orq", "DuplicateFlow")
+	secondPath := writeDeployWorkflow(t, dir, "second.orq", "DuplicateFlow")
+	err = runDeploy(context.Background(), []string{firstPath, secondPath, "--local", "--url", server.URL}, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), `duplicate workflow ID "DuplicateFlow"`) || posts != 0 {
+		t.Fatalf("expected duplicate workflow ID before any POST, posts=%d err=%v", posts, err)
+	}
+}
+
+func TestPrevalidateDeploymentFileRequiresOneFlow(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "workflow.orq")
+	for _, tt := range []struct {
+		name   string
+		source string
+		count  string
+	}{
+		{name: "none", source: `syntax = "orq/v1"; package demo;`, count: "found 0"},
+		{name: "multiple", source: deployWorkflowSource("FirstFlow") + strings.Replace(deployWorkflowSource("SecondFlow"), `syntax = "orq/v1";
+package demo;
+`, "", 1), count: "found 2"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tt.source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := prevalidateDeploymentFile(path); err == nil || !strings.Contains(err.Error(), tt.count) {
+				t.Fatalf("expected exactly-one-flow error containing %q, got %v", tt.count, err)
+			}
+		})
+	}
+}
+
+func TestDeployCommandStopsAfterFirstHTTPError(t *testing.T) {
+	dir := t.TempDir()
+	paths := []string{
+		writeDeployWorkflow(t, dir, "first.orq", "FirstFlow"),
+		writeDeployWorkflow(t, dir, "second.orq", "SecondFlow"),
+		writeDeployWorkflow(t, dir, "third.orq", "ThirdFlow"),
+	}
+	posts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		posts++
+		if posts == 2 {
+			http.Error(w, "stop", http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(workflow.WorkflowDeployment{Snapshot: workflow.WorkflowSnapshot{ShortCommitHash: "abc12345"}})
+	}))
+	defer server.Close()
+
+	args := append(paths, "--local", "--url", server.URL)
+	err := runDeploy(context.Background(), args, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "502 Bad Gateway") || posts != 2 {
+		t.Fatalf("expected deployment to stop after second POST, posts=%d err=%v", posts, err)
 	}
 }
 
@@ -242,6 +321,34 @@ func TestPostDeploymentReportsHTTPError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "401 Unauthorized") {
 		t.Fatalf("expected HTTP deploy error, got %v", err)
 	}
+}
+
+func writeDeployWorkflow(t *testing.T, dir, name, workflowID string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(deployWorkflowSource(workflowID)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func deployWorkflowSource(workflowID string) string {
+	return fmt.Sprintf(`syntax = "orq/v1";
+package demo;
+
+command Start {
+  value: string = 1;
+}
+
+receiver StartReceiver {
+  accepts Start;
+}
+
+flow %s {
+  start StartReceiver -> done;
+  end ok done;
+}
+`, workflowID)
 }
 
 func initGitRepo(t *testing.T) string {

@@ -42,7 +42,7 @@ Commands:
   init      Create local OrqFlow runtime files
   serve     Run the backend runtime
   validate  Validate a workflow .orq file
-  deploy    Deploy a committed .orq workflow`)
+  deploy    Deploy one or more committed .orq workflows`)
 }
 
 func newFlagSet(name, usage string, stderr io.Writer) *flag.FlagSet {

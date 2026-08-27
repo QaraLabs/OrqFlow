@@ -1,6 +1,7 @@
 -- name: ListRequests :many
 SELECT request_id,
        business_key,
+       idempotency_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -22,6 +23,7 @@ LIMIT sqlc.arg(limit_rows);
 -- name: ListActiveRequests :many
 SELECT request_id,
        business_key,
+       idempotency_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -63,6 +65,7 @@ ORDER BY MAX(updated_at) DESC;
 -- name: SearchRequests :many
 SELECT request_id,
        business_key,
+       idempotency_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -78,7 +81,7 @@ SELECT request_id,
        created_at,
        updated_at
 FROM requests
-WHERE (sqlc.arg(workflow_commit_hash)::text = '' OR sqlc.arg(workflow_commit_hash)::text = sqlc.arg(all_filter)::text OR workflow_commit_hash = sqlc.arg(workflow_commit_hash)::text)
+WHERE (sqlc.arg(workflow_id)::text = '' OR workflow_name = sqlc.arg(workflow_id)::text)
   AND (
     sqlc.arg(tab)::text NOT IN (sqlc.arg(active_tab)::text, sqlc.arg(incidents_tab)::text, sqlc.arg(history_tab)::text)
     OR (sqlc.arg(tab)::text = sqlc.arg(active_tab)::text AND NOT (requests.status = ANY(sqlc.arg(terminal_statuses)::text[])))
@@ -115,7 +118,7 @@ OFFSET sqlc.arg(offset_rows);
 -- name: CountSearchRequests :one
 SELECT COUNT(*)::integer
 FROM requests
-WHERE (sqlc.arg(workflow_commit_hash)::text = '' OR sqlc.arg(workflow_commit_hash)::text = sqlc.arg(all_filter)::text OR workflow_commit_hash = sqlc.arg(workflow_commit_hash)::text)
+WHERE (sqlc.arg(workflow_id)::text = '' OR workflow_name = sqlc.arg(workflow_id)::text)
   AND (
     sqlc.arg(tab)::text NOT IN (sqlc.arg(active_tab)::text, sqlc.arg(incidents_tab)::text, sqlc.arg(history_tab)::text)
     OR (sqlc.arg(tab)::text = sqlc.arg(active_tab)::text AND NOT (requests.status = ANY(sqlc.arg(terminal_statuses)::text[])))
@@ -149,6 +152,7 @@ WHERE (sqlc.arg(workflow_commit_hash)::text = '' OR sqlc.arg(workflow_commit_has
 -- name: GetRequest :one
 SELECT request_id,
        business_key,
+       idempotency_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -166,10 +170,33 @@ SELECT request_id,
 FROM requests
 WHERE request_id = sqlc.arg(request_id);
 
+-- name: GetRequestByIdempotencyKey :one
+SELECT request_id,
+       business_key,
+       idempotency_key,
+       workflow_name,
+       workflow_snapshot_id,
+       workflow_commit_hash,
+       workflow_short_commit_hash,
+       workflow_source_ref,
+       status,
+       context,
+       blocks,
+       executions,
+       incident,
+       metadata,
+       revision,
+       created_at,
+       updated_at
+FROM requests
+WHERE workflow_name = sqlc.arg(workflow_name)
+  AND idempotency_key = sqlc.arg(idempotency_key);
+
 -- name: CreateRequest :exec
 INSERT INTO requests (
   request_id,
   business_key,
+  idempotency_key,
   workflow_name,
   workflow_snapshot_id,
   workflow_commit_hash,
@@ -187,6 +214,7 @@ INSERT INTO requests (
 ) VALUES (
   sqlc.arg(request_id),
   sqlc.arg(business_key),
+  sqlc.arg(idempotency_key),
   sqlc.arg(workflow_name),
   sqlc.arg(workflow_snapshot_id),
   sqlc.arg(workflow_commit_hash),
@@ -207,6 +235,7 @@ INSERT INTO requests (
 UPDATE requests
 SET workflow_name = sqlc.arg(workflow_name),
     business_key = sqlc.arg(business_key),
+    idempotency_key = sqlc.arg(idempotency_key),
     workflow_snapshot_id = sqlc.arg(workflow_snapshot_id),
     workflow_commit_hash = sqlc.arg(workflow_commit_hash),
     workflow_short_commit_hash = sqlc.arg(workflow_short_commit_hash),

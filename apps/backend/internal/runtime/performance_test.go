@@ -25,7 +25,7 @@ func BenchmarkCreateAndCompleteRequest(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		request, err := service.CreateRequest(ctx, payload, fmt.Sprintf("bench-%d", i))
+		request, err := service.CreateWorkflowRequest(ctx, "BenchmarkFlow", payload, fmt.Sprintf("bench-%d", i))
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -84,15 +84,14 @@ func (e errString) Error() string {
 }
 
 type benchmarkRepo struct {
-	mu               sync.Mutex
-	activeSnapshotID string
-	snapshots        map[string]WorkflowSnapshot
-	status           RuntimeStatus
-	requests         map[string]Request
-	executions       map[string]WorkflowExecution
-	serviceCalls     map[string]ServiceCallResult
-	events           []RequestEvent
-	deployments      []WorkflowDeploymentSummary
+	mu                      sync.Mutex
+	activeWorkflowSnapshots map[string]string
+	snapshots               map[string]WorkflowSnapshot
+	requests                map[string]Request
+	executions              map[string]WorkflowExecution
+	serviceCalls            map[string]ServiceCallResult
+	events                  []RequestEvent
+	deployments             []WorkflowDeploymentSummary
 }
 
 func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRepo {
@@ -103,16 +102,13 @@ func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRe
 		tb.Fatal(err)
 	}
 	return &benchmarkRepo{
-		activeSnapshotID: snapshot.SnapshotID,
-		snapshots:        map[string]WorkflowSnapshot{snapshot.SnapshotID: snapshot},
-		status:           RuntimeStatus{ObservedAt: time.Now().UTC(), Healthy: true, SnapshotID: snapshot.SnapshotID, CommitHash: snapshot.CommitHash, ShortCommitHash: snapshot.ShortCommitHash, SourceRef: snapshot.SourceRef, SourceGraphHash: snapshot.SourceGraphHash},
-		requests:         map[string]Request{},
-		executions:       map[string]WorkflowExecution{},
-		serviceCalls:     map[string]ServiceCallResult{},
+		activeWorkflowSnapshots: map[string]string{definition.Name: snapshot.SnapshotID},
+		snapshots:               map[string]WorkflowSnapshot{snapshot.SnapshotID: snapshot},
+		requests:                map[string]Request{},
+		executions:              map[string]WorkflowExecution{},
+		serviceCalls:            map[string]ServiceCallResult{},
 	}
 }
-
-func (r *benchmarkRepo) BootstrapEmpty(context.Context, RuntimeStatus) error { return nil }
 
 func (r *benchmarkRepo) ListRequests(_ context.Context, includeCompleted bool, limit int) ([]Request, error) {
 	r.mu.Lock()
@@ -213,6 +209,17 @@ func (r *benchmarkRepo) GetRequest(_ context.Context, requestID string) (Request
 		return Request{}, ErrNotFound
 	}
 	return request, nil
+}
+
+func (r *benchmarkRepo) RequestByIdempotencyKey(_ context.Context, workflowID, idempotencyKey string) (Request, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, request := range r.requests {
+		if request.WorkflowID == workflowID && request.IdempotencyKey == idempotencyKey {
+			return request, nil
+		}
+	}
+	return Request{}, ErrNotFound
 }
 
 func (r *benchmarkRepo) CreateRequest(_ context.Context, request Request, events []RequestEvent) error {
@@ -530,21 +537,19 @@ func (r *benchmarkRepo) ListRecentEvents(_ context.Context, limit int) ([]Reques
 	return items, nil
 }
 
-func (r *benchmarkRepo) PublishSnapshot(_ context.Context, snapshot WorkflowSnapshot, status RuntimeStatus) error {
+func (r *benchmarkRepo) PublishSnapshot(_ context.Context, snapshot WorkflowSnapshot) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.snapshots[snapshot.SnapshotID] = snapshot
-	r.activeSnapshotID = snapshot.SnapshotID
-	r.status = status
+	r.activeWorkflowSnapshots[snapshot.Definition.Name] = snapshot.SnapshotID
 	return nil
 }
 
-func (r *benchmarkRepo) PublishDeployment(_ context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, deployment WorkflowDeployment) error {
+func (r *benchmarkRepo) PublishDeployment(_ context.Context, snapshot WorkflowSnapshot, deployment WorkflowDeployment) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.snapshots[snapshot.SnapshotID] = snapshot
-	r.activeSnapshotID = snapshot.SnapshotID
-	r.status = status
+	r.activeWorkflowSnapshots[snapshot.Definition.Name] = snapshot.SnapshotID
 	r.deployments = append([]WorkflowDeploymentSummary{{
 		DeploymentID:       deployment.DeploymentID,
 		Status:             deployment.Status,
@@ -559,10 +564,27 @@ func (r *benchmarkRepo) PublishDeployment(_ context.Context, snapshot WorkflowSn
 	return nil
 }
 
-func (r *benchmarkRepo) ActiveSnapshot(context.Context) (WorkflowSnapshot, error) {
+func (r *benchmarkRepo) ListActiveWorkflows(context.Context) ([]WorkflowSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	snapshot, ok := r.snapshots[r.activeSnapshotID]
+	items := make([]WorkflowSnapshot, 0, len(r.activeWorkflowSnapshots))
+	for _, snapshotID := range r.activeWorkflowSnapshots {
+		if snapshot, ok := r.snapshots[snapshotID]; ok {
+			items = append(items, snapshot)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Definition.Name < items[j].Definition.Name })
+	return items, nil
+}
+
+func (r *benchmarkRepo) ActiveWorkflow(_ context.Context, workflowID string) (WorkflowSnapshot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	snapshotID, ok := r.activeWorkflowSnapshots[workflowID]
+	if !ok {
+		return WorkflowSnapshot{}, ErrNotFound
+	}
+	snapshot, ok := r.snapshots[snapshotID]
 	if !ok {
 		return WorkflowSnapshot{}, ErrNotFound
 	}
@@ -607,19 +629,6 @@ func (r *benchmarkRepo) LatestSnapshotRevision(_ context.Context, sourceGraphHas
 		}
 	}
 	return latest, nil
-}
-
-func (r *benchmarkRepo) UpdateRuntimeStatus(_ context.Context, status RuntimeStatus) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.status = status
-	return nil
-}
-
-func (r *benchmarkRepo) RuntimeStatus(context.Context) (RuntimeStatus, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.status, nil
 }
 
 var _ Repository = (*benchmarkRepo)(nil)

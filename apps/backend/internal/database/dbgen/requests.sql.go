@@ -14,55 +14,53 @@ import (
 const countSearchRequests = `-- name: CountSearchRequests :one
 SELECT COUNT(*)::integer
 FROM requests
-WHERE ($1::text = '' OR $1::text = $2::text OR workflow_commit_hash = $1::text)
+WHERE ($1::text = '' OR workflow_name = $1::text)
   AND (
-    $3::text NOT IN ($4::text, $5::text, $6::text)
-    OR ($3::text = $4::text AND NOT (requests.status = ANY($7::text[])))
-    OR ($3::text = $5::text AND (requests.status = $8 OR incident IS NOT NULL))
-    OR ($3::text = $6::text AND requests.status = ANY($7::text[]))
+    $2::text NOT IN ($3::text, $4::text, $5::text)
+    OR ($2::text = $3::text AND NOT (requests.status = ANY($6::text[])))
+    OR ($2::text = $4::text AND (requests.status = $7 OR incident IS NOT NULL))
+    OR ($2::text = $5::text AND requests.status = ANY($6::text[]))
+  )
+  AND (
+    $8::text = ''
+    OR lower(request_id) LIKE '%' || $8::text || '%'
+    OR lower(business_key) LIKE '%' || $8::text || '%'
+    OR lower(status) LIKE '%' || $8::text || '%'
+    OR lower(context::text) LIKE '%' || $8::text || '%'
   )
   AND (
     $9::text = ''
-    OR lower(request_id) LIKE '%' || $9::text || '%'
-    OR lower(business_key) LIKE '%' || $9::text || '%'
-    OR lower(status) LIKE '%' || $9::text || '%'
-    OR lower(context::text) LIKE '%' || $9::text || '%'
-  )
-  AND (
-    $10::text = ''
-    OR lower(executions::text) LIKE '%' || $10::text || '%'
-    OR lower(blocks::text) LIKE '%' || $10::text || '%'
+    OR lower(executions::text) LIKE '%' || $9::text || '%'
+    OR lower(blocks::text) LIKE '%' || $9::text || '%'
     OR EXISTS (
       SELECT 1
       FROM workflow_executions e
       WHERE e.request_id = requests.request_id
         AND (
-          lower(e.execution_id) LIKE '%' || $10::text || '%'
-          OR lower(e.block_id) LIKE '%' || $10::text || '%'
-          OR lower(e.status) LIKE '%' || $10::text || '%'
-          OR lower(COALESCE(e.waiting_topic, '')) LIKE '%' || $10::text || '%'
+          lower(e.execution_id) LIKE '%' || $9::text || '%'
+          OR lower(e.block_id) LIKE '%' || $9::text || '%'
+          OR lower(e.status) LIKE '%' || $9::text || '%'
+          OR lower(COALESCE(e.waiting_topic, '')) LIKE '%' || $9::text || '%'
         )
     )
   )
 `
 
 type CountSearchRequestsParams struct {
-	WorkflowCommitHash string   `json:"workflow_commit_hash"`
-	AllFilter          string   `json:"all_filter"`
-	Tab                string   `json:"tab"`
-	ActiveTab          string   `json:"active_tab"`
-	IncidentsTab       string   `json:"incidents_tab"`
-	HistoryTab         string   `json:"history_tab"`
-	TerminalStatuses   []string `json:"terminal_statuses"`
-	IncidentStatus     string   `json:"incident_status"`
-	RequestSearch      string   `json:"request_search"`
-	ExecutionSearch    string   `json:"execution_search"`
+	WorkflowID       string   `json:"workflow_id"`
+	Tab              string   `json:"tab"`
+	ActiveTab        string   `json:"active_tab"`
+	IncidentsTab     string   `json:"incidents_tab"`
+	HistoryTab       string   `json:"history_tab"`
+	TerminalStatuses []string `json:"terminal_statuses"`
+	IncidentStatus   string   `json:"incident_status"`
+	RequestSearch    string   `json:"request_search"`
+	ExecutionSearch  string   `json:"execution_search"`
 }
 
 func (q *Queries) CountSearchRequests(ctx context.Context, arg CountSearchRequestsParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countSearchRequests,
-		arg.WorkflowCommitHash,
-		arg.AllFilter,
+		arg.WorkflowID,
 		arg.Tab,
 		arg.ActiveTab,
 		arg.IncidentsTab,
@@ -81,6 +79,7 @@ const createRequest = `-- name: CreateRequest :exec
 INSERT INTO requests (
   request_id,
   business_key,
+  idempotency_key,
   workflow_name,
   workflow_snapshot_id,
   workflow_commit_hash,
@@ -104,20 +103,22 @@ INSERT INTO requests (
   $6,
   $7,
   $8,
-  $9::jsonb,
+  $9,
   $10::jsonb,
   $11::jsonb,
   $12::jsonb,
   $13::jsonb,
-  $14,
+  $14::jsonb,
   $15,
-  $16
+  $16,
+  $17
 )
 `
 
 type CreateRequestParams struct {
 	RequestID               string           `json:"request_id"`
 	BusinessKey             string           `json:"business_key"`
+	IdempotencyKey          string           `json:"idempotency_key"`
 	WorkflowName            string           `json:"workflow_name"`
 	WorkflowSnapshotID      string           `json:"workflow_snapshot_id"`
 	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
@@ -138,6 +139,7 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) er
 	_, err := q.db.Exec(ctx, createRequest,
 		arg.RequestID,
 		arg.BusinessKey,
+		arg.IdempotencyKey,
 		arg.WorkflowName,
 		arg.WorkflowSnapshotID,
 		arg.WorkflowCommitHash,
@@ -159,6 +161,7 @@ func (q *Queries) CreateRequest(ctx context.Context, arg CreateRequestParams) er
 const getRequest = `-- name: GetRequest :one
 SELECT request_id,
        business_key,
+       idempotency_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -183,6 +186,60 @@ func (q *Queries) GetRequest(ctx context.Context, requestID string) (Request, er
 	err := row.Scan(
 		&i.RequestID,
 		&i.BusinessKey,
+		&i.IdempotencyKey,
+		&i.WorkflowName,
+		&i.WorkflowSnapshotID,
+		&i.WorkflowCommitHash,
+		&i.WorkflowShortCommitHash,
+		&i.WorkflowSourceRef,
+		&i.Status,
+		&i.Context,
+		&i.Blocks,
+		&i.Executions,
+		&i.Incident,
+		&i.Metadata,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getRequestByIdempotencyKey = `-- name: GetRequestByIdempotencyKey :one
+SELECT request_id,
+       business_key,
+       idempotency_key,
+       workflow_name,
+       workflow_snapshot_id,
+       workflow_commit_hash,
+       workflow_short_commit_hash,
+       workflow_source_ref,
+       status,
+       context,
+       blocks,
+       executions,
+       incident,
+       metadata,
+       revision,
+       created_at,
+       updated_at
+FROM requests
+WHERE workflow_name = $1
+  AND idempotency_key = $2
+`
+
+type GetRequestByIdempotencyKeyParams struct {
+	WorkflowName   string `json:"workflow_name"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+func (q *Queries) GetRequestByIdempotencyKey(ctx context.Context, arg GetRequestByIdempotencyKeyParams) (Request, error) {
+	row := q.db.QueryRow(ctx, getRequestByIdempotencyKey, arg.WorkflowName, arg.IdempotencyKey)
+	var i Request
+	err := row.Scan(
+		&i.RequestID,
+		&i.BusinessKey,
+		&i.IdempotencyKey,
 		&i.WorkflowName,
 		&i.WorkflowSnapshotID,
 		&i.WorkflowCommitHash,
@@ -204,6 +261,7 @@ func (q *Queries) GetRequest(ctx context.Context, requestID string) (Request, er
 const listActiveRequests = `-- name: ListActiveRequests :many
 SELECT request_id,
        business_key,
+       idempotency_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -241,6 +299,7 @@ func (q *Queries) ListActiveRequests(ctx context.Context, arg ListActiveRequests
 		if err := rows.Scan(
 			&i.RequestID,
 			&i.BusinessKey,
+			&i.IdempotencyKey,
 			&i.WorkflowName,
 			&i.WorkflowSnapshotID,
 			&i.WorkflowCommitHash,
@@ -269,6 +328,7 @@ func (q *Queries) ListActiveRequests(ctx context.Context, arg ListActiveRequests
 const listRequests = `-- name: ListRequests :many
 SELECT request_id,
        business_key,
+       idempotency_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -300,6 +360,7 @@ func (q *Queries) ListRequests(ctx context.Context, limitRows int32) ([]Request,
 		if err := rows.Scan(
 			&i.RequestID,
 			&i.BusinessKey,
+			&i.IdempotencyKey,
 			&i.WorkflowName,
 			&i.WorkflowSnapshotID,
 			&i.WorkflowCommitHash,
@@ -413,6 +474,7 @@ func (q *Queries) RequestWorkflowCommitSummaries(ctx context.Context, arg Reques
 const searchRequests = `-- name: SearchRequests :many
 SELECT request_id,
        business_key,
+       idempotency_key,
        workflow_name,
        workflow_snapshot_id,
        workflow_commit_hash,
@@ -428,60 +490,58 @@ SELECT request_id,
        created_at,
        updated_at
 FROM requests
-WHERE ($1::text = '' OR $1::text = $2::text OR workflow_commit_hash = $1::text)
+WHERE ($1::text = '' OR workflow_name = $1::text)
   AND (
-    $3::text NOT IN ($4::text, $5::text, $6::text)
-    OR ($3::text = $4::text AND NOT (requests.status = ANY($7::text[])))
-    OR ($3::text = $5::text AND (requests.status = $8 OR incident IS NOT NULL))
-    OR ($3::text = $6::text AND requests.status = ANY($7::text[]))
+    $2::text NOT IN ($3::text, $4::text, $5::text)
+    OR ($2::text = $3::text AND NOT (requests.status = ANY($6::text[])))
+    OR ($2::text = $4::text AND (requests.status = $7 OR incident IS NOT NULL))
+    OR ($2::text = $5::text AND requests.status = ANY($6::text[]))
+  )
+  AND (
+    $8::text = ''
+    OR lower(request_id) LIKE '%' || $8::text || '%'
+    OR lower(business_key) LIKE '%' || $8::text || '%'
+    OR lower(status) LIKE '%' || $8::text || '%'
+    OR lower(context::text) LIKE '%' || $8::text || '%'
   )
   AND (
     $9::text = ''
-    OR lower(request_id) LIKE '%' || $9::text || '%'
-    OR lower(business_key) LIKE '%' || $9::text || '%'
-    OR lower(status) LIKE '%' || $9::text || '%'
-    OR lower(context::text) LIKE '%' || $9::text || '%'
-  )
-  AND (
-    $10::text = ''
-    OR lower(executions::text) LIKE '%' || $10::text || '%'
-    OR lower(blocks::text) LIKE '%' || $10::text || '%'
+    OR lower(executions::text) LIKE '%' || $9::text || '%'
+    OR lower(blocks::text) LIKE '%' || $9::text || '%'
     OR EXISTS (
       SELECT 1
       FROM workflow_executions e
       WHERE e.request_id = requests.request_id
         AND (
-          lower(e.execution_id) LIKE '%' || $10::text || '%'
-          OR lower(e.block_id) LIKE '%' || $10::text || '%'
-          OR lower(e.status) LIKE '%' || $10::text || '%'
-          OR lower(COALESCE(e.waiting_topic, '')) LIKE '%' || $10::text || '%'
+          lower(e.execution_id) LIKE '%' || $9::text || '%'
+          OR lower(e.block_id) LIKE '%' || $9::text || '%'
+          OR lower(e.status) LIKE '%' || $9::text || '%'
+          OR lower(COALESCE(e.waiting_topic, '')) LIKE '%' || $9::text || '%'
         )
     )
   )
 ORDER BY created_at DESC
-LIMIT $12
-OFFSET $11
+LIMIT $11
+OFFSET $10
 `
 
 type SearchRequestsParams struct {
-	WorkflowCommitHash string   `json:"workflow_commit_hash"`
-	AllFilter          string   `json:"all_filter"`
-	Tab                string   `json:"tab"`
-	ActiveTab          string   `json:"active_tab"`
-	IncidentsTab       string   `json:"incidents_tab"`
-	HistoryTab         string   `json:"history_tab"`
-	TerminalStatuses   []string `json:"terminal_statuses"`
-	IncidentStatus     string   `json:"incident_status"`
-	RequestSearch      string   `json:"request_search"`
-	ExecutionSearch    string   `json:"execution_search"`
-	OffsetRows         int32    `json:"offset_rows"`
-	LimitRows          int32    `json:"limit_rows"`
+	WorkflowID       string   `json:"workflow_id"`
+	Tab              string   `json:"tab"`
+	ActiveTab        string   `json:"active_tab"`
+	IncidentsTab     string   `json:"incidents_tab"`
+	HistoryTab       string   `json:"history_tab"`
+	TerminalStatuses []string `json:"terminal_statuses"`
+	IncidentStatus   string   `json:"incident_status"`
+	RequestSearch    string   `json:"request_search"`
+	ExecutionSearch  string   `json:"execution_search"`
+	OffsetRows       int32    `json:"offset_rows"`
+	LimitRows        int32    `json:"limit_rows"`
 }
 
 func (q *Queries) SearchRequests(ctx context.Context, arg SearchRequestsParams) ([]Request, error) {
 	rows, err := q.db.Query(ctx, searchRequests,
-		arg.WorkflowCommitHash,
-		arg.AllFilter,
+		arg.WorkflowID,
 		arg.Tab,
 		arg.ActiveTab,
 		arg.IncidentsTab,
@@ -503,6 +563,7 @@ func (q *Queries) SearchRequests(ctx context.Context, arg SearchRequestsParams) 
 		if err := rows.Scan(
 			&i.RequestID,
 			&i.BusinessKey,
+			&i.IdempotencyKey,
 			&i.WorkflowName,
 			&i.WorkflowSnapshotID,
 			&i.WorkflowCommitHash,
@@ -532,25 +593,27 @@ const updateRequest = `-- name: UpdateRequest :execrows
 UPDATE requests
 SET workflow_name = $1,
     business_key = $2,
-    workflow_snapshot_id = $3,
-    workflow_commit_hash = $4,
-    workflow_short_commit_hash = $5,
-    workflow_source_ref = $6,
-    status = $7,
-    context = $8::jsonb,
-    blocks = $9::jsonb,
-    executions = $10::jsonb,
-    incident = $11::jsonb,
-    metadata = $12::jsonb,
-    revision = $13,
-    updated_at = $14
-WHERE request_id = $15
-  AND revision = $16
+    idempotency_key = $3,
+    workflow_snapshot_id = $4,
+    workflow_commit_hash = $5,
+    workflow_short_commit_hash = $6,
+    workflow_source_ref = $7,
+    status = $8,
+    context = $9::jsonb,
+    blocks = $10::jsonb,
+    executions = $11::jsonb,
+    incident = $12::jsonb,
+    metadata = $13::jsonb,
+    revision = $14,
+    updated_at = $15
+WHERE request_id = $16
+  AND revision = $17
 `
 
 type UpdateRequestParams struct {
 	WorkflowName            string           `json:"workflow_name"`
 	BusinessKey             string           `json:"business_key"`
+	IdempotencyKey          string           `json:"idempotency_key"`
 	WorkflowSnapshotID      string           `json:"workflow_snapshot_id"`
 	WorkflowCommitHash      string           `json:"workflow_commit_hash"`
 	WorkflowShortCommitHash string           `json:"workflow_short_commit_hash"`
@@ -571,6 +634,7 @@ func (q *Queries) UpdateRequest(ctx context.Context, arg UpdateRequestParams) (i
 	result, err := q.db.Exec(ctx, updateRequest,
 		arg.WorkflowName,
 		arg.BusinessKey,
+		arg.IdempotencyKey,
 		arg.WorkflowSnapshotID,
 		arg.WorkflowCommitHash,
 		arg.WorkflowShortCommitHash,

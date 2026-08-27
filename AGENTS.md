@@ -1,7 +1,7 @@
 # Agent Notes
 
 ## Commands
-- Enter the flake dev shell with `direnv allow`; it provides project tooling without global installs.
+- Enter the project shell with `nix develop`; it provides all project tooling without global installs. For one command, use `nix develop -c task <name>`.
 - Use the root `Taskfile.yml` as the command source of truth; root `package.json` only forwards commands to `task`.
 - `task setup` installs workspace dependencies only. Tools unavailable in the flake must be downloaded to ignored `./bin`, never installed globally.
 - Generate local outputs before development on a fresh checkout: `task generate`.
@@ -10,7 +10,7 @@
 - Lint suite: `task lint` runs sqlc vet, `go vet ./...`, web lint, and web type-check.
 - Formatting: `task fmt` formats both Go and web files.
 - Test suite: `task test` regenerates SQLC, runs `go test ./...`, then `pnpm --filter @orqflow/web test`.
-- Run an example: `task example`; select one with `EXAMPLE=quickstart`, `approval`, or `worker`.
+- Run all three bundled workflows in one runtime: `task example`.
 - Focused Go test: `go test ./packages/go/orqcontract -run TestName` or the relevant Go package path.
 - Focused web checks: `pnpm --filter @orqflow/web lint`, `pnpm --filter @orqflow/web type-check`, `pnpm --filter @orqflow/web test`.
 - Keep the public Taskfile surface short. E2e, coverage-report, and smoke recipes are intentionally not public `task --list` commands.
@@ -28,15 +28,15 @@
 - Go module owns runtime, API, compiler, parser, generator, and migrations; there is no backend npm package.
 - pnpm workspace contains only `apps/web` (`@orqflow/web`).
 - Main entrypoints: `cmd/orqflow` calls `apps/backend.Execute()`; `cmd/orqc` wires the `.orq` compiler CLI directly.
-- Web entrypoint is `apps/web/src/main.tsx`; `/` is the operator console.
+- Web entrypoint is `apps/web/src/main.tsx`; `/` is the workflow console, `/jobs` is the job queue, and `/swagger` is the per-workflow API explorer.
 
 ## Architecture And Dependencies
 - OrqFlow is a developer-first workflow runtime: `.orq` source, LSP/compiler, generated Go worker bindings, Postgres backend, and operator web UI.
 - Service calls use durable pull jobs with expiring leases and fencing tokens. Multiple worker pods may subscribe to one topic; only the current lease token may complete, fail, extend, or release a job.
-- Prefer the Go/TypeScript standard libraries, Postgres primitives, and dependencies already present. Add a dependency only when the platform cannot provide the required behavior with a small, tested implementation.
+- Prefer the Go/TypeScript standard libraries, Postgres primitives, and dependencies already present. Mature dependencies are welcome when they materially reduce code or operational risk; `swagger-ui-react` is the reference example.
 - Keep CLI flags, `.env` loading, collection helpers, and browser HTTP calls on the standard library/native platform; do not reintroduce Cobra, `lo`, `godotenv`, `caarlos0/env`, or `xior`.
 - Do not add a message broker, plugin abstraction, compatibility layer, or transport speculatively.
-- Never hard-code runtime status values in SQL queries. Bind values from constants in the workflow/service layer. Use ordinary indexes when a parameterized partial-index predicate is impossible.
+- Never hard-code workflow, request, execution, or job status values in SQL queries. Bind values from constants in the workflow/service layer. Use ordinary indexes when a parameterized partial-index predicate is impossible.
 
 ## Language Rules
 - Treat `start`, `call`, `set`, `task`, `wait`, `choose`, `fork`, `join`, `race`, `repeat`, `scope`, and `end` as the primary flow syntax.
@@ -53,7 +53,8 @@
 - `task clean APPROVE=y` stops local processes, stops local Compose services, removes the local Postgres Docker volume, and removes local runtime/build artifacts, including `.env`, `.orqflow`, `bin`, and web `dist`.
 
 ## Runtime And Web Quirks
-- With the default `ORQFLOW_DATABASE_URL`, the runtime starts the local Compose Postgres service on `:5432`; set that URL to an existing Postgres to skip Compose. The API listens on `:17400` and starts without an active workflow until `orqflow deploy` or `POST /api/v1/deployments` publishes the first `.orq` workflow.
-- Workflow changes are activated only by deployment events. There is no runtime file watcher and no `ORQFLOW_WORKFLOW_FILE`; existing requests stay pinned to their original workflow commit hash.
-- `task example` starts the runtime and Vite frontend together, deploys the selected local example after backend readiness, and serves the operator UI on `:5173`.
+- With the default `ORQFLOW_DATABASE_URL`, the runtime starts the local Compose Postgres service on `:5432`; set that URL to an existing Postgres to skip Compose. The API listens on `:17400`. An empty active-workflow registry is a healthy awaiting-workflow state; there is no default workflow or global runtime-status row.
+- A flow's exact, case-sensitive DSL name is its `workflowId`. List active snapshots with `GET /api/v1/workflows`, start requests with raw JSON at `POST /api/v1/workflows/{workflowId}/requests`, and inspect the generated contract at `/swagger` or `GET /api/v1/openapi.json?workflowId={workflowId}`.
+- Workflow changes are activated only by deployment events. There is no runtime file watcher and no `ORQFLOW_WORKFLOW_FILE`; each workflow has its own active snapshot, and existing requests stay pinned to the snapshot selected at creation.
+- `task example` starts one runtime and the Vite frontend, then deploys quickstart, approval, and worker after backend readiness. The web UI is served on `:5173` at `/`, `/jobs`, and `/swagger`.
 - Backend migrations live under `apps/backend/db/migrations`, sqlc query sources live under `apps/backend/db/queries`, and migrations are applied automatically when the store opens.

@@ -58,12 +58,7 @@ tasks:
       - pnpm --filter @orqflow/web format
 
   example:
-    desc: Run an example (EXAMPLE=quickstart|approval|worker)
-    vars:
-      EXAMPLE: '{{.EXAMPLE | default "quickstart"}}'
-    preconditions:
-      - sh: test -f "examples/{{.EXAMPLE}}/workflow.orq"
-        msg: Unknown example {{.EXAMPLE}}
+    desc: Run the bundled examples
     cmds:
       - task: generate
       - mkdir -p bin
@@ -84,8 +79,8 @@ tasks:
           echo "Waiting for backend: http://127.0.0.1:17400"
           for attempt in {1..120}; do
             if (exec 3<>/dev/tcp/127.0.0.1/17400) 2>/dev/null; then
-              bin/orqflow deploy "examples/{{.EXAMPLE}}/workflow.orq" --local
-              echo "Example {{.EXAMPLE}} is ready"
+              bin/orqflow deploy examples/quickstart/workflow.orq examples/approval/workflow.orq examples/worker/workflow.orq --local
+              echo "Examples are ready"
               wait -n "$runtime_pid" "$web_pid"
               exit $?
             fi

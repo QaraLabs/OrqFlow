@@ -12,18 +12,12 @@ import (
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
 
-func TestServiceEmptyBootstrapSummaryAndRepositoryErrors(t *testing.T) {
+func TestServiceEmptySummaryAndRepositoryErrors(t *testing.T) {
 	ctx := context.Background()
 	repo := newRuntimeTestRepo(t, nil)
 	repo.activeErr = ErrNoActiveWorkflow
 	service := NewService(repo)
 
-	if err := service.BootstrapEmpty(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if repo.bootstrapStatus == nil || repo.bootstrapStatus.Healthy != true || repo.bootstrapStatus.LastError != ErrNoActiveWorkflow.Error() {
-		t.Fatalf("unexpected bootstrap status: %+v", repo.bootstrapStatus)
-	}
 	if requests, err := service.ListRequests(ctx, true, 100); err != nil || len(requests) != 0 {
 		t.Fatalf("unexpected requests=%+v err=%v", requests, err)
 	}
@@ -43,14 +37,6 @@ func TestServiceEmptyBootstrapSummaryAndRepositoryErrors(t *testing.T) {
 	repo.listErr = errString("list failed")
 	if _, err := service.RuntimeSummary(ctx); !errors.Is(err, repo.listErr) {
 		t.Fatalf("expected list error, got %v", err)
-	}
-
-	repo.listErr = nil
-	if err := service.MarkWorkflowDeploymentError(ctx, errString("deploy failed")); err != nil {
-		t.Fatal(err)
-	}
-	if repo.status.Healthy || repo.status.LastError != "deploy failed" {
-		t.Fatalf("deployment error did not update runtime status: %+v", repo.status)
 	}
 }
 
@@ -75,7 +61,7 @@ func TestClaimReadyExecutionsLeasesEachExecutionOnce(t *testing.T) {
 	ctx := context.Background()
 	repo := newBenchmarkRepo(t, benchmarkDefinition())
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, benchmarkPayload("customer-1"), "create")
+	request, err := service.CreateWorkflowRequest(ctx, "BenchmarkFlow", benchmarkPayload("customer-1"), "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +94,7 @@ func TestCompletedServiceCallResultSuppressesExternalCall(t *testing.T) {
 	definition := linearDefinition("IdempotencyFlow", BlockSpec{ID: "mutate", Kind: BlockKindService, Topic: "mutate", Outgoing: []FlowEdgeSpec{edge("mutate", "done")}})
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,9 +185,6 @@ func TestDeployWorkflowLocalSourceSuccessAndError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected invalid local source to fail")
 	}
-	if repo.status.Healthy || !strings.Contains(repo.status.LastError, ".orq") {
-		t.Fatalf("expected runtime status to store deployment error, got %+v", repo.status)
-	}
 }
 
 func TestDeployWorkflowReturnsCreateDeploymentError(t *testing.T) {
@@ -218,7 +201,7 @@ func TestDeployWorkflowReturnsCreateDeploymentError(t *testing.T) {
 	if !errors.Is(err, repo.publishDeploymentErr) {
 		t.Fatalf("expected create deployment error, got %v", err)
 	}
-	if _, activeErr := repo.ActiveSnapshot(ctx); !errors.Is(activeErr, ErrNoActiveWorkflow) {
+	if _, activeErr := repo.ActiveWorkflow(ctx, "DeployFlow"); !errors.Is(activeErr, ErrNoActiveWorkflow) {
 		t.Fatalf("failed deployment should not switch active workflow, got %v", activeErr)
 	}
 }
@@ -228,7 +211,7 @@ func TestServiceMutationFailureCreatesIncident(t *testing.T) {
 	definition := linearDefinition("MutationFlow", BlockSpec{ID: "mutate", Kind: BlockKindService, Topic: "mutate", Outgoing: []FlowEdgeSpec{edge("mutate", "done")}})
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +252,7 @@ func TestCachedServiceMutationRejectsReservedSystemPath(t *testing.T) {
 	definition := linearDefinition("CachedMutationFlow", BlockSpec{ID: "mutate", Kind: BlockKindService, Topic: "mutate", Outgoing: []FlowEdgeSpec{edge("mutate", "done")}})
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +463,7 @@ func TestUnsupportedDocumentedKindCreatesIncident(t *testing.T) {
 	definition := linearDefinition("SubprocessFlow", BlockSpec{ID: "subprocess", Kind: workflow.BlockKindSubprocess, Outgoing: []FlowEdgeSpec{edge("subprocess", "done")}})
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +486,7 @@ func TestInvalidTimerDurationCreatesIncident(t *testing.T) {
 	definition := linearDefinition("TimerIncidentFlow", BlockSpec{ID: "timer", Kind: BlockKindTimer, Duration: "not-a-duration", Outgoing: []FlowEdgeSpec{edge("timer", "done")}})
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,9 +515,10 @@ func TestFinishCancelsSiblingExecutionAndKillCompletesRequest(t *testing.T) {
 		},
 	}
 	repo := newBenchmarkRepo(t, definition)
-	snapshot := repo.snapshots[repo.activeSnapshotID]
+	snapshot := repo.snapshots[repo.activeWorkflowSnapshots[definition.Name]]
 	request := Request{
 		RequestID:          "req-siblings",
+		WorkflowID:         snapshot.Definition.Name,
 		WorkflowName:       snapshot.Definition.Name,
 		WorkflowSnapshotID: snapshot.SnapshotID,
 		WorkflowCommitHash: snapshot.CommitHash,
@@ -597,7 +581,7 @@ func TestAdvanceRequestUsesSingleTimestampForTransitionEvents(t *testing.T) {
 	definition := linearDefinition("TimestampFlow", BlockSpec{ID: "work", Kind: BlockKindTask, Outgoing: []FlowEdgeSpec{edge("work", "done")}})
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,7 +618,6 @@ type runtimeTestRepo struct {
 	claimErr             error
 	listErr              error
 	publishDeploymentErr error
-	bootstrapStatus      *RuntimeStatus
 	deployments          []WorkflowDeployment
 }
 
@@ -642,26 +625,28 @@ func newRuntimeTestRepo(tb testing.TB, definition *WorkflowDefinition) *runtimeT
 	tb.Helper()
 	if definition == nil {
 		return &runtimeTestRepo{benchmarkRepo: &benchmarkRepo{
-			snapshots:    map[string]WorkflowSnapshot{},
-			requests:     map[string]Request{},
-			executions:   map[string]WorkflowExecution{},
-			serviceCalls: map[string]ServiceCallResult{},
+			activeWorkflowSnapshots: map[string]string{},
+			snapshots:               map[string]WorkflowSnapshot{},
+			requests:                map[string]Request{},
+			executions:              map[string]WorkflowExecution{},
+			serviceCalls:            map[string]ServiceCallResult{},
 		}}
 	}
 	return &runtimeTestRepo{benchmarkRepo: newBenchmarkRepo(tb, *definition)}
 }
 
-func (r *runtimeTestRepo) BootstrapEmpty(_ context.Context, status RuntimeStatus) error {
-	r.bootstrapStatus = &status
-	r.status = status
-	return nil
+func (r *runtimeTestRepo) ListActiveWorkflows(ctx context.Context) ([]WorkflowSnapshot, error) {
+	if r.activeErr != nil {
+		return nil, r.activeErr
+	}
+	return r.benchmarkRepo.ListActiveWorkflows(ctx)
 }
 
-func (r *runtimeTestRepo) ActiveSnapshot(ctx context.Context) (WorkflowSnapshot, error) {
+func (r *runtimeTestRepo) ActiveWorkflow(ctx context.Context, workflowID string) (WorkflowSnapshot, error) {
 	if r.activeErr != nil {
 		return WorkflowSnapshot{}, r.activeErr
 	}
-	return r.benchmarkRepo.ActiveSnapshot(ctx)
+	return r.benchmarkRepo.ActiveWorkflow(ctx, workflowID)
 }
 
 func (r *runtimeTestRepo) ListRequests(ctx context.Context, includeCompleted bool, limit int) ([]Request, error) {
@@ -685,12 +670,12 @@ func (r *runtimeTestRepo) ClaimReadyExecutions(ctx context.Context, owner string
 	return r.benchmarkRepo.ClaimReadyExecutions(ctx, owner, limit, leaseExpiresAt, now)
 }
 
-func (r *runtimeTestRepo) PublishDeployment(ctx context.Context, snapshot WorkflowSnapshot, status RuntimeStatus, deployment WorkflowDeployment) error {
+func (r *runtimeTestRepo) PublishDeployment(ctx context.Context, snapshot WorkflowSnapshot, deployment WorkflowDeployment) error {
 	if r.publishDeploymentErr != nil {
 		return r.publishDeploymentErr
 	}
 	r.deployments = append(r.deployments, deployment)
-	return r.benchmarkRepo.PublishDeployment(ctx, snapshot, status, deployment)
+	return r.benchmarkRepo.PublishDeployment(ctx, snapshot, deployment)
 }
 
 func linearDefinition(name string, middle BlockSpec) WorkflowDefinition {
@@ -723,7 +708,7 @@ func runUntilGatewayRoutes(t *testing.T, ctx context.Context, definition Workflo
 	t.Helper()
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, payload, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, payload, "create")
 	if err != nil {
 		t.Fatal(err)
 	}

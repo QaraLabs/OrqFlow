@@ -2,8 +2,6 @@ package workflow
 
 import "time"
 
-const DefaultRuntimeName = "default"
-
 type RequestStatus string
 
 const (
@@ -143,6 +141,8 @@ type RequestStatusCounts struct {
 type Request struct {
 	RequestID               string                `json:"requestId"`
 	BusinessKey             string                `json:"businessKey,omitempty"`
+	IdempotencyKey          string                `json:"idempotencyKey,omitempty"`
+	WorkflowID              string                `json:"workflowId"`
 	WorkflowName            string                `json:"workflowName"`
 	WorkflowSnapshotID      string                `json:"workflowSnapshotId,omitempty"`
 	WorkflowCommitHash      string                `json:"workflowCommitHash"`
@@ -249,19 +249,6 @@ type SourceGraphFile struct {
 	Hash string `json:"hash"`
 }
 
-type RuntimeStatus struct {
-	ObservedAt        time.Time         `json:"observedAt"`
-	Healthy           bool              `json:"healthy"`
-	SnapshotID        string            `json:"snapshotId,omitempty"`
-	CommitHash        string            `json:"commitHash"`
-	ShortCommitHash   string            `json:"shortCommitHash"`
-	SourceRef         string            `json:"sourceRef"`
-	SourceGraphHash   string            `json:"sourceGraphHash"`
-	LastError         string            `json:"lastError,omitempty"`
-	ValidationIssues  []ValidationIssue `json:"validationIssues,omitempty"`
-	ContractUpdatedAt *time.Time        `json:"contractUpdatedAt,omitempty"`
-}
-
 type DeploymentSource struct {
 	Type            string `json:"type"`
 	Remote          string `json:"remote"`
@@ -310,19 +297,17 @@ type WorkflowDeploymentSummary struct {
 }
 
 type RuntimeSummary struct {
-	System                        RuntimeSystem               `json:"system"`
-	WorkflowStatus                RuntimeStatus               `json:"workflowStatus"`
-	Deployments                   []WorkflowDeploymentSummary `json:"deployments,omitempty"`
-	WorkflowCommits               []WorkflowCommitSummary     `json:"workflowCommits,omitempty"`
-	ActiveRequests                int                         `json:"activeRequests"`
-	CompletedRequests             int                         `json:"completedRequests"`
-	IncidentRequests              int                         `json:"incidentRequests"`
-	ServiceTopics                 []string                    `json:"serviceTopics"`
-	RecentEvents                  []RequestEvent              `json:"recentEvents"`
-	WorkflowDefinition            WorkflowDefinition          `json:"workflowDefinition"`
-	WorkflowValidation            []ValidationIssue           `json:"workflowValidation,omitempty"`
-	LatestRequestByID             map[string]Request          `json:"latestRequestById,omitempty"`
-	OperatorCreateRequestsEnabled bool                        `json:"operatorCreateRequestsEnabled"`
+	System             RuntimeSystem               `json:"system"`
+	Deployments        []WorkflowDeploymentSummary `json:"deployments,omitempty"`
+	WorkflowCommits    []WorkflowCommitSummary     `json:"workflowCommits,omitempty"`
+	ActiveRequests     int                         `json:"activeRequests"`
+	CompletedRequests  int                         `json:"completedRequests"`
+	IncidentRequests   int                         `json:"incidentRequests"`
+	ServiceTopics      []string                    `json:"serviceTopics"`
+	RecentEvents       []RequestEvent              `json:"recentEvents"`
+	WorkflowDefinition WorkflowDefinition          `json:"workflowDefinition"`
+	WorkflowValidation []ValidationIssue           `json:"workflowValidation,omitempty"`
+	LatestRequestByID  map[string]Request          `json:"latestRequestById,omitempty"`
 }
 
 type WorkflowCommitSummary struct {

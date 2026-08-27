@@ -149,9 +149,7 @@ func TestCommandArgValidators(t *testing.T) {
 		{name: "init", run: func() error { return runInit([]string{"unexpected"}, &bytes.Buffer{}, &bytes.Buffer{}) }},
 		{name: "serve", run: func() error { return runServe(context.Background(), []string{"unexpected"}, &bytes.Buffer{}) }},
 		{name: "validate", run: func() error { return runValidate([]string{"unexpected"}, &bytes.Buffer{}, &bytes.Buffer{}) }},
-		{name: "deploy", run: func() error {
-			return runDeploy(context.Background(), []string{"one.orq", "two.orq"}, &bytes.Buffer{}, &bytes.Buffer{})
-		}},
+		{name: "deploy", run: func() error { return runDeploy(context.Background(), nil, &bytes.Buffer{}, &bytes.Buffer{}) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

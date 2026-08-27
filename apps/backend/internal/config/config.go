@@ -9,22 +9,21 @@ import (
 )
 
 type RuntimeConfig struct {
-	HTTPAddr                      string
-	DatabaseURL                   string
-	ControlToken                  string
-	DeployToken                   string
-	WorkerToken                   string
-	LogLevel                      string
-	Role                          string
-	WorkerID                      string
-	WorkerBatchSize               int
-	WorkerConcurrency             int
-	WorkerLeaseTTL                time.Duration
-	WorkerIdlePollInterval        time.Duration
-	WorkerBusyPollInterval        time.Duration
-	DBMaxConns                    int32
-	ProjectRoot                   string
-	OperatorCreateRequestsEnabled bool
+	HTTPAddr               string
+	DatabaseURL            string
+	ControlToken           string
+	DeployToken            string
+	WorkerToken            string
+	LogLevel               string
+	Role                   string
+	WorkerID               string
+	WorkerBatchSize        int
+	WorkerConcurrency      int
+	WorkerLeaseTTL         time.Duration
+	WorkerIdlePollInterval time.Duration
+	WorkerBusyPollInterval time.Duration
+	DBMaxConns             int32
+	ProjectRoot            string
 }
 
 func LoadRuntime() (RuntimeConfig, error) {
@@ -59,27 +58,22 @@ func LoadRuntime() (RuntimeConfig, error) {
 	if err != nil {
 		return RuntimeConfig{}, err
 	}
-	operatorCreateRequestsEnabled, err := envBool("ORQFLOW_OPERATOR_CREATE_REQUESTS", false)
-	if err != nil {
-		return RuntimeConfig{}, err
-	}
 	cfg := RuntimeConfig{
-		HTTPAddr:                      envString("ORQFLOW_HTTP_ADDR", ":17400"),
-		DatabaseURL:                   envString("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"),
-		ControlToken:                  os.Getenv("ORQFLOW_CONTROL_TOKEN"),
-		DeployToken:                   os.Getenv("ORQFLOW_DEPLOY_TOKEN"),
-		WorkerToken:                   os.Getenv("ORQFLOW_WORKER_TOKEN"),
-		LogLevel:                      envString("ORQFLOW_LOG_LEVEL", "info"),
-		Role:                          envString("ORQFLOW_ROLE", "all"),
-		WorkerID:                      os.Getenv("ORQFLOW_ENGINE_ID"),
-		WorkerBatchSize:               workerBatchSize,
-		WorkerConcurrency:             workerConcurrency,
-		WorkerLeaseTTL:                workerLeaseTTL,
-		WorkerIdlePollInterval:        workerIdlePollInterval,
-		WorkerBusyPollInterval:        workerBusyPollInterval,
-		DBMaxConns:                    dbMaxConns,
-		ProjectRoot:                   root,
-		OperatorCreateRequestsEnabled: operatorCreateRequestsEnabled,
+		HTTPAddr:               envString("ORQFLOW_HTTP_ADDR", ":17400"),
+		DatabaseURL:            envString("ORQFLOW_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/orqflow?sslmode=disable"),
+		ControlToken:           os.Getenv("ORQFLOW_CONTROL_TOKEN"),
+		DeployToken:            os.Getenv("ORQFLOW_DEPLOY_TOKEN"),
+		WorkerToken:            os.Getenv("ORQFLOW_WORKER_TOKEN"),
+		LogLevel:               envString("ORQFLOW_LOG_LEVEL", "info"),
+		Role:                   envString("ORQFLOW_ROLE", "all"),
+		WorkerID:               os.Getenv("ORQFLOW_ENGINE_ID"),
+		WorkerBatchSize:        workerBatchSize,
+		WorkerConcurrency:      workerConcurrency,
+		WorkerLeaseTTL:         workerLeaseTTL,
+		WorkerIdlePollInterval: workerIdlePollInterval,
+		WorkerBusyPollInterval: workerBusyPollInterval,
+		DBMaxConns:             dbMaxConns,
+		ProjectRoot:            root,
 	}
 
 	if err := validateRuntimeConfig(cfg); err != nil {

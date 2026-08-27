@@ -9,12 +9,18 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as RuntimeRouteImport } from './routes/runtime'
+import { Route as SwaggerRouteImport } from './routes/swagger'
+import { Route as JobsRouteImport } from './routes/jobs'
 import { Route as IndexRouteImport } from './routes/index'
 
-const RuntimeRoute = RuntimeRouteImport.update({
-  id: '/runtime',
-  path: '/runtime',
+const SwaggerRoute = SwaggerRouteImport.update({
+  id: '/swagger',
+  path: '/swagger',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JobsRoute = JobsRouteImport.update({
+  id: '/jobs',
+  path: '/jobs',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IndexRoute = IndexRouteImport.update({
@@ -25,37 +31,48 @@ const IndexRoute = IndexRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/runtime': typeof RuntimeRoute
+  '/jobs': typeof JobsRoute
+  '/swagger': typeof SwaggerRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/runtime': typeof RuntimeRoute
+  '/jobs': typeof JobsRoute
+  '/swagger': typeof SwaggerRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/runtime': typeof RuntimeRoute
+  '/jobs': typeof JobsRoute
+  '/swagger': typeof SwaggerRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/runtime'
+  fullPaths: '/' | '/jobs' | '/swagger'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/runtime'
-  id: '__root__' | '/' | '/runtime'
+  to: '/' | '/jobs' | '/swagger'
+  id: '__root__' | '/' | '/jobs' | '/swagger'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  RuntimeRoute: typeof RuntimeRoute
+  JobsRoute: typeof JobsRoute
+  SwaggerRoute: typeof SwaggerRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/runtime': {
-      id: '/runtime'
-      path: '/runtime'
-      fullPath: '/runtime'
-      preLoaderRoute: typeof RuntimeRouteImport
+    '/swagger': {
+      id: '/swagger'
+      path: '/swagger'
+      fullPath: '/swagger'
+      preLoaderRoute: typeof SwaggerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/jobs': {
+      id: '/jobs'
+      path: '/jobs'
+      fullPath: '/jobs'
+      preLoaderRoute: typeof JobsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/': {
@@ -70,7 +87,8 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  RuntimeRoute: RuntimeRoute,
+  JobsRoute: JobsRoute,
+  SwaggerRoute: SwaggerRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

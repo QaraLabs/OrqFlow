@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
@@ -11,9 +13,6 @@ func TestWorkflowAccessors(t *testing.T) {
 	ctx := context.Background()
 	service := benchmarkService(t)
 	if _, err := service.ActiveWorkflow(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.RuntimeStatus(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.publishWorkflowForTest(ctx, benchmarkDefinition(), "benchmark-updated", SourceMetadataForContent([]byte("benchmark-updated"))); err != nil {
@@ -34,7 +33,7 @@ func TestTimerBlockWaitsThenAdvances(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +81,7 @@ func TestServiceRetrySchedulesAndRetries(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +135,7 @@ func TestManualTaskCompletionResumesWorkflow(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +188,7 @@ func TestRaceTimerWinsAndCancelsMessageWait(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +240,7 @@ func TestJoinWaitsForAllArrivals(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +279,7 @@ func TestRepeatRouteSchedulesDelayBeforeReentering(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +333,7 @@ func TestServiceFailRoutesToOnFailTarget(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +380,7 @@ func TestServiceDeclaredErrorRoutesToOnErrorTarget(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +420,7 @@ func TestServiceFailWithoutOnFailMarksRequestFailed(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +457,7 @@ func TestHandleReceiveCompletesWaitingExecution(t *testing.T) {
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
 
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +532,7 @@ func TestRequestAdvancesOnPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 	repo := newBenchmarkRepo(t, oldDefinition)
 	service := NewService(repo)
 
-	oldRequest, err := service.CreateRequest(ctx, map[string]any{}, "old-create")
+	oldRequest, err := service.CreateWorkflowRequest(ctx, oldDefinition.Name, map[string]any{}, "old-create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +543,7 @@ func TestRequestAdvancesOnPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 	if published.CommitHash == oldRequest.WorkflowCommitHash {
 		t.Fatalf("expected new workflow commit hash, got %q", published.CommitHash)
 	}
-	newRequest, err := service.CreateRequest(ctx, map[string]any{}, "new-create")
+	newRequest, err := service.CreateWorkflowRequest(ctx, newDefinition.Name, map[string]any{}, "new-create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +597,7 @@ func TestRequestsPinSnapshotIDWhenGitCommitIsShared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldRequest, err := service.CreateRequest(ctx, map[string]any{}, "old-create")
+	oldRequest, err := service.CreateWorkflowRequest(ctx, oldDefinition.Name, map[string]any{}, "old-create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +615,7 @@ func TestRequestsPinSnapshotIDWhenGitCommitIsShared(t *testing.T) {
 	if newSnapshot.CommitHash != oldSnapshot.CommitHash || newSnapshot.SnapshotID == oldSnapshot.SnapshotID {
 		t.Fatalf("expected shared commit with distinct snapshots: old=%+v new=%+v", oldSnapshot, newSnapshot)
 	}
-	newRequest, err := service.CreateRequest(ctx, map[string]any{}, "new-create")
+	newRequest, err := service.CreateWorkflowRequest(ctx, newDefinition.Name, map[string]any{}, "new-create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,7 +668,7 @@ func TestHandleReceiveUsesPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, oldDefinition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, oldDefinition.Name, map[string]any{}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +701,7 @@ func TestHandleReceiveUsesPinnedWorkflowSnapshotAfterPublish(t *testing.T) {
 func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
 	ctx := context.Background()
 	service := benchmarkService(t)
-	request, err := service.CreateRequest(ctx, benchmarkPayload("customer-1"), "create")
+	request, err := service.CreateWorkflowRequest(ctx, "BenchmarkFlow", benchmarkPayload("customer-1"), "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +720,7 @@ func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
 	definition := linearDefinition("IncidentFlow", BlockSpec{ID: "charge", Kind: BlockKindService, Topic: "charge", Outgoing: []FlowEdgeSpec{edge("charge", "done")}})
 	repo := newBenchmarkRepo(t, definition)
 	service = NewService(repo)
-	request, err = service.CreateRequest(ctx, benchmarkPayload("customer-2"), "create")
+	request, err = service.CreateWorkflowRequest(ctx, definition.Name, benchmarkPayload("customer-2"), "create")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -747,6 +746,32 @@ func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
 	}
 	if restarted.Status != workflow.RequestStatusActive || restarted.Incident != nil {
 		t.Fatalf("expected restarted active request, got %+v", restarted)
+	}
+}
+
+func TestCreateWorkflowRequestUsesExactWorkflowName(t *testing.T) {
+	ctx := context.Background()
+	definition := benchmarkDefinition()
+	repo := newBenchmarkRepo(t, definition)
+	second := repo.snapshots[repo.activeWorkflowSnapshots[definition.Name]]
+	second.SnapshotID = "second-workflow"
+	second.Definition.Name = "benchmarkflow"
+	second.PublishedAt = second.PublishedAt.Add(time.Second)
+	repo.snapshots[second.SnapshotID] = second
+	repo.activeWorkflowSnapshots[second.Definition.Name] = second.SnapshotID
+	service := NewService(repo)
+
+	request, err := service.CreateWorkflowRequestWithBusinessKey(ctx, "BenchmarkFlow", benchmarkPayload("customer-1"), "order-1", "create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.WorkflowName != "BenchmarkFlow" || request.BusinessKey != "order-1" {
+		t.Fatalf("unexpected workflow request: %+v", request)
+	}
+	for _, workflowID := range []string{"BENCHMARKFLOW", " BenchmarkFlow "} {
+		if _, err := service.CreateWorkflowRequest(ctx, workflowID, benchmarkPayload("customer-2"), "create"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("workflow lookup must be exact and case-sensitive for %q, got %v", workflowID, err)
+		}
 	}
 }
 

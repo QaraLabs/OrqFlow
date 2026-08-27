@@ -30,7 +30,7 @@ func TestSetBlockAppliesLiteralsAndContextReferences(t *testing.T) {
 	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateRequest(ctx, map[string]any{"customer": map[string]any{"id": "cust-1"}}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{"customer": map[string]any{"id": "cust-1"}}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}

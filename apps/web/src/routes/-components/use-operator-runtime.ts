@@ -1,58 +1,45 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import {
   REQUEST_PAGE_SIZE,
-  useCreateOperatorRequestMutation,
   useJobsQuery,
   useOperatorActionMutation,
   useRequestDetailsQuery,
   useRequestMessageMutation,
   useRequestsPageQuery,
   useRequestsQuery,
-  useRuntimeQuery,
-  useWorkflowQuery,
+  useWorkflowsQuery,
 } from "@/lib/api/operator";
 
 import type { Request } from "./types";
 
 import {
-  randomPayloadText,
-  validatePayloadText,
-} from "./create-request-payload";
-import {
   buildFlowTokens,
-  buildRequestCountsForWorkflowCommit,
-  buildWorkflowCommitOptions,
-  filterRequestsByWorkflowCommitHash,
-  shouldLoadWorkflowCommit,
-  WORKFLOW_COMMIT_ALL_FILTER,
-  workflowForSelectedCommit,
+  buildRequestCountsForWorkflowId,
+  buildWorkflowOptions,
+  filterRequestsByWorkflowId,
+  workflowForSelectedId,
 } from "./operator-state";
 
-const WORKFLOW_COMMIT_HASH_FILTER_STORAGE_KEY =
-  "orqflow.operator.workflowCommitHashFilter";
+const SELECTED_WORKFLOW_ID_STORAGE_KEY = "orqflow.operator.workflowId";
 
-function readStoredWorkflowCommitFilter(): string {
+function readStoredWorkflowId(): string {
   try {
     return (
-      globalThis.localStorage.getItem(
-        WORKFLOW_COMMIT_HASH_FILTER_STORAGE_KEY,
-      ) ?? ""
+      globalThis.localStorage.getItem(SELECTED_WORKFLOW_ID_STORAGE_KEY) ?? ""
     );
   } catch {
     return "";
   }
 }
 
-function persistWorkflowCommitFilter(filter: string) {
+function persistWorkflowId(workflowId: string) {
   try {
     globalThis.localStorage.setItem(
-      WORKFLOW_COMMIT_HASH_FILTER_STORAGE_KEY,
-      filter,
+      SELECTED_WORKFLOW_ID_STORAGE_KEY,
+      workflowId,
     );
-  } catch {
-    // Ignore storage errors in restricted or privacy-sensitive environments.
-  }
+  } catch {}
 }
 
 export type SyncErrorNotice = {
@@ -61,97 +48,66 @@ export type SyncErrorNotice = {
   message: string;
 };
 
-export function useOperatorRuntime(props: {
-  detailRequestId: string;
-  isCreateRequestOpen: boolean;
-  onRequestCreated: (requestId: string) => void;
-}) {
+export function useOperatorRuntime(props: { detailRequestId: string }) {
   const [requestFilter, setRequestFilter] = useState("");
-  const [executionFilter, setExecutionFilter] = useState("");
   const [requestTab, setRequestTab] = useState<
     "active" | "incidents" | "history"
   >("active");
-  const [workflowCommitHashFilter, setWorkflowCommitHashFilter] =
-    useState<string>(readStoredWorkflowCommitFilter);
-  const [isWorkbenchOpen, setIsWorkbenchOpen] = useState(true);
+  const [selectedWorkflowId, setSelectedWorkflowId] =
+    useState<string>(readStoredWorkflowId);
   const [requestPage, setRequestPage] = useState(1);
-  const [createRequestBody, setCreateRequestBody] = useState("{}");
-  const [createRequestError, setCreateRequestError] = useState("");
   const requestFilterDeferred = useDeferredValue(requestFilter);
-  const executionFilterDeferred = useDeferredValue(executionFilter);
 
-  const runtime = useRuntimeQuery();
+  const workflows = useWorkflowsQuery();
   const jobs = useJobsQuery();
   const requests = useRequestsQuery();
   const allRequests = useMemo(() => requests.data ?? [], [requests.data]);
-  const commitOptions = useMemo(
-    () => buildWorkflowCommitOptions(allRequests, runtime.data),
-    [allRequests, runtime.data],
+  const activeWorkflows = useMemo(() => workflows.data ?? [], [workflows.data]);
+  const workflowOptions = useMemo(
+    () => buildWorkflowOptions(activeWorkflows),
+    [activeWorkflows],
   );
-  const activeWorkflowCommitHash = runtime.data?.workflowStatus.commitHash;
-
-  const isCommitFilterInitialized = useRef(false);
 
   useEffect(() => {
-    if (activeWorkflowCommitHash && !isCommitFilterInitialized.current) {
-      setWorkflowCommitHashFilter(
-        (current) => current || activeWorkflowCommitHash,
+    const firstWorkflowId = workflowOptions.at(0)?.workflowId;
+    if (firstWorkflowId) {
+      setSelectedWorkflowId((current) =>
+        workflowOptions.some((option) => option.workflowId === current)
+          ? current
+          : firstWorkflowId,
       );
-      isCommitFilterInitialized.current = true;
     }
-  }, [activeWorkflowCommitHash]);
+  }, [workflowOptions]);
 
   useEffect(() => {
-    if (!workflowCommitHashFilter) {
+    if (!selectedWorkflowId) {
       return;
     }
-    persistWorkflowCommitFilter(workflowCommitHashFilter);
-  }, [workflowCommitHashFilter]);
+    persistWorkflowId(selectedWorkflowId);
+  }, [selectedWorkflowId]);
 
-  const effectiveWorkflowCommitHashFilter =
-    workflowCommitHashFilter ||
-    activeWorkflowCommitHash ||
-    commitOptions[0] ||
-    "all";
-  const shouldFetchSelectedWorkflow = shouldLoadWorkflowCommit(
-    effectiveWorkflowCommitHashFilter,
-    activeWorkflowCommitHash,
-  );
-  const selectedWorkflowQuery = useWorkflowQuery(
-    effectiveWorkflowCommitHashFilter,
-    shouldFetchSelectedWorkflow,
-  );
+  const effectiveWorkflowId = workflowOptions.some(
+    (option) => option.workflowId === selectedWorkflowId,
+  )
+    ? selectedWorkflowId
+    : (workflowOptions.at(0)?.workflowId ?? "");
   const pagedRequests = useRequestsPageQuery({
     tab: requestTab,
-    workflowCommitHash: effectiveWorkflowCommitHashFilter,
+    workflowId: effectiveWorkflowId,
     requestSearch: requestFilterDeferred,
-    executionSearch: executionFilterDeferred,
     page: requestPage,
     pageSize: REQUEST_PAGE_SIZE,
   });
   const requestDetails = useRequestDetailsQuery(props.detailRequestId);
 
   const scopedRequests = useMemo(
-    () =>
-      filterRequestsByWorkflowCommitHash(
-        allRequests,
-        effectiveWorkflowCommitHashFilter,
-      ),
-    [allRequests, effectiveWorkflowCommitHashFilter],
+    () => filterRequestsByWorkflowId(allRequests, effectiveWorkflowId),
+    [allRequests, effectiveWorkflowId],
   );
-  const activeWorkflow = runtime.data?.workflowDefinition;
-  const workflow = workflowForSelectedCommit({
-    activeWorkflow,
-    selectedWorkflow: selectedWorkflowQuery.data,
-    selectedCommitHash: effectiveWorkflowCommitHashFilter,
-    activeCommitHash: activeWorkflowCommitHash,
+  const workflow = workflowForSelectedId({
+    workflows: activeWorkflows,
+    selectedWorkflowId: effectiveWorkflowId,
   });
-  const entrySchema = activeWorkflow?.entry?.schema;
-  const entryExample = activeWorkflow?.entry?.example ?? {};
-  const randomRequestExample = useMemo(
-    () => randomPayloadText(entrySchema, entryExample),
-    [entryExample, entrySchema],
-  );
   const detailRequest =
     requestDetails.data ??
     allRequests.find((request) => request.requestId === props.detailRequestId);
@@ -160,33 +116,17 @@ export function useOperatorRuntime(props: {
     [scopedRequests],
   );
   const counts = useMemo(
-    () =>
-      buildRequestCountsForWorkflowCommit(
-        allRequests,
-        runtime.data,
-        effectiveWorkflowCommitHashFilter,
-      ),
-    [allRequests, effectiveWorkflowCommitHashFilter, runtime.data],
+    () => buildRequestCountsForWorkflowId(allRequests, effectiveWorkflowId),
+    [allRequests, effectiveWorkflowId],
   );
   const visibleRequests = pagedRequests.data?.items ?? [];
-  const createRequestValidation = useMemo(
-    () => validatePayloadText(createRequestBody, entrySchema),
-    [createRequestBody, entrySchema],
-  );
   const syncErrorNotice = useMemo(
     () =>
       buildSyncErrorNotice([
         {
-          label: "Runtime",
-          error: runtime.error,
-          errorUpdatedAt: runtime.errorUpdatedAt,
-        },
-        {
-          label: "Workflow version",
-          error: shouldFetchSelectedWorkflow
-            ? selectedWorkflowQuery.error
-            : null,
-          errorUpdatedAt: selectedWorkflowQuery.errorUpdatedAt,
+          label: "Workflows",
+          error: workflows.error,
+          errorUpdatedAt: workflows.errorUpdatedAt,
         },
         {
           label: "Jobs",
@@ -219,41 +159,16 @@ export function useOperatorRuntime(props: {
       requestDetails.errorUpdatedAt,
       requests.error,
       requests.errorUpdatedAt,
-      runtime.error,
-      runtime.errorUpdatedAt,
-      selectedWorkflowQuery.error,
-      selectedWorkflowQuery.errorUpdatedAt,
-      shouldFetchSelectedWorkflow,
+      workflows.error,
+      workflows.errorUpdatedAt,
     ],
   );
 
-  useEffect(() => {
-    if (!props.isCreateRequestOpen) {
-      setCreateRequestBody(randomRequestExample);
-      setCreateRequestError("");
-    }
-  }, [props.isCreateRequestOpen, randomRequestExample]);
-
   const operatorAction = useOperatorActionMutation(props.detailRequestId);
   const receiveMessage = useRequestMessageMutation(props.detailRequestId);
-  const createRequest = useCreateOperatorRequestMutation({
-    onSuccess: (request) => {
-      setRequestTab("active");
-      setRequestPage(1);
-      setCreateRequestError("");
-      props.onRequestCreated(request.requestId);
-    },
-    onError: (error) => {
-      setCreateRequestError(
-        error instanceof Error ? error.message : "failed to create request",
-      );
-    },
-  });
 
-  function changeWorkflowCommitHash(commitHash: string) {
-    setWorkflowCommitHashFilter(
-      commitHash === WORKFLOW_COMMIT_ALL_FILTER ? "all" : commitHash,
-    );
+  function changeWorkflowId(workflowId: string) {
+    setSelectedWorkflowId(workflowId);
     setRequestPage(1);
   }
 
@@ -265,40 +180,6 @@ export function useOperatorRuntime(props: {
   function changeRequestFilter(value: string) {
     setRequestFilter(value);
     setRequestPage(1);
-  }
-
-  function changeExecutionFilter(value: string) {
-    setExecutionFilter(value);
-    setRequestPage(1);
-  }
-
-  function prepareCreateRequest() {
-    setCreateRequestBody(randomPayloadText(entrySchema, entryExample));
-    setCreateRequestError("");
-  }
-
-  function useRandomCreateRequest() {
-    setCreateRequestBody(randomPayloadText(entrySchema, entryExample));
-    setCreateRequestError("");
-  }
-
-  function submitCreateRequest() {
-    setCreateRequestError("");
-    let payload: unknown;
-    try {
-      payload = JSON.parse(createRequestBody);
-    } catch (error) {
-      setCreateRequestError(
-        error instanceof Error ? error.message : "invalid JSON payload",
-      );
-      return;
-    }
-    const validation = validatePayloadText(createRequestBody, entrySchema);
-    if (!validation.valid) {
-      setCreateRequestError(validation.issues.slice(0, 4).join(" "));
-      return;
-    }
-    createRequest.mutate(payload);
   }
 
   function restartRequest(request: Request) {
@@ -340,38 +221,22 @@ export function useOperatorRuntime(props: {
 
   return {
     allRequests,
-    changeExecutionFilter,
     changeRequestFilter,
     changeRequestTab,
-    changeWorkflowCommitHash,
-    commitOptions,
+    changeWorkflowId,
     counts,
-    createRequest,
-    createRequestBody,
-    createRequestError,
-    createRequestValidation,
     detailRequest,
-    effectiveWorkflowCommitHashFilter,
-    executionFilter,
+    effectiveWorkflowId,
     jobs,
     isRequestActionPending:
       operatorAction.isPending || receiveMessage.isPending,
-    isWorkbenchOpen,
     pagedRequests,
-    prepareCreateRequest,
-    randomRequestExample,
     requestFilter,
     requestPage,
     requestTab,
-    runtime,
     scopedRequests,
-    selectedWorkflowQuery,
-    setCreateRequestBody,
-    setCreateRequestError,
-    setIsWorkbenchOpen,
+    selectedWorkflowId: effectiveWorkflowId,
     setRequestPage,
-    submitCreateRequest,
-    useRandomCreateRequest,
     cancelRequest,
     restartRequest,
     sendRequestMessage,
@@ -379,6 +244,8 @@ export function useOperatorRuntime(props: {
     tokens,
     visibleRequests,
     workflow,
+    workflowOptions,
+    workflows,
   };
 }
 

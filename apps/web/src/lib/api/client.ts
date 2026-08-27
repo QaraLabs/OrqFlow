@@ -84,9 +84,7 @@ export function setControlToken(token: string) {
     } else {
       globalThis.localStorage.removeItem(CONTROL_TOKEN_STORAGE_KEY);
     }
-  } catch {
-    // Ignore storage errors in restricted or privacy-sensitive environments.
-  }
+  } catch {}
 }
 
 export function clearControlToken() {

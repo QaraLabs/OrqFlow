@@ -1,11 +1,10 @@
 import type { ReactNode } from "react";
 
 import { Check, ChevronDown, ChevronUp, Copy } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 import type { Request, RequestEvent } from "./types";
@@ -15,63 +14,7 @@ import {
   friendlyEventTitle,
   isIncidentRequest,
   isTerminalRequest,
-  recentEvents,
 } from "./operator-state";
-
-export function ModalFrame(props: {
-  title: string;
-  open: boolean;
-  wide?: boolean;
-  children: ReactNode;
-  onClose: () => void;
-}) {
-  if (!props.open) {
-    return null;
-  }
-  return (
-    <div className="absolute inset-0 z-20 grid place-items-center overscroll-contain bg-background/75 p-4 backdrop-blur-md">
-      <Card
-        role="dialog"
-        aria-modal="true"
-        aria-label={props.title}
-        className={`max-h-[88vh] w-full overflow-hidden py-0 ${props.wide ? "max-w-5xl" : "max-w-3xl"}`}
-      >
-        <div className="flex items-center justify-between gap-4 border-b border-border bg-muted/25 px-5 py-4">
-          <h2 className="text-base font-semibold tracking-tight">
-            {props.title}
-          </h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Close ${props.title}`}
-            onClick={props.onClose}
-          >
-            Close
-          </Button>
-        </div>
-        <div className="max-h-[calc(88vh-4.5rem)] space-y-4 overflow-y-auto p-5 md:p-6">
-          {props.children}
-        </div>
-      </Card>
-    </div>
-  );
-}
-
-export function RuntimeStream(props: { events: RequestEvent[] }) {
-  if (props.events.length === 0) {
-    return <Empty text="No runtime events." />;
-  }
-  return (
-    <Stack>
-      <InfoCard
-        title="Latest Runtime Events"
-        meta={`${props.events.length} shown`}
-      >
-        <CompactTimeline events={recentEvents(props.events, 12)} />
-      </InfoCard>
-    </Stack>
-  );
-}
 
 export function CompactTimeline(props: { events: RequestEvent[] }) {
   if (props.events.length === 0) {
@@ -248,53 +191,6 @@ export function CopyableText(props: {
       </Button>
     </div>
   );
-}
-
-export function useVerticalResize(input: {
-  defaultHeight: number;
-  minHeight: number;
-  maxHeight: number;
-}) {
-  const [height, setHeight] = useState(input.defaultHeight);
-  const resizeState = useRef<{ startY: number; startHeight: number } | null>(
-    null,
-  );
-
-  useEffect(() => {
-    function handlePointerMove(event: PointerEvent) {
-      if (!resizeState.current) {
-        return;
-      }
-      const deltaY = resizeState.current.startY - event.clientY;
-      const nextHeight = resizeState.current.startHeight + deltaY;
-      setHeight(
-        Math.min(input.maxHeight, Math.max(input.minHeight, nextHeight)),
-      );
-    }
-
-    function handlePointerUp() {
-      resizeState.current = null;
-    }
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", handlePointerUp);
-    return () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", handlePointerUp);
-    };
-  }, [input.maxHeight, input.minHeight]);
-
-  function startResize(event: React.PointerEvent<HTMLElement>) {
-    resizeState.current = {
-      startY: event.clientY,
-      startHeight: height,
-    };
-  }
-
-  return {
-    height,
-    startResize,
-  };
 }
 
 export function KV(props: {

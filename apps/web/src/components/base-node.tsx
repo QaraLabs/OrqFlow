@@ -8,11 +8,6 @@ export function BaseNode({ className, ...props }: ComponentProps<"div">) {
       className={cn(
         "relative rounded-md border bg-card text-card-foreground",
         "hover:ring-1",
-        // React Flow displays node elements inside of a `NodeWrapper`
-        // component, which compiles down to a div with the class
-        // `react-flow__node`. When a node is selected, the class `selected` is
-        // added to the `react-flow__node` element. This allows us to style the
-        // node when it is selected.
         "in-[.selected]:border-muted-foreground",
         "in-[.selected]:shadow-lg",
         className,
@@ -36,8 +31,6 @@ export function BaseNodeHeader({
       {...props}
       className={cn(
         "mx-0 my-0 -mb-1 flex flex-row items-center justify-between gap-2 px-3 py-2",
-        // Remove or modify these classes if you modify the padding in the
-        // `<BaseNode />` component.
         className,
       )}
     />
