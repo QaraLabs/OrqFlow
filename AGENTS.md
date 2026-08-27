@@ -55,5 +55,5 @@
 ## Runtime And Web Quirks
 - With the default `ORQFLOW_DATABASE_URL`, the runtime starts the local Compose Postgres service on `:5432`; set that URL to an existing Postgres to skip Compose. The API listens on `:17400` and starts without an active workflow until `orqflow deploy` or `POST /api/v1/deployments` publishes the first `.orq` workflow.
 - Workflow changes are activated only by deployment events. There is no runtime file watcher and no `ORQFLOW_WORKFLOW_FILE`; existing requests stay pinned to their original workflow commit hash.
-- `task example` builds the binaries and web app, starts the runtime, deploys the selected local example, and serves the operator UI on `:17400`.
+- `task example` starts the runtime and Vite frontend together, deploys the selected local example after backend readiness, and serves the operator UI on `:5173`.
 - Backend migrations live under `apps/backend/db/migrations`, sqlc query sources live under `apps/backend/db/queries`, and migrations are applied automatically when the store opens.

@@ -35,8 +35,9 @@ is unavailable. To use an existing Postgres instead, set only
 `ORQFLOW_POSTGRES_PORT` exposes it. These values must match the local URL when
 changed.
 
-`task example` builds OrqFlow, deploys `examples/quickstart/workflow.orq`, and
-serves the operator UI at <http://127.0.0.1:17400>. Run
+`task example` starts the backend and Vite frontend, deploys
+`examples/quickstart/workflow.orq`, and opens the operator UI at
+<http://127.0.0.1:5173>. Run
 `task example EXAMPLE=approval` for message correlation and interrupts, or
 `task example EXAMPLE=worker` for a leased external job.
 

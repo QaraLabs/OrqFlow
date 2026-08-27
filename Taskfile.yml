@@ -65,20 +65,35 @@ tasks:
       - sh: test -f "examples/{{.EXAMPLE}}/workflow.orq"
         msg: Unknown example {{.EXAMPLE}}
     cmds:
-      - task: build
+      - task: generate
+      - mkdir -p bin
+      - go build -o bin/orqflow ./cmd/orqflow
       - |
         exec bash -c '
           bin/orqflow serve &
           runtime_pid=$!
-          trap "kill $runtime_pid 2>/dev/null || true" EXIT INT TERM
-          for attempt in {1..30}; do
-            bin/orqflow deploy "examples/{{.EXAMPLE}}/workflow.orq" --local && break
+          pnpm --filter @orqflow/web dev &
+          web_pid=$!
+          cleanup() {
+            kill "$runtime_pid" "$web_pid" 2>/dev/null || true
+            docker compose down --remove-orphans
+          }
+          trap cleanup EXIT
+          trap "exit 0" INT TERM
+          echo "Frontend: http://127.0.0.1:5173"
+          echo "Waiting for backend: http://127.0.0.1:17400"
+          for attempt in {1..120}; do
+            if (exec 3<>/dev/tcp/127.0.0.1/17400) 2>/dev/null; then
+              bin/orqflow deploy "examples/{{.EXAMPLE}}/workflow.orq" --local
+              echo "Example {{.EXAMPLE}} is ready"
+              wait -n "$runtime_pid" "$web_pid"
+              exit $?
+            fi
             kill -0 "$runtime_pid" 2>/dev/null || exit 1
-            [ "$attempt" -lt 30 ] || exit 1
+            kill -0 "$web_pid" 2>/dev/null || exit 1
+            [ "$attempt" -lt 120 ] || exit 1
             sleep 1
           done
-          echo "OrqFlow example: http://127.0.0.1:17400"
-          wait "$runtime_pid"
         '
 
   clean:
