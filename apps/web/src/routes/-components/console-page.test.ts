@@ -7,6 +7,7 @@ import {
   buildRequestCountsForWorkflowId,
   buildWorkflowOptions,
   businessKey,
+  currentStep,
   formatDateTime,
   shortCommitHash,
   workflowForSelectedId,
@@ -118,6 +119,52 @@ describe("operator console helpers", () => {
         attempts: 1,
       }),
     ]);
+  });
+
+  it("does not show scope interrupt watchers as workflow tokens", () => {
+    const request: Request = {
+      ...baseRequest,
+      activeExecutions: [
+        {
+          executionId: "exec_wait",
+          blockId: "review",
+          status: "waiting",
+          waitingTopic: "decision",
+          startedAt: "2026-05-08T00:00:00Z",
+          updatedAt: "2026-05-08T00:02:00Z",
+        },
+        {
+          executionId: "exec_timer",
+          blockId: "review",
+          status: "waiting",
+          scopeId: "approval",
+          scopeInterruptId: "approval-timeout",
+          startedAt: "2026-05-08T00:00:00Z",
+          updatedAt: "2026-05-08T00:02:00Z",
+        },
+      ],
+    };
+
+    expect(buildFlowTokens([request])).toHaveLength(1);
+    expect(currentStep(request)).toBe("review");
+  });
+
+  it("shows terminal requests as finished despite cancelled executions", () => {
+    expect(
+      currentStep({
+        ...baseRequest,
+        status: "cancelled",
+        activeExecutions: [
+          {
+            executionId: "exec_cancelled",
+            blockId: "review",
+            status: "cancelled",
+            startedAt: "2026-05-08T00:00:00Z",
+            updatedAt: "2026-05-08T00:02:00Z",
+          },
+        ],
+      }),
+    ).toBe("finished");
   });
 
   it("does not treat unowned running status as live", () => {

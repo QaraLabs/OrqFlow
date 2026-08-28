@@ -18,7 +18,7 @@ WHERE ($1::text = '' OR workflow_name = $1::text)
   AND (
     $2::text NOT IN ($3::text, $4::text, $5::text)
     OR ($2::text = $3::text AND NOT (requests.status = ANY($6::text[])))
-    OR ($2::text = $4::text AND (requests.status = $7 OR incident IS NOT NULL))
+    OR ($2::text = $4::text AND (requests.status = $7 OR (incident IS NOT NULL AND incident <> 'null'::jsonb)))
     OR ($2::text = $5::text AND requests.status = ANY($6::text[]))
   )
   AND (
@@ -419,7 +419,7 @@ SELECT workflow_commit_hash,
        MAX(updated_at)::timestamptz AS latest_request_at,
        COUNT(*) FILTER (WHERE NOT (status = ANY($1::text[])))::integer AS active_requests,
        COUNT(*) FILTER (WHERE status = ANY($1::text[]))::integer AS completed_requests,
-       COUNT(*) FILTER (WHERE status = $2 OR incident IS NOT NULL)::integer AS incident_requests,
+       COUNT(*) FILTER (WHERE status = $2 OR (incident IS NOT NULL AND incident <> 'null'::jsonb))::integer AS incident_requests,
        COUNT(*)::integer AS total_requests
 FROM requests
 GROUP BY workflow_commit_hash
@@ -494,7 +494,7 @@ WHERE ($1::text = '' OR workflow_name = $1::text)
   AND (
     $2::text NOT IN ($3::text, $4::text, $5::text)
     OR ($2::text = $3::text AND NOT (requests.status = ANY($6::text[])))
-    OR ($2::text = $4::text AND (requests.status = $7 OR incident IS NOT NULL))
+    OR ($2::text = $4::text AND (requests.status = $7 OR (incident IS NOT NULL AND incident <> 'null'::jsonb)))
     OR ($2::text = $5::text AND requests.status = ANY($6::text[]))
   )
   AND (

@@ -27,6 +27,7 @@ type Repository interface {
 	ExtendServiceJob(ctx context.Context, jobID, leaseToken string, leaseExpiresAt, now time.Time) (ServiceCallResult, error)
 	ReleaseServiceJob(ctx context.Context, jobID, leaseToken string, now time.Time) (ServiceCallResult, error)
 	RetryServiceJob(ctx context.Context, jobID string, availableAt, now time.Time) error
+	ResetServiceJob(ctx context.Context, jobID string, now time.Time) error
 	ListServiceJobs(ctx context.Context, limit int) ([]ServiceCallResult, error)
 	ListEvents(ctx context.Context, requestID string, limit int) ([]RequestEvent, error)
 	ListRecentEvents(ctx context.Context, limit int) ([]RequestEvent, error)

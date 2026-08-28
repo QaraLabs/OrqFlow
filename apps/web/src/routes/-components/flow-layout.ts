@@ -45,7 +45,8 @@ const CARD_WIDTH = 256;
 const CARD_HEIGHT = 210;
 const CARD_EXTRA_DETAIL_ROW_HEIGHT = 38;
 const CARD_BASE_DETAIL_ROWS = 3;
-const EVENT_SIZE = 78;
+const EVENT_WIDTH = 128;
+const EVENT_HEIGHT = 72;
 const GATEWAY_SIZE = 88;
 const X_GAP = 460;
 const Y_GAP = 300;
@@ -113,7 +114,7 @@ export function nodeSize(blockOrKind: WorkflowBlock | string) {
     return { width: GATEWAY_SIZE, height: GATEWAY_SIZE };
   }
   if (isEvent(kind)) {
-    return { width: EVENT_SIZE, height: EVENT_SIZE };
+    return { width: EVENT_WIDTH, height: EVENT_HEIGHT };
   }
   return {
     width: CARD_WIDTH,

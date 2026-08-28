@@ -747,6 +747,29 @@ func TestApplyOperatorActionCancelAndRestart(t *testing.T) {
 	if restarted.Status != workflow.RequestStatusActive || restarted.Incident != nil {
 		t.Fatalf("expected restarted active request, got %+v", restarted)
 	}
+	if restarted.ActiveExecutions[0].Attempts != 0 || restarted.Blocks["charge"].LastError != "" {
+		t.Fatalf("restart did not reset service attempt state: %+v", restarted)
+	}
+	if err := service.AdvanceAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	restartedJob := activateJob(t, service, "charge")
+	if restartedJob.Attempt != 1 {
+		t.Fatalf("restart did not create a fresh lease cycle: old=%+v new=%+v", job, restartedJob)
+	}
+	if _, err := service.CompleteJob(ctx, restartedJob.IdempotencyKey, workflow.CompleteJobInput{LeaseToken: restartedJob.LeaseToken, Output: map[string]any{"ok": true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.AdvanceAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := service.GetRequest(ctx, request.RequestID)
+	if err != nil || completed.Status != workflow.RequestStatusCompleted {
+		t.Fatalf("restarted request did not complete: request=%+v err=%v", completed, err)
+	}
 }
 
 func TestCreateWorkflowRequestUsesExactWorkflowName(t *testing.T) {

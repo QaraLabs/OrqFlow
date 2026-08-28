@@ -394,6 +394,20 @@ func (r *benchmarkRepo) RetryServiceJob(_ context.Context, jobID string, availab
 	return nil
 }
 
+func (r *benchmarkRepo) ResetServiceJob(_ context.Context, jobID string, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.serviceCalls[jobID]
+	if !ok {
+		return nil
+	}
+	job.Status, job.Response, job.Error = ServiceCallStatusAvailable, map[string]any{}, ""
+	job.WorkerID, job.LeaseToken, job.LeaseExpiresAt, job.Attempt = "", "", nil, 0
+	job.AvailableAt, job.UpdatedAt = now, now
+	r.serviceCalls[jobID] = job
+	return nil
+}
+
 func (r *benchmarkRepo) ListServiceJobs(context.Context, int) ([]ServiceCallResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

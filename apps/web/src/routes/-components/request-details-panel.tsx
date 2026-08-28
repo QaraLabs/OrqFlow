@@ -412,7 +412,7 @@ function TokenList(props: { tokens: FlowToken[] }) {
     <div className="grid gap-2">
       {props.tokens.map((token) => (
         <div
-          key={token.requestId}
+          key={`${token.requestId}:${token.executionId ?? token.tone}`}
           className="flex items-center justify-between gap-3 rounded-lg bg-muted/25 p-3"
         >
           <div className="min-w-0">

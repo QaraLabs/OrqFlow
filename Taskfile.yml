@@ -14,9 +14,10 @@ tasks:
       - pnpm install
 
   generate:
-    desc: Generate SQLC output
+    desc: Generate committed code
     cmds:
       - sqlc generate
+      - go run ./cmd/orqc generate examples/worker/workflow.orq examples/worker/gen
 
   build:
     desc: Build Go binaries and the web app
@@ -48,6 +49,12 @@ tasks:
     internal: true
     cmds:
       - pnpm --filter @orqflow/web build
+
+  build:example-worker:
+    internal: true
+    cmds:
+      - mkdir -p bin
+      - go build -o bin/orqflow-example-worker ./examples/worker
 
   check:
     desc: Run tests and lint
@@ -82,11 +89,16 @@ tasks:
     desc: Run the bundled examples
     cmds:
       - task: build:orqflow
+      - task: build:example-worker
       - |
         exec bash -c '
           bin/orqflow serve &
           runtime_pid=$!
-          cleanup() { kill "$runtime_pid" 2>/dev/null || true; }
+          worker_pid=
+          cleanup() {
+            [ -z "$worker_pid" ] || kill "$worker_pid" 2>/dev/null || true
+            kill "$runtime_pid" 2>/dev/null || true
+          }
           trap cleanup EXIT
           trap "exit 0" INT TERM
           echo "Waiting for backend: http://127.0.0.1:17400"
@@ -95,6 +107,8 @@ tasks:
             sleep 1
           done
           bin/orqflow deploy examples/quickstart/workflow.orq examples/approval/workflow.orq examples/worker/workflow.orq --local
+          bin/orqflow-example-worker &
+          worker_pid=$!
           echo "Frontend: http://127.0.0.1:5173"
           pnpm --filter @orqflow/web dev
         '

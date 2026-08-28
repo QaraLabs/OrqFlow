@@ -56,7 +56,7 @@ SELECT workflow_commit_hash,
        MAX(updated_at)::timestamptz AS latest_request_at,
        COUNT(*) FILTER (WHERE NOT (status = ANY(sqlc.arg(terminal_statuses)::text[])))::integer AS active_requests,
        COUNT(*) FILTER (WHERE status = ANY(sqlc.arg(terminal_statuses)::text[]))::integer AS completed_requests,
-       COUNT(*) FILTER (WHERE status = sqlc.arg(incident_status) OR incident IS NOT NULL)::integer AS incident_requests,
+       COUNT(*) FILTER (WHERE status = sqlc.arg(incident_status) OR (incident IS NOT NULL AND incident <> 'null'::jsonb))::integer AS incident_requests,
        COUNT(*)::integer AS total_requests
 FROM requests
 GROUP BY workflow_commit_hash
@@ -85,7 +85,7 @@ WHERE (sqlc.arg(workflow_id)::text = '' OR workflow_name = sqlc.arg(workflow_id)
   AND (
     sqlc.arg(tab)::text NOT IN (sqlc.arg(active_tab)::text, sqlc.arg(incidents_tab)::text, sqlc.arg(history_tab)::text)
     OR (sqlc.arg(tab)::text = sqlc.arg(active_tab)::text AND NOT (requests.status = ANY(sqlc.arg(terminal_statuses)::text[])))
-    OR (sqlc.arg(tab)::text = sqlc.arg(incidents_tab)::text AND (requests.status = sqlc.arg(incident_status) OR incident IS NOT NULL))
+    OR (sqlc.arg(tab)::text = sqlc.arg(incidents_tab)::text AND (requests.status = sqlc.arg(incident_status) OR (incident IS NOT NULL AND incident <> 'null'::jsonb)))
     OR (sqlc.arg(tab)::text = sqlc.arg(history_tab)::text AND requests.status = ANY(sqlc.arg(terminal_statuses)::text[]))
   )
   AND (
@@ -122,7 +122,7 @@ WHERE (sqlc.arg(workflow_id)::text = '' OR workflow_name = sqlc.arg(workflow_id)
   AND (
     sqlc.arg(tab)::text NOT IN (sqlc.arg(active_tab)::text, sqlc.arg(incidents_tab)::text, sqlc.arg(history_tab)::text)
     OR (sqlc.arg(tab)::text = sqlc.arg(active_tab)::text AND NOT (requests.status = ANY(sqlc.arg(terminal_statuses)::text[])))
-    OR (sqlc.arg(tab)::text = sqlc.arg(incidents_tab)::text AND (requests.status = sqlc.arg(incident_status) OR incident IS NOT NULL))
+    OR (sqlc.arg(tab)::text = sqlc.arg(incidents_tab)::text AND (requests.status = sqlc.arg(incident_status) OR (incident IS NOT NULL AND incident <> 'null'::jsonb)))
     OR (sqlc.arg(tab)::text = sqlc.arg(history_tab)::text AND requests.status = ANY(sqlc.arg(terminal_statuses)::text[]))
   )
   AND (

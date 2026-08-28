@@ -39,6 +39,8 @@ export type ServiceJob = {
 export type Execution = {
   executionId: string;
   parentExecutionId?: string;
+  scopeId?: string;
+  scopeInterruptId?: string;
   blockId: string;
   status: ExecutionStatus;
   waitingTopic?: string;

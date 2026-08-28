@@ -451,6 +451,10 @@ func (s *Store) RetryServiceJob(ctx context.Context, jobID string, availableAt, 
 	return s.queries.RetryServiceJob(ctx, dbgen.RetryServiceJobParams{IdempotencyKey: jobID, AvailableAt: pgtype.Timestamptz{Time: availableAt, Valid: true}, Now: pgtype.Timestamptz{Time: now, Valid: true}, AvailableStatus: string(workflow.ServiceCallStatusAvailable), FailedStatus: string(workflow.ServiceCallStatusFailed)})
 }
 
+func (s *Store) ResetServiceJob(ctx context.Context, jobID string, now time.Time) error {
+	return s.queries.ResetServiceJob(ctx, dbgen.ResetServiceJobParams{IdempotencyKey: jobID, Now: pgtype.Timestamptz{Time: now, Valid: true}, AvailableStatus: string(workflow.ServiceCallStatusAvailable)})
+}
+
 func (s *Store) ListServiceJobs(ctx context.Context, limit int) ([]workflow.ServiceCallResult, error) {
 	if limit < 1 {
 		limit = 100

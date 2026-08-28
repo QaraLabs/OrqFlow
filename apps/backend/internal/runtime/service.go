@@ -497,12 +497,23 @@ func (s *Service) ApplyOperatorAction(ctx context.Context, requestID string, act
 		if request.Status != RequestStatusIncidentRestartable || request.Incident == nil {
 			return Request{}, ErrInvalidOperator
 		}
+		incident := *request.Incident
 		for idx := range request.ActiveExecutions {
-			if request.ActiveExecutions[idx].ExecutionID == request.Incident.ExecutionID {
+			if request.ActiveExecutions[idx].ExecutionID == incident.ExecutionID {
 				request.ActiveExecutions[idx].Status = ExecutionStatusActive
-				request.ActiveExecutions[idx].BlockID = request.Incident.BlockID
+				request.ActiveExecutions[idx].BlockID = incident.BlockID
+				request.ActiveExecutions[idx].Attempts = 0
+				request.ActiveExecutions[idx].WakeUpAt = nil
 				request.ActiveExecutions[idx].UpdatedAt = now
 			}
+		}
+		block := request.Blocks[incident.BlockID]
+		block.Status = BlockRuntimeStatusActive
+		block.WakeUpAt = nil
+		block.LastError = ""
+		request.Blocks[incident.BlockID] = block
+		if err := s.repo.ResetServiceJob(ctx, serviceCallID(requestID, incident.ExecutionID, incident.BlockID), now); err != nil {
+			return Request{}, err
 		}
 		request.Status = RequestStatusActive
 		request.Incident = nil

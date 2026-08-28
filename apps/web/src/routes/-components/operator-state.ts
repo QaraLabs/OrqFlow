@@ -29,6 +29,7 @@ export function buildFlowTokens(requests: Request[]) {
     if (request.incident) {
       tokens.push({
         requestId: request.requestId,
+        executionId: request.incident.executionId,
         blockId: request.incident.blockId,
         status: request.status,
         tone: "incident",
@@ -36,11 +37,13 @@ export function buildFlowTokens(requests: Request[]) {
       });
     }
 
-    for (const activeExecution of request.activeExecutions.filter((execution) =>
-      isLiveExecutionStatus(execution.status),
+    for (const activeExecution of request.activeExecutions.filter(
+      (execution) =>
+        !execution.scopeInterruptId && isLiveExecutionStatus(execution.status),
     )) {
       tokens.push({
         requestId: request.requestId,
+        executionId: activeExecution.executionId,
         blockId: activeExecution.blockId,
         status: activeExecution.status,
         tone: "active",
@@ -183,10 +186,12 @@ export function currentStep(request: Request) {
   if (request.incident) {
     return request.incident.blockId;
   }
-  if (request.activeExecutions.length > 0) {
-    return request.activeExecutions
-      .map((execution) => execution.blockId)
-      .join(", ");
+  const currentExecutions = request.activeExecutions.filter(
+    (execution) =>
+      !execution.scopeInterruptId && isLiveExecutionStatus(execution.status),
+  );
+  if (currentExecutions.length > 0) {
+    return currentExecutions.map((execution) => execution.blockId).join(", ");
   }
   const activeBlock = Object.values(request.blocks).find((block) =>
     isLiveBlockStatus(block.status),

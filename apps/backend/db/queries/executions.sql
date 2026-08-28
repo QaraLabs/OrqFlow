@@ -345,6 +345,19 @@ SET status = sqlc.arg(available_status),
 WHERE idempotency_key = sqlc.arg(idempotency_key)
   AND status = sqlc.arg(failed_status);
 
+-- name: ResetServiceJob :exec
+UPDATE service_call_results
+SET status = sqlc.arg(available_status),
+    response = '{}'::jsonb,
+    error = NULL,
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    attempt = 0,
+    available_at = sqlc.arg(now),
+    updated_at = sqlc.arg(now)
+WHERE idempotency_key = sqlc.arg(idempotency_key);
+
 -- name: ListServiceJobs :many
 SELECT *
 FROM service_call_results

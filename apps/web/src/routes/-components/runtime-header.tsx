@@ -67,7 +67,7 @@ export function RuntimeHeader(props: {
 
       <div className="flex min-w-[15rem] flex-1 items-center gap-2 md:max-w-md">
         <Select
-          value={props.selectedWorkflowId || undefined}
+          value={props.selectedWorkflowId}
           onValueChange={props.onChangeWorkflowId}
         >
           <SelectTrigger

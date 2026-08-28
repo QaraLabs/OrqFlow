@@ -48,7 +48,7 @@ import { layoutBlocks, routeEdges } from "./flow-layout";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 1.7;
-const FIT_VIEW_MIN_ZOOM = 0.88;
+const FLOW_START_ZOOM = 0.88;
 const ZOOM_PERCENT = 100;
 const ACTIVE_EDGE_OPACITY = 1;
 const INACTIVE_EDGE_OPACITY = 0.82;
@@ -67,6 +67,7 @@ const HANDLE_SIZE = 12;
 
 export type FlowToken = {
   requestId: string;
+  executionId?: string;
   blockId: string;
   status: ExecutionStatus | BlockStatus | RequestStatus;
   tone: "active" | "incident";
@@ -285,7 +286,7 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
       firstNode.x + firstNode.width / 2,
       firstNode.y + firstNode.height / 2,
       {
-        zoom: FIT_VIEW_MIN_ZOOM,
+        zoom: FLOW_START_ZOOM,
         duration: FIT_VIEW_DURATION_MS,
       },
     );
@@ -306,7 +307,6 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
     }
     void instance.fitView({
       padding: FIT_VIEW_PADDING,
-      minZoom: FIT_VIEW_MIN_ZOOM,
       duration: FIT_VIEW_DURATION_MS,
     });
   }, [baseCanvasNodes.length, blockStructureKey, instance]);
@@ -765,6 +765,7 @@ function BlockContent(props: {
 }) {
   if (isCompactBlockKind(props.block.kind)) {
     const waitingToken = props.tokens.find((token) => token.wakeUpAt);
+    const marker = blockMarker(props.block.kind);
     return (
       <div
         className={cn(
@@ -772,10 +773,12 @@ function BlockContent(props: {
           isGatewayBlockKind(props.block.kind) && "-rotate-45",
         )}
       >
-        <div className="text-2xl leading-none font-semibold text-card-foreground">
-          {blockMarker(props.block.kind)}
-        </div>
-        <div className="max-w-24 truncate text-[11px] font-semibold text-card-foreground">
+        {marker ? (
+          <div className="text-2xl leading-none font-semibold text-card-foreground">
+            {marker}
+          </div>
+        ) : null}
+        <div className="max-w-24 text-[11px] leading-tight font-semibold text-pretty break-words text-card-foreground">
           {props.block.title}
         </div>
         {props.block.kind === "timer" && props.block.duration ? (
@@ -798,7 +801,7 @@ function BlockContent(props: {
           <div className="text-[10px] font-semibold tracking-[0.24em] text-muted-foreground uppercase">
             {props.block.kind}
           </div>
-          <BaseNodeHeaderTitle className="mt-1 truncate text-base font-semibold text-pretty text-card-foreground">
+          <BaseNodeHeaderTitle className="mt-1 line-clamp-2 text-base font-semibold text-pretty break-words text-card-foreground">
             {props.block.title}
           </BaseNodeHeaderTitle>
         </div>

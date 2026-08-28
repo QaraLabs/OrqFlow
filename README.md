@@ -17,6 +17,13 @@ Each workflow has its own active immutable snapshot. Running requests stay
 pinned to the snapshot selected at creation, so redeploying a workflow affects
 only its new requests.
 
+## Documentation
+
+See the [complete guide](docs/guide.md) for the contract language, control-flow
+steps, CLI, deployment model, request and worker APIs, operator UI,
+configuration, scaling, and runtime guarantees. Runnable contracts are under
+[`examples/`](examples/README.md).
+
 ## Local development
 
 ```sh

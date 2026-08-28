@@ -827,6 +827,31 @@ func (q *Queries) ReleaseServiceJob(ctx context.Context, arg ReleaseServiceJobPa
 	return i, err
 }
 
+const resetServiceJob = `-- name: ResetServiceJob :exec
+UPDATE service_call_results
+SET status = $1,
+    response = '{}'::jsonb,
+    error = NULL,
+    worker_id = NULL,
+    lease_token = NULL,
+    lease_expires_at = NULL,
+    attempt = 0,
+    available_at = $2,
+    updated_at = $2
+WHERE idempotency_key = $3
+`
+
+type ResetServiceJobParams struct {
+	AvailableStatus string             `json:"available_status"`
+	Now             pgtype.Timestamptz `json:"now"`
+	IdempotencyKey  string             `json:"idempotency_key"`
+}
+
+func (q *Queries) ResetServiceJob(ctx context.Context, arg ResetServiceJobParams) error {
+	_, err := q.db.Exec(ctx, resetServiceJob, arg.AvailableStatus, arg.Now, arg.IdempotencyKey)
+	return err
+}
+
 const retryServiceJob = `-- name: RetryServiceJob :exec
 UPDATE service_call_results
 SET status = $1,

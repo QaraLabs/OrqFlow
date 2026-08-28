@@ -187,6 +187,12 @@ describe("flow layout", () => {
     ).toBeGreaterThan(nodeSize("service").height);
   });
 
+  it("gives compact nodes enough room for their labels", () => {
+    expect(nodeSize("start")).toEqual({ width: 128, height: 72 });
+    expect(nodeSize("finish")).toEqual({ width: 128, height: 72 });
+    expect(nodeSize("choose")).toEqual({ width: 88, height: 88 });
+  });
+
   it("keeps gateway handles on diamond corners", () => {
     const blocks: WorkflowBlock[] = [
       {
