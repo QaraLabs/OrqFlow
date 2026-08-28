@@ -107,8 +107,8 @@ func sha256Hex(content []byte) string {
 // ShortCommit returns the display hash used by API and CLI metadata.
 func ShortCommit(commit string) string {
 	for _, prefix := range []string{SourcePrefixLocal, SourcePrefixGraph} {
-		if strings.HasPrefix(commit, prefix) {
-			hash := strings.TrimPrefix(commit, prefix)
+		if after, ok := strings.CutPrefix(commit, prefix); ok {
+			hash := after
 			if len(hash) <= shortCommitLength {
 				return commit
 			}

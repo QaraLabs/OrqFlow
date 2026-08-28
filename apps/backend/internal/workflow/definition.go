@@ -75,7 +75,7 @@ type BlockSpec struct {
 	Description  string            `json:"description,omitempty"`
 	Outgoing     []FlowEdgeSpec    `json:"outgoing,omitempty"`
 	Topic        string            `json:"topic,omitempty"`
-	Input        EntrySpec         `json:"input,omitempty"`
+	Input        EntrySpec         `json:"input"`
 	Duration     string            `json:"duration,omitempty"`
 	Retry        *RetryPolicy      `json:"retry,omitempty"`
 	Errors       []CubeErrorSpec   `json:"errors,omitempty"`
@@ -1112,11 +1112,8 @@ func validateCycleComponent(blocks map[string]BlockSpec, component []string) []V
 	}
 	cyclic := len(component) > 1
 	if !cyclic {
-		for _, target := range graphTargets(blocks[component[0]]) {
-			if target == component[0] {
-				cyclic = true
-				break
-			}
+		if slices.Contains(graphTargets(blocks[component[0]]), component[0]) {
+			cyclic = true
 		}
 	}
 	if !cyclic {

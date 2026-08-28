@@ -266,7 +266,7 @@ func (step advanceStep) fanOutGateway(idx int, execution ExecutionState, block B
 			StartedAt:         step.now,
 			UpdatedAt:         step.now,
 		})
-		step.request.Blocks[next.To] = BlockState{BlockID: next.To, Status: BlockRuntimeStatusActive, ExecutionID: childExecutionID, ActivatedAt: ptr(step.now)}
+		step.request.Blocks[next.To] = BlockState{BlockID: next.To, Status: BlockRuntimeStatusActive, ExecutionID: childExecutionID, ActivatedAt: new(step.now)}
 		edgeIDs = append(edgeIDs, next.ID)
 		targets = append(targets, next.To)
 		step.addActivatedEvent(childExecutionID, next.To, next.ID)
@@ -485,7 +485,7 @@ func (step advanceStep) handleUnsupportedBlock(idx int, execution ExecutionState
 func (step advanceStep) completeBlock(blockID string) BlockState {
 	current := step.request.Blocks[blockID]
 	current.Status = BlockRuntimeStatusCompleted
-	current.CompletedAt = ptr(step.now)
+	current.CompletedAt = new(step.now)
 	step.request.Blocks[blockID] = current
 	return current
 }

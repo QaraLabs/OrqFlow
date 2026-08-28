@@ -774,9 +774,3 @@ func TestCreateWorkflowRequestUsesExactWorkflowName(t *testing.T) {
 		}
 	}
 }
-
-func mustSnapshotWithSource(t *testing.T, version WorkflowSnapshot, source string) WorkflowSnapshot {
-	t.Helper()
-	version.SourceContract = source
-	return version
-}

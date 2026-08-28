@@ -81,7 +81,7 @@ func LoadDefinitionGitSource(ctx context.Context, source DeploymentSource) (Work
 	if err != nil {
 		return WorkflowDefinition{}, "", SourceMetadata{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	if err := gitRunContext(ctx, dir, "init"); err != nil {
 		return WorkflowDefinition{}, "", SourceMetadata{}, err

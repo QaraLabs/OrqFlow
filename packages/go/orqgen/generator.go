@@ -47,7 +47,7 @@ func generatedPackage(doc *orqcontract.Document) string {
 func generatedGoPackagePath(doc *orqcontract.Document) (string, error) {
 	goPackage := strings.TrimSpace(doc.Options["go_package"])
 	if goPackage == "" {
-		return "", fmt.Errorf("Go generation requires option go_package")
+		return "", fmt.Errorf("go generation requires option go_package")
 	}
 	if path, _, ok := strings.Cut(goPackage, ";"); ok {
 		goPackage = strings.TrimSpace(path)

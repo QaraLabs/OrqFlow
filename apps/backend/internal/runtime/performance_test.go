@@ -320,7 +320,8 @@ func (r *benchmarkRepo) ActivateServiceJobs(_ context.Context, workerID string, 
 	}
 	jobs := make([]ServiceCallResult, 0, limit)
 	for id, job := range r.serviceCalls {
-		if len(jobs) == limit || !wanted[job.Topic] || (job.Status != ServiceCallStatusAvailable && !(job.Status == workflow.ServiceCallStatusLeased && job.LeaseExpiresAt != nil && job.LeaseExpiresAt.Before(now))) {
+		claimable := job.Status == ServiceCallStatusAvailable || (job.Status == workflow.ServiceCallStatusLeased && job.LeaseExpiresAt != nil && job.LeaseExpiresAt.Before(now))
+		if len(jobs) == limit || !wanted[job.Topic] || !claimable {
 			continue
 		}
 		job.Status = workflow.ServiceCallStatusLeased

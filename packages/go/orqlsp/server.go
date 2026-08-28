@@ -745,20 +745,20 @@ func deprecatedDiagnostics(index documentIndex) []Diagnostic {
 }
 
 func deprecatedReasonFromLine(line string) string {
-	reasonStart := strings.Index(line, `reason=`)
-	if reasonStart < 0 {
+	_, after, ok := strings.Cut(line, `reason=`)
+	if !ok {
 		return ""
 	}
-	rest := strings.TrimSpace(line[reasonStart+len(`reason=`):])
+	rest := strings.TrimSpace(after)
 	if len(rest) < 2 || rest[0] != '"' {
 		return ""
 	}
 	rest = rest[1:]
-	end := strings.Index(rest, `"`)
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, `"`)
+	if !ok {
 		return ""
 	}
-	return rest[:end]
+	return before
 }
 
 func readMessage(in *bufio.Reader) ([]byte, error) {

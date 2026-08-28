@@ -191,11 +191,3 @@ func usesUUIDScalar(doc *orqcontract.Document) bool {
 	}
 	return false
 }
-
-func isStruct(doc *orqcontract.Document, name string) bool {
-	return slices.ContainsFunc(doc.Structs, func(st orqcontract.Struct) bool { return st.Name == name })
-}
-
-func isEnum(doc *orqcontract.Document, name string) bool {
-	return slices.ContainsFunc(doc.Enums, func(enum orqcontract.Enum) bool { return enum.Name == name })
-}

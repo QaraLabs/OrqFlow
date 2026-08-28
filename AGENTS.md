@@ -7,20 +7,18 @@
 - Generate local outputs before development on a fresh checkout: `task generate`.
 - Full build: `task build` builds `bin/orqflow`, `bin/orqc`, `bin/orqlsp`, and the web app.
 - Full verification: `task check` runs `task test` and `task lint`.
-- Lint suite: `task lint` runs sqlc vet, `go vet ./...`, web lint, and web type-check.
+- Lint suite: `task lint` runs sqlc vet, `go vet ./...`, golangci-lint, web lint, and web type-check.
 - Formatting: `task fmt` formats both Go and web files.
-- Test suite: `task test` regenerates SQLC, runs `go test ./...`, then `pnpm --filter @orqflow/web test`.
+- Test suite: `task test` runs `go test ./...`, then `pnpm --filter @orqflow/web test`.
 - Run all three bundled workflows in one runtime: `task example`.
 - Focused Go test: `go test ./packages/go/orqcontract -run TestName` or the relevant Go package path.
 - Focused web checks: `pnpm --filter @orqflow/web lint`, `pnpm --filter @orqflow/web type-check`, `pnpm --filter @orqflow/web test`.
-- Keep the public Taskfile surface short. E2e, coverage-report, and smoke recipes are intentionally not public `task --list` commands.
-- DB-backed e2e recipe: `task generate`, then `go test -tags=e2e ./apps/backend/internal/app ./apps/backend/internal/database`.
+- Keep the public Taskfile surface short. Coverage-report and smoke recipes are intentionally not public `task --list` commands.
 - Coverage report recipe: `task generate`, `mkdir -p .orqflow`, `go test ./... -coverprofile=.orqflow/coverage.out`, then `go tool cover -func=.orqflow/coverage.out`.
 
 ## Testing Expectations
 - Keep meaningful automated coverage at or above 70% for changed Go packages and web modules. If a package or module is below 70% before a change, do not reduce it further and add targeted coverage around the touched behavior.
 - Add or update tests with every behavioral change. Prefer focused unit tests for parser/compiler/runtime edge cases and integration tests for API, storage, migrations, and workflow execution paths.
-- Add e2e coverage for user-facing flows that cross process or UI boundaries, including operator console behavior, runtime startup, worker jobs, and CLI workflows.
 - Run the narrowest relevant test first while iterating, then run `task test` or `task check` before considering a non-trivial change complete.
 - Do not rely on generated code diffs alone as verification; pair generator changes with contract/parser/generator tests and run `task generate`.
 
@@ -34,7 +32,7 @@
 - OrqFlow is a developer-first workflow runtime: `.orq` source, LSP/compiler, generated Go worker bindings, Postgres backend, and operator web UI.
 - Service calls use durable pull jobs with expiring leases and fencing tokens. Multiple worker pods may subscribe to one topic; only the current lease token may complete, fail, extend, or release a job.
 - Prefer the Go/TypeScript standard libraries, Postgres primitives, and dependencies already present. Mature dependencies are welcome when they materially reduce code or operational risk; `swagger-ui-react` is the reference example.
-- Keep CLI flags, `.env` loading, collection helpers, and browser HTTP calls on the standard library/native platform; do not reintroduce Cobra, `lo`, `godotenv`, `caarlos0/env`, or `xior`.
+- Use Cobra for the `orqflow` and `orqc` command trees and flags. Keep `.env` loading, collection helpers, and browser HTTP calls on the standard library/native platform; do not reintroduce `lo`, `godotenv`, `caarlos0/env`, or `xior`.
 - Do not add a message broker, plugin abstraction, compatibility layer, or transport speculatively.
 - Never hard-code workflow, request, execution, or job status values in SQL queries. Bind values from constants in the workflow/service layer. Use ordinary indexes when a parameterized partial-index predicate is impossible.
 
@@ -50,7 +48,7 @@
 ## Generated And Local Files
 - Generated files are committed. If changing `.orq` parsing/validation/generation, SQL queries, or migrations, run `task generate` before build/test commands and include regenerated output.
 - Until the first public release, keep the database schema squashed into `apps/backend/db/migrations/001_init.sql`; do not add incremental migrations.
-- `task clean APPROVE=y` stops local processes, stops local Compose services, removes the local Postgres Docker volume, and removes local runtime/build artifacts, including `.env`, `.orqflow`, `bin`, and web `dist`.
+- `task clean APPROVE=y` stops the local Compose services, removes the local Postgres Docker volume, and removes local runtime/build artifacts, including `.env`, `.orqflow`, `bin`, and web `dist`. It does not remove orphaned Compose services.
 
 ## Runtime And Web Quirks
 - With the default `ORQFLOW_DATABASE_URL`, the runtime starts the local Compose Postgres service on `:5432`; set that URL to an existing Postgres to skip Compose. The API listens on `:17400`. An empty active-workflow registry is a healthy awaiting-workflow state; there is no default workflow or global runtime-status row.

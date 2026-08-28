@@ -144,8 +144,8 @@ func normalizeRemoteRepo(remote string) string {
 	remote = strings.TrimSuffix(remote, ".git")
 	remote = strings.TrimPrefix(remote, "https://")
 	remote = strings.TrimPrefix(remote, "http://")
-	if strings.HasPrefix(remote, "git@") {
-		remote = strings.TrimPrefix(remote, "git@")
+	if after, ok := strings.CutPrefix(remote, "git@"); ok {
+		remote = after
 		remote = strings.Replace(remote, ":", "/", 1)
 	}
 	return strings.Trim(remote, "/")

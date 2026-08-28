@@ -54,4 +54,3 @@ For this repository, pay special attention to:
 - Service task HTTP execution and reserved `_orqflow` metadata not leaking into user mutations.
 - Operator UI readability and runtime graph edge/text overlap.
 - Generated files being updated when parser/generator/schema inputs change.
-- Fast tests staying DB-free and DB-backed e2e tests staying behind the documented tagged command.

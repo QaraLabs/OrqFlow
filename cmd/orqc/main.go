@@ -2,142 +2,139 @@
 package main
 
 import (
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 	"github.com/QaraLabs/OrqFlow/packages/go/orqgen"
+	"github.com/spf13/cobra"
 )
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
-	if len(args) == 0 {
-		printOrqcUsage(stdout)
-		return nil
-	}
-	switch args[0] {
-	case "help", "-h", "--help":
-		printOrqcUsage(stdout)
-		return nil
-	case "check":
-		return runCheck(args[1:], stdout, stderr)
-	case "generate":
-		return runGenerate(args[1:], stdout, stderr)
-	case "compatibility", "compat":
-		return runCompatibility(args[1:], stdout, stderr)
-	default:
-		return fmt.Errorf("unknown command %q\n\nRun 'orqc --help' for usage", args[0])
-	}
+	return executeOrqcCommand(newRootCommand(), args, stdout, stderr)
 }
 
-func printOrqcUsage(w io.Writer) {
-	fmt.Fprintln(w, `Compile Orq Contract files
+func newRootCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:           "orqc",
+		Short:         "Compile Orq Contract files",
+		Args:          cobra.NoArgs,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+	}
+	cmd.AddCommand(newCheckCommand(), newGenerateCommand(), newCompatibilityCommand())
+	return cmd
+}
 
-Usage:
-  orqc <command> [flags]
+func newCheckCommand() *cobra.Command {
+	var input string
+	cmd := &cobra.Command{
+		Use:   "check [workflow.orq]",
+		Short: "Validate an .orq contract",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			resolvedInput, err := resolveOrqcCheckInput(args, input, cmd.Flags().Changed("in"))
+			if err != nil {
+				return err
+			}
+			doc, _, err := orqcontract.ResolveFile(resolvedInput)
+			if err != nil {
+				return err
+			}
+			if err := orqcontract.Validate(doc); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "contract %s is valid\n", doc.Package)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&input, "in", "", "path to .orq contract")
+	return cmd
+}
 
-Commands:
-  check          Validate an .orq contract
-  generate       Generate Go contract code
-  compatibility  Check backward compatibility`)
+func newGenerateCommand() *cobra.Command {
+	var input, out string
+	cmd := &cobra.Command{
+		Use:   "generate [workflow.orq] [outdir]",
+		Short: "Generate Go contract code",
+		Args:  cobra.MaximumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			resolvedInput, resolvedOut, err := resolveOrqcGenerateInputs(args, input, out, cmd.Flags().Changed("in"), cmd.Flags().Changed("out"))
+			if err != nil {
+				return err
+			}
+			doc, _, err := orqcontract.ResolveFile(resolvedInput)
+			if err != nil {
+				return err
+			}
+			if err := orqgen.GenerateGo(doc, orqgen.Options{OutDir: resolvedOut}); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "generated Go contract code in %s\n", resolvedOut)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&input, "in", "", "path to .orq contract")
+	cmd.Flags().StringVar(&out, "out", "", "directory for generated Go packages")
+	return cmd
+}
+
+func newCompatibilityCommand() *cobra.Command {
+	var oldPath, newPath string
+	cmd := &cobra.Command{
+		Use:     "compatibility <old.orq> <new.orq>",
+		Aliases: []string{"compat"},
+		Short:   "Check backward compatibility",
+		Args:    cobra.MaximumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			resolvedOldPath, resolvedNewPath, err := resolveOrqcCompatibilityInputs(args, oldPath, newPath, cmd.Flags().Changed("old"), cmd.Flags().Changed("new"))
+			if err != nil {
+				return err
+			}
+			oldDoc, _, err := orqcontract.ResolveFile(resolvedOldPath)
+			if err != nil {
+				return fmt.Errorf("parse old contract: %w", err)
+			}
+			if err := orqcontract.Validate(oldDoc); err != nil {
+				return fmt.Errorf("validate old contract: %w", err)
+			}
+			newDoc, _, err := orqcontract.ResolveFile(resolvedNewPath)
+			if err != nil {
+				return fmt.Errorf("parse new contract: %w", err)
+			}
+			if err := orqcontract.Validate(newDoc); err != nil {
+				return fmt.Errorf("validate new contract: %w", err)
+			}
+			if err := orqcontract.CheckCompatibility(oldDoc, newDoc); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "contract %s is backward compatible with %s\n", resolvedNewPath, resolvedOldPath)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&oldPath, "old", "", "path to baseline .orq contract")
+	cmd.Flags().StringVar(&newPath, "new", "", "path to evolved .orq contract")
+	return cmd
 }
 
 func runCheck(args []string, stdout, stderr io.Writer) error {
-	flags := orqcFlagSet("check", "Usage: orqc check [workflow.orq] [--in workflow.orq]", stderr)
-	input := flags.String("in", "", "path to .orq contract")
-	help, err := parseOrqcFlags(flags, args)
-	if err != nil || help {
-		return err
-	}
-	if flags.NArg() > 1 {
-		return fmt.Errorf("check accepts at most one workflow path")
-	}
-	resolvedInput, err := resolveOrqcCheckInput(flags.Args(), *input, orqcFlagChanged(flags, "in"))
-	if err != nil {
-		return err
-	}
-	doc, _, err := orqcontract.ResolveFile(resolvedInput)
-	if err != nil {
-		return err
-	}
-	if err := orqcontract.Validate(doc); err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "contract %s is valid\n", doc.Package)
-	return nil
-}
-
-func runGenerate(args []string, stdout, stderr io.Writer) error {
-	flags := orqcFlagSet("generate", "Usage: orqc generate [workflow.orq] [outdir] [flags]", stderr)
-	input := flags.String("in", "", "path to .orq contract")
-	out := flags.String("out", "", "directory for generated Go packages")
-	help, err := parseOrqcFlags(flags, args)
-	if err != nil || help {
-		return err
-	}
-	if flags.NArg() > 2 {
-		return fmt.Errorf("generate accepts at most a workflow path and output directory")
-	}
-	resolvedInput, resolvedOut, err := resolveOrqcGenerateInputs(flags.Args(), *input, *out, orqcFlagChanged(flags, "in"), orqcFlagChanged(flags, "out"))
-	if err != nil {
-		return err
-	}
-	doc, _, err := orqcontract.ResolveFile(resolvedInput)
-	if err != nil {
-		return err
-	}
-	if err := orqgen.GenerateGo(doc, orqgen.Options{OutDir: resolvedOut}); err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "generated Go contract code in %s\n", resolvedOut)
-	return nil
+	return executeOrqcCommand(newCheckCommand(), args, stdout, stderr)
 }
 
 func runCompatibility(args []string, stdout, stderr io.Writer) error {
-	flags := orqcFlagSet("compatibility", "Usage: orqc compatibility <old.orq> <new.orq> [flags]", stderr)
-	oldPath := flags.String("old", "", "path to baseline .orq contract")
-	newPath := flags.String("new", "", "path to evolved .orq contract")
-	help, err := parseOrqcFlags(flags, args)
-	if err != nil || help {
-		return err
-	}
-	if flags.NArg() > 2 {
-		return fmt.Errorf("compatibility accepts at most two workflow paths")
-	}
-	resolvedOldPath, resolvedNewPath, err := resolveOrqcCompatibilityInputs(flags.Args(), *oldPath, *newPath, orqcFlagChanged(flags, "old"), orqcFlagChanged(flags, "new"))
-	if err != nil {
-		return err
-	}
-	oldDoc, _, err := orqcontract.ResolveFile(resolvedOldPath)
-	if err != nil {
-		return fmt.Errorf("parse old contract: %w", err)
-	}
-	if err := orqcontract.Validate(oldDoc); err != nil {
-		return fmt.Errorf("validate old contract: %w", err)
-	}
-	newDoc, _, err := orqcontract.ResolveFile(resolvedNewPath)
-	if err != nil {
-		return fmt.Errorf("parse new contract: %w", err)
-	}
-	if err := orqcontract.Validate(newDoc); err != nil {
-		return fmt.Errorf("validate new contract: %w", err)
-	}
-	if err := orqcontract.CheckCompatibility(oldDoc, newDoc); err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "contract %s is backward compatible with %s\n", resolvedNewPath, resolvedOldPath)
-	return nil
+	return executeOrqcCommand(newCompatibilityCommand(), args, stdout, stderr)
 }
 
 func resolveOrqcCheckInput(args []string, flagValue string, inputFlagChanged bool) (string, error) {
@@ -205,58 +202,12 @@ func resolveOrqcCompatibilityInputs(args []string, oldFlag, newFlag string, oldF
 	return oldPath, newPath, nil
 }
 
-func orqcFlagSet(name, usage string, stderr io.Writer) *flag.FlagSet {
-	flags := flag.NewFlagSet(name, flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.Usage = func() {
-		fmt.Fprintln(stderr, usage)
-		flags.PrintDefaults()
+func executeOrqcCommand(cmd *cobra.Command, args []string, stdout, stderr io.Writer) error {
+	if args == nil {
+		args = []string{}
 	}
-	return flags
-}
-
-func parseOrqcFlags(flags *flag.FlagSet, args []string) (bool, error) {
-	options := make([]string, 0, len(args))
-	positionals := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			positionals = append(positionals, args[i+1:]...)
-			break
-		}
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			positionals = append(positionals, arg)
-			continue
-		}
-		options = append(options, arg)
-		name := strings.TrimLeft(arg, "-")
-		if before, _, ok := strings.Cut(name, "="); ok {
-			name = before
-			continue
-		}
-		option := flags.Lookup(name)
-		if option == nil {
-			continue
-		}
-		if boolOption, ok := option.Value.(interface{ IsBoolFlag() bool }); ok && boolOption.IsBoolFlag() {
-			continue
-		}
-		if i+1 < len(args) {
-			i++
-			options = append(options, args[i])
-		}
-	}
-	err := flags.Parse(append(options, positionals...))
-	if errors.Is(err, flag.ErrHelp) {
-		return true, nil
-	}
-	return false, err
-}
-
-func orqcFlagChanged(flags *flag.FlagSet, name string) bool {
-	changed := false
-	flags.Visit(func(option *flag.Flag) {
-		changed = changed || option.Name == name
-	})
-	return changed
+	cmd.SetArgs(args)
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
+	return cmd.Execute()
 }

@@ -38,10 +38,7 @@ type RequestsPage struct {
 
 func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
 	page := Positive(input.Page, DefaultPage)
-	pageSize := Positive(input.PageSize, DefaultPageSize)
-	if pageSize > MaxPageSize {
-		pageSize = MaxPageSize
-	}
+	pageSize := min(Positive(input.PageSize, DefaultPageSize), MaxPageSize)
 
 	requestSearch := strings.TrimSpace(strings.ToLower(input.RequestSearch))
 	executionSearch := strings.TrimSpace(strings.ToLower(input.ExecutionSearch))
@@ -55,14 +52,8 @@ func SearchRequests(items []workflow.Request, input SearchInput) RequestsPage {
 		return filtered[i].CreatedAt.After(filtered[j].CreatedAt)
 	})
 
-	start := (page - 1) * pageSize
-	if start > len(filtered) {
-		start = len(filtered)
-	}
-	end := start + pageSize
-	if end > len(filtered) {
-		end = len(filtered)
-	}
+	start := min((page-1)*pageSize, len(filtered))
+	end := min(start+pageSize, len(filtered))
 	return RequestsPage{Items: filtered[start:end], Total: len(filtered), Page: page, PageSize: pageSize}
 }
 

@@ -1,4 +1,4 @@
-version: '3'
+version: "3"
 
 silent: true
 
@@ -21,11 +21,32 @@ tasks:
   build:
     desc: Build Go binaries and the web app
     cmds:
-      - task: generate
+      - task: build:orqflow
+      - task: build:orqc
+      - task: build:orqlsp
+      - task: build:web
+
+  build:orqflow:
+    internal: true
+    cmds:
       - mkdir -p bin
       - go build -o bin/orqflow ./cmd/orqflow
+
+  build:orqc:
+    internal: true
+    cmds:
+      - mkdir -p bin
       - go build -o bin/orqc ./cmd/orqc
+
+  build:orqlsp:
+    internal: true
+    cmds:
+      - mkdir -p bin
       - go build -o bin/orqlsp ./cmd/orqlsp
+
+  build:web:
+    internal: true
+    cmds:
       - pnpm --filter @orqflow/web build
 
   check:
@@ -37,16 +58,15 @@ tasks:
   test:
     desc: Run Go and web tests
     cmds:
-      - task: generate
       - go test ./...
       - pnpm --filter @orqflow/web test
 
   lint:
     desc: Run Go and web linters
     cmds:
-      - task: generate
       - sqlc vet
       - go vet ./...
+      - golangci-lint run
       - pnpm --filter @orqflow/web lint
       - pnpm --filter @orqflow/web type-check
 
@@ -55,40 +75,28 @@ tasks:
     cmds:
       - gofumpt -w .
       - gci write .
+      - gofmt -w .
       - pnpm --filter @orqflow/web format
 
   example:
     desc: Run the bundled examples
     cmds:
-      - task: generate
-      - mkdir -p bin
-      - go build -o bin/orqflow ./cmd/orqflow
+      - task: build:orqflow
       - |
         exec bash -c '
           bin/orqflow serve &
           runtime_pid=$!
-          pnpm --filter @orqflow/web dev &
-          web_pid=$!
-          cleanup() {
-            kill "$runtime_pid" "$web_pid" 2>/dev/null || true
-            docker compose down --remove-orphans
-          }
+          cleanup() { kill "$runtime_pid" 2>/dev/null || true; }
           trap cleanup EXIT
           trap "exit 0" INT TERM
-          echo "Frontend: http://127.0.0.1:5173"
           echo "Waiting for backend: http://127.0.0.1:17400"
-          for attempt in {1..120}; do
-            if (exec 3<>/dev/tcp/127.0.0.1/17400) 2>/dev/null; then
-              bin/orqflow deploy examples/quickstart/workflow.orq examples/approval/workflow.orq examples/worker/workflow.orq --local
-              echo "Examples are ready"
-              wait -n "$runtime_pid" "$web_pid"
-              exit $?
-            fi
+          until (exec 3<>/dev/tcp/127.0.0.1/17400) 2>/dev/null; do
             kill -0 "$runtime_pid" 2>/dev/null || exit 1
-            kill -0 "$web_pid" 2>/dev/null || exit 1
-            [ "$attempt" -lt 120 ] || exit 1
             sleep 1
           done
+          bin/orqflow deploy examples/quickstart/workflow.orq examples/approval/workflow.orq examples/worker/workflow.orq --local
+          echo "Frontend: http://127.0.0.1:5173"
+          pnpm --filter @orqflow/web dev
         '
 
   clean:
@@ -101,6 +109,6 @@ tasks:
           echo 'Refusing to clean. Run: task clean APPROVE=y'
           exit 1
         fi
-      - docker compose down --remove-orphans --volumes || true
+      - docker compose down --volumes || true
       - rm -rf .orqflow bin apps/web/dist apps/web/tsconfig.tsbuildinfo apps/**/.turbo .turbo .vite
       - rm -f .env *.db *.db-shm *.db-wal *.coverprofile coverage.out

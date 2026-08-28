@@ -16,6 +16,7 @@ import (
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
+	"github.com/spf13/cobra"
 )
 
 type deployContext struct {
@@ -29,56 +30,65 @@ type deployContext struct {
 	CI           workflow.DeploymentCI
 }
 
+func newDeployCommand() *cobra.Command {
+	var url, token, remoteName, sourceRemote string
+	var local bool
+	cmd := &cobra.Command{
+		Use:   "deploy <workflow.orq>...",
+		Short: "Deploy one or more committed .orq workflows",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			deployCfg, err := loadDeployContext(url, token, remoteName, sourceRemote, local)
+			if err != nil {
+				return err
+			}
+			workflowPaths := make(map[string]string, len(args))
+			for _, path := range args {
+				workflowID, err := prevalidateDeploymentFile(path)
+				if err != nil {
+					return err
+				}
+				if previous := workflowPaths[workflowID]; previous != "" {
+					return fmt.Errorf("duplicate workflow ID %q in %s and %s", workflowID, previous, path)
+				}
+				workflowPaths[workflowID] = path
+			}
+			requests := make([]workflow.CreateDeploymentInput, 0, len(args))
+			for _, path := range args {
+				var request workflow.CreateDeploymentInput
+				if deployCfg.Local {
+					request, err = deploymentRequestFromLocal(ctx, []string{path}, deployCfg.Actor)
+				} else {
+					request, err = deploymentRequestFromGit(ctx, []string{path}, deployCfg)
+				}
+				if err != nil {
+					return err
+				}
+				requests = append(requests, request)
+			}
+			for _, request := range requests {
+				deployment, err := postDeployment(ctx, deployCfg.BaseURL, deployCfg.Token, request)
+				if err != nil {
+					return err
+				}
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Deployed %s as %s\n", deploymentSourceLabel(request.Source), deployment.Snapshot.ShortCommitHash); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&url, "url", "", "OrqFlow API URL (default ORQFLOW_URL, ORQFLOW_API, or http://127.0.0.1:17400)")
+	cmd.Flags().StringVar(&token, "token", "", "deployment bearer token (default ORQFLOW_TOKEN, ORQFLOW_CONTROL_TOKEN, or ORQFLOW_DEPLOY_TOKEN)")
+	cmd.Flags().StringVar(&remoteName, "remote", "origin", "git remote name")
+	cmd.Flags().StringVar(&sourceRemote, "source", "", "override git remote URL sent to the OrqFlow server")
+	cmd.Flags().BoolVar(&local, "local", false, "deploy current local workflow file content without requiring a clean git commit")
+	return cmd
+}
+
 func runDeploy(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	flags := newFlagSet("deploy", "Usage: orqflow deploy <workflow.orq>... [flags]", stderr)
-	url := flags.String("url", "", "OrqFlow API URL (default ORQFLOW_URL, ORQFLOW_API, or http://127.0.0.1:17400)")
-	token := flags.String("token", "", "deployment bearer token (default ORQFLOW_TOKEN, ORQFLOW_CONTROL_TOKEN, or ORQFLOW_DEPLOY_TOKEN)")
-	remoteName := flags.String("remote", "origin", "git remote name")
-	sourceRemote := flags.String("source", "", "override git remote URL sent to the OrqFlow server")
-	local := flags.Bool("local", false, "deploy current local workflow file content without requiring a clean git commit")
-	help, err := parseFlags(flags, args)
-	if err != nil || help {
-		return err
-	}
-	if flags.NArg() == 0 {
-		return fmt.Errorf("deploy requires at least one workflow path")
-	}
-	deployCfg, err := loadDeployContext(*url, *token, *remoteName, *sourceRemote, *local)
-	if err != nil {
-		return err
-	}
-	workflowPaths := make(map[string]string, flags.NArg())
-	for _, path := range flags.Args() {
-		workflowID, err := prevalidateDeploymentFile(path)
-		if err != nil {
-			return err
-		}
-		if previous := workflowPaths[workflowID]; previous != "" {
-			return fmt.Errorf("duplicate workflow ID %q in %s and %s", workflowID, previous, path)
-		}
-		workflowPaths[workflowID] = path
-	}
-	requests := make([]workflow.CreateDeploymentInput, 0, flags.NArg())
-	for _, path := range flags.Args() {
-		var request workflow.CreateDeploymentInput
-		if deployCfg.Local {
-			request, err = deploymentRequestFromLocal(ctx, []string{path}, deployCfg.Actor)
-		} else {
-			request, err = deploymentRequestFromGit(ctx, []string{path}, deployCfg)
-		}
-		if err != nil {
-			return err
-		}
-		requests = append(requests, request)
-	}
-	for _, request := range requests {
-		deployment, err := postDeployment(ctx, deployCfg.BaseURL, deployCfg.Token, request)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "Deployed %s as %s\n", deploymentSourceLabel(request.Source), deployment.Snapshot.ShortCommitHash)
-	}
-	return nil
+	return executeCommand(newDeployCommand(), ctx, args, stdout, stderr)
 }
 
 func prevalidateDeploymentFile(path string) (string, error) {
@@ -283,7 +293,7 @@ func postDeployment(ctx context.Context, baseURL string, token string, input wor
 	if err != nil {
 		return workflow.WorkflowDeployment{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(resp.Body)
 		return workflow.WorkflowDeployment{}, fmt.Errorf("deploy failed with %s: %s", resp.Status, strings.TrimSpace(string(body)))
@@ -310,7 +320,7 @@ func gitOutputContext(ctx context.Context, dir string, args ...string) (string, 
 
 func splitLines(out string) []string {
 	lines := make([]string, 0)
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
 			lines = append(lines, line)

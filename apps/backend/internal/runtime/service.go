@@ -139,7 +139,7 @@ func (s *Service) createRequest(ctx context.Context, snapshot WorkflowSnapshot, 
 			BlockID:     start.ID,
 			Status:      BlockRuntimeStatusActive,
 			ExecutionID: executionID,
-			ActivatedAt: ptr(now),
+			ActivatedAt: new(now),
 		},
 	}
 	contextState := maps.Clone(payload)
@@ -349,7 +349,7 @@ func (s *Service) HandleReceive(ctx context.Context, requestID, executionID, top
 		request.ActiveExecutions[idx].UpdatedAt = now
 		blockState := request.Blocks[execution.BlockID]
 		blockState.Status = BlockRuntimeStatusCompleted
-		blockState.CompletedAt = ptr(now)
+		blockState.CompletedAt = new(now)
 		blockState.WaitingTopic = ""
 		request.Blocks[execution.BlockID] = blockState
 		var next FlowEdgeSpec
@@ -431,7 +431,7 @@ func (s *Service) CompleteTask(ctx context.Context, input TaskCompletionInput, c
 		}
 		current := request.Blocks[execution.BlockID]
 		current.Status = BlockRuntimeStatusCompleted
-		current.CompletedAt = ptr(now)
+		current.CompletedAt = new(now)
 		current.TaskID = ""
 		current.TaskTopic = ""
 		request.Blocks[execution.BlockID] = current
@@ -667,10 +667,6 @@ func (s *Service) lock(requestID string) *sync.Mutex {
 	return s.locks[requestID]
 }
 
-func ptr[T any](value T) *T {
-	return &value
-}
-
 func filterActiveExecutions(items []ExecutionState) []ExecutionState {
 	filtered := make([]ExecutionState, 0, len(items))
 	for _, item := range items {
@@ -697,7 +693,7 @@ func activateExecution(request *Request, index int, blockID, executionID string,
 	request.ActiveExecutions[index].RaceEdgeID = ""
 	request.ActiveExecutions[index].Attempts = 0
 	request.ActiveExecutions[index].UpdatedAt = now
-	request.Blocks[blockID] = BlockState{BlockID: blockID, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: ptr(now)}
+	request.Blocks[blockID] = BlockState{BlockID: blockID, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: new(now)}
 }
 
 func cancelLiveBlockStates(blocks map[string]BlockState, now time.Time) {
@@ -706,7 +702,7 @@ func cancelLiveBlockStates(blocks map[string]BlockState, now time.Time) {
 			continue
 		}
 		block.Status = BlockRuntimeStatusCancelled
-		block.CompletedAt = ptr(now)
+		block.CompletedAt = new(now)
 		block.WakeUpAt = nil
 		block.WaitingTopic = ""
 		blocks[blockID] = block

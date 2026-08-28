@@ -25,6 +25,7 @@
             sqlc
             gofumpt
             gci
+            golangci-lint
           ];
           shellHook = ''
             export GOBIN="$PWD/bin"

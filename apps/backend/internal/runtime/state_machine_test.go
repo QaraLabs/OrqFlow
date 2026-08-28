@@ -49,7 +49,7 @@ func TestAdvanceAllHandlesNoActiveWorkflowAndListErrors(t *testing.T) {
 		t.Fatalf("no active workflow should be ignored, got %v", err)
 	}
 
-	repo = newRuntimeTestRepo(t, ptrValue(benchmarkDefinition()))
+	repo = newRuntimeTestRepo(t, new(benchmarkDefinition()))
 	service = NewService(repo)
 	repo.claimErr = errString("claim failed")
 	if err := service.AdvanceAll(ctx); !errors.Is(err, repo.claimErr) {
@@ -722,7 +722,7 @@ func runUntilGatewayRoutes(t *testing.T, ctx context.Context, definition Workflo
 
 func advanceRequestTimes(t *testing.T, service *Service, requestID string, times int) {
 	t.Helper()
-	for i := 0; i < times; i++ {
+	for range times {
 		if err := service.AdvanceRequest(context.Background(), requestID); err != nil {
 			t.Fatal(err)
 		}
@@ -775,8 +775,4 @@ flow DeployFlow {
   returns start.output;
 }
 `
-}
-
-func ptrValue[T any](value T) *T {
-	return &value
 }

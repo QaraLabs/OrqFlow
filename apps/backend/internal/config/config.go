@@ -117,15 +117,6 @@ func envDuration(name string, fallback time.Duration) (time.Duration, error) {
 	return parsed, nil
 }
 
-func envBool(name string, fallback bool) (bool, error) {
-	value := envString(name, strconv.FormatBool(fallback))
-	parsed, err := strconv.ParseBool(value)
-	if err != nil {
-		return false, fmt.Errorf("parse %s: %w", name, err)
-	}
-	return parsed, nil
-}
-
 func validateRuntimeConfig(cfg RuntimeConfig) error {
 	switch cfg.Role {
 	case "all", "api", "engine":

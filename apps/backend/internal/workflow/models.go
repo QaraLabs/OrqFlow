@@ -269,7 +269,7 @@ type DeploymentCI struct {
 type CreateDeploymentInput struct {
 	Activate bool             `json:"activate"`
 	Source   DeploymentSource `json:"source"`
-	CI       DeploymentCI     `json:"ci,omitempty"`
+	CI       DeploymentCI     `json:"ci"`
 	Actor    string           `json:"actor,omitempty"`
 }
 
@@ -278,7 +278,7 @@ type WorkflowDeployment struct {
 	Status       WorkflowDeploymentStatus `json:"status"`
 	SnapshotID   string                   `json:"snapshotId,omitempty"`
 	Source       DeploymentSource         `json:"source"`
-	CI           DeploymentCI             `json:"ci,omitempty"`
+	CI           DeploymentCI             `json:"ci"`
 	Actor        string                   `json:"actor,omitempty"`
 	Snapshot     WorkflowSnapshot         `json:"snapshot"`
 	CreatedAt    time.Time                `json:"createdAt"`

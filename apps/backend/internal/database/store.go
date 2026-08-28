@@ -100,10 +100,7 @@ func (s *Store) ListRequests(ctx context.Context, includeCompleted bool, limit i
 
 func (s *Store) SearchRequests(ctx context.Context, input operator.SearchInput) (operator.RequestsPage, error) {
 	page := operator.Positive(input.Page, operator.DefaultPage)
-	pageSize := operator.Positive(input.PageSize, operator.DefaultPageSize)
-	if pageSize > operator.MaxPageSize {
-		pageSize = operator.MaxPageSize
-	}
+	pageSize := min(operator.Positive(input.PageSize, operator.DefaultPageSize), operator.MaxPageSize)
 	params := dbgen.SearchRequestsParams{
 		WorkflowID:       strings.TrimSpace(input.WorkflowID),
 		Tab:              strings.TrimSpace(input.Tab),
@@ -985,21 +982,6 @@ func timestamptzPtr(value pgtype.Timestamptz) *time.Time {
 		return nil
 	}
 	return &value.Time
-}
-
-func anyTime(value any) time.Time {
-	if parsed, ok := value.(time.Time); ok {
-		return parsed
-	}
-	return time.Time{}
-}
-
-func anyTimePtr(value any) *time.Time {
-	parsed := anyTime(value)
-	if parsed.IsZero() {
-		return nil
-	}
-	return &parsed
 }
 
 func decodeSnapshot(row dbgen.WorkflowSnapshot) (workflow.WorkflowSnapshot, error) {

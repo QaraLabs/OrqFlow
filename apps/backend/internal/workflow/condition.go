@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -137,12 +138,7 @@ func (p *conditionParser) hasAny(tokens ...string) bool {
 	if p.pos >= len(p.tokens) {
 		return false
 	}
-	for _, token := range tokens {
-		if p.tokens[p.pos] == token {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tokens, p.tokens[p.pos])
 }
 
 func (p *conditionParser) next() string {

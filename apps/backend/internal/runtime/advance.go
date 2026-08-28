@@ -20,21 +20,15 @@ func (s *Service) AdvanceAllWithCount(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	limit := s.workerConcurrency
-	if limit < 1 {
-		limit = 1
-	}
+	limit := max(s.workerConcurrency, 1)
 	sem := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for _, execution := range executions {
-		execution := execution
 		sem <- struct{}{}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-sem }()
 			_ = s.AdvanceExecution(ctx, execution)
-		}()
+		})
 	}
 	wg.Wait()
 	return len(executions), nil

@@ -119,7 +119,7 @@ func (step advanceStep) interruptScope(scope workflow.ScopeSpec, interrupt workf
 			continue
 		}
 		block.Status = BlockRuntimeStatusCancelled
-		block.CompletedAt = ptr(step.now)
+		block.CompletedAt = new(step.now)
 		block.WakeUpAt = nil
 		block.WaitingTopic = ""
 		block.TaskID = ""
@@ -136,7 +136,7 @@ func (step advanceStep) interruptScope(scope workflow.ScopeSpec, interrupt workf
 		StartedAt:   step.now,
 		UpdatedAt:   step.now,
 	})
-	step.request.Blocks[interrupt.Target] = BlockState{BlockID: interrupt.Target, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: ptr(step.now)}
+	step.request.Blocks[interrupt.Target] = BlockState{BlockID: interrupt.Target, Status: BlockRuntimeStatusActive, ExecutionID: executionID, ActivatedAt: new(step.now)}
 	step.addEvent(watcher.ExecutionID, workflow.EventTypeScopeInterrupted, "scope interrupted", workflow.NewEventPayload(workflow.PayloadBlockID(scope.ID), workflow.PayloadTo(interrupt.Target)))
 	step.addActivatedEvent(executionID, interrupt.Target, "")
 }

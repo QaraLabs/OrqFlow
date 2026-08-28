@@ -35,8 +35,8 @@ func ParseBytes(raw []byte) (*Document, error) {
 			doc.Syntax = value
 			continue
 		}
-		if strings.HasPrefix(line, "package") {
-			doc.Package = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(line, "package")), ";")
+		if after, ok := strings.CutPrefix(line, "package"); ok {
+			doc.Package = strings.TrimSuffix(strings.TrimSpace(after), ";")
 			continue
 		}
 		if strings.HasPrefix(line, "option") {
@@ -706,8 +706,8 @@ func parseSetFlowStep(body []string, index int) (FlowStep, int, error) {
 	})
 	if err == nil && step.Next == "" && nextIndex < len(body) {
 		closeLine := strings.TrimSuffix(strings.TrimSpace(body[nextIndex]), ";")
-		if strings.HasPrefix(closeLine, "} -> ") {
-			route, routeErr := parseTarget(strings.TrimSpace(strings.TrimPrefix(closeLine, "} -> ")))
+		if after, ok := strings.CutPrefix(closeLine, "} -> "); ok {
+			route, routeErr := parseTarget(strings.TrimSpace(after))
 			if routeErr != nil {
 				return FlowStep{}, nextIndex, routeErr
 			}
@@ -852,8 +852,8 @@ func parseJoinFlowStep(body []string, index int) (FlowStep, int, error) {
 	})
 	if err == nil && step.Next == "" && nextIndex < len(body) {
 		closeLine := strings.TrimSuffix(strings.TrimSpace(body[nextIndex]), ";")
-		if strings.HasPrefix(closeLine, "} -> ") {
-			route, routeErr := parseTarget(strings.TrimSpace(strings.TrimPrefix(closeLine, "} -> ")))
+		if after, ok := strings.CutPrefix(closeLine, "} -> "); ok {
+			route, routeErr := parseTarget(strings.TrimSpace(after))
 			if routeErr != nil {
 				return FlowStep{}, nextIndex, routeErr
 			}
@@ -959,8 +959,8 @@ func traverseNestedBlock(body []string, index int, scope string, visit func(line
 }
 
 func parseRouteLine(line string) (FlowRoute, error) {
-	if strings.HasPrefix(line, "when ") {
-		raw := strings.TrimSpace(strings.TrimPrefix(line, "when "))
+	if after, ok := strings.CutPrefix(line, "when "); ok {
+		raw := strings.TrimSpace(after)
 		parts := strings.SplitN(raw, " -> ", 2)
 		if len(parts) != 2 {
 			return FlowRoute{}, fmt.Errorf("route %q must use 'when <condition> -> <target>'", line)
@@ -972,8 +972,8 @@ func parseRouteLine(line string) (FlowRoute, error) {
 		route.Condition = strings.TrimSpace(parts[0])
 		return route, nil
 	}
-	if strings.HasPrefix(line, "default -> ") {
-		route, err := parseTarget(strings.TrimSpace(strings.TrimPrefix(line, "default -> ")))
+	if after, ok := strings.CutPrefix(line, "default -> "); ok {
+		route, err := parseTarget(strings.TrimSpace(after))
 		if err != nil {
 			return FlowRoute{}, err
 		}
@@ -987,8 +987,8 @@ func parseRouteLine(line string) (FlowRoute, error) {
 }
 
 func parseRepeatRouteLine(line string) (FlowRoute, error) {
-	if strings.HasPrefix(line, "again when ") {
-		raw := strings.TrimSpace(strings.TrimPrefix(line, "again when "))
+	if after, ok := strings.CutPrefix(line, "again when "); ok {
+		raw := strings.TrimSpace(after)
 		parts := strings.SplitN(raw, " -> ", 2)
 		if len(parts) != 2 {
 			return FlowRoute{}, fmt.Errorf("repeat route %q must use 'again when <condition> after <duration> -> <target>'", line)
@@ -1006,8 +1006,8 @@ func parseRepeatRouteLine(line string) (FlowRoute, error) {
 		route.Delay = strings.TrimSpace(delay)
 		return route, nil
 	}
-	if strings.HasPrefix(line, "exit when ") {
-		raw := strings.TrimSpace(strings.TrimPrefix(line, "exit when "))
+	if after, ok := strings.CutPrefix(line, "exit when "); ok {
+		raw := strings.TrimSpace(after)
 		parts := strings.SplitN(raw, " -> ", 2)
 		if len(parts) != 2 {
 			return FlowRoute{}, fmt.Errorf("repeat exit route %q must use 'exit when <condition> -> <target>'", line)
@@ -1020,8 +1020,8 @@ func parseRepeatRouteLine(line string) (FlowRoute, error) {
 		route.Condition = strings.TrimSpace(parts[0])
 		return route, nil
 	}
-	if strings.HasPrefix(line, "exit default -> ") {
-		route, err := parseTarget(strings.TrimSpace(strings.TrimPrefix(line, "exit default -> ")))
+	if after, ok := strings.CutPrefix(line, "exit default -> "); ok {
+		route, err := parseTarget(strings.TrimSpace(after))
 		if err != nil {
 			return FlowRoute{}, err
 		}
@@ -1033,8 +1033,8 @@ func parseRepeatRouteLine(line string) (FlowRoute, error) {
 }
 
 func parseRaceRouteLine(line string) (FlowRoute, error) {
-	if strings.HasPrefix(line, "on wait ") {
-		raw := strings.TrimSpace(strings.TrimPrefix(line, "on wait "))
+	if after, ok := strings.CutPrefix(line, "on wait "); ok {
+		raw := strings.TrimSpace(after)
 		parts := strings.SplitN(raw, " -> ", 2)
 		if len(parts) != 2 {
 			return FlowRoute{}, fmt.Errorf("race wait route %q must use 'on wait <Receiver> -> <target>'", line)
@@ -1047,8 +1047,8 @@ func parseRaceRouteLine(line string) (FlowRoute, error) {
 		route.Source = strings.TrimSpace(parts[0])
 		return route, nil
 	}
-	if strings.HasPrefix(line, "on time ") {
-		raw := strings.TrimSpace(strings.TrimPrefix(line, "on time "))
+	if after, ok := strings.CutPrefix(line, "on time "); ok {
+		raw := strings.TrimSpace(after)
 		parts := strings.SplitN(raw, " -> ", 2)
 		if len(parts) != 2 {
 			return FlowRoute{}, fmt.Errorf("race time route %q must use 'on time <duration> -> <target>'", line)
@@ -1132,11 +1132,11 @@ func parseTypeRef(raw string) TypeRef {
 }
 
 func stripAttributes(line string) string {
-	idx := strings.Index(line, " @")
-	if idx == -1 {
+	before, _, ok := strings.Cut(line, " @")
+	if !ok {
 		return strings.TrimSpace(line)
 	}
-	return strings.TrimSpace(line[:idx])
+	return strings.TrimSpace(before)
 }
 
 func parseAttributes(line string) []string {

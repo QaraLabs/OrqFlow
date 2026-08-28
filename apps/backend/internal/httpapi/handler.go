@@ -482,10 +482,7 @@ func (h *Handler) createWorkflowRequest(w http.ResponseWriter, r *http.Request, 
 }
 
 func (h *Handler) listRequests(w http.ResponseWriter, r *http.Request) {
-	pageSize := operator.ParsePositiveInt(r.URL.Query().Get("pageSize"), operator.MaxPageSize)
-	if pageSize > operator.MaxPageSize {
-		pageSize = operator.MaxPageSize
-	}
+	pageSize := min(operator.ParsePositiveInt(r.URL.Query().Get("pageSize"), operator.MaxPageSize), operator.MaxPageSize)
 	items, err := h.service.ListRequests(r.Context(), true, pageSize)
 	if err != nil {
 		writeError(w, err)

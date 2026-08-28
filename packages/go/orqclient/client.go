@@ -321,7 +321,7 @@ func (w *Worker) requestWithHeaders(ctx context.Context, method, path string, in
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
 		return fmt.Errorf("orqclient: %s: %s", response.Status, strings.TrimSpace(string(body)))
