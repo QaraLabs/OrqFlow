@@ -27,7 +27,9 @@ type RuntimeConfig struct {
 }
 
 func LoadRuntime() (RuntimeConfig, error) {
-	_ = loadDotenv()
+	if err := loadDotenv(); err != nil {
+		return RuntimeConfig{}, err
+	}
 
 	root, err := os.Getwd()
 	if err != nil {

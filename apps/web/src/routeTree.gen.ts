@@ -10,12 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as SwaggerRouteImport } from './routes/swagger'
+import { Route as ModelerRouteImport } from './routes/modeler'
 import { Route as JobsRouteImport } from './routes/jobs'
 import { Route as IndexRouteImport } from './routes/index'
 
 const SwaggerRoute = SwaggerRouteImport.update({
   id: '/swagger',
   path: '/swagger',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ModelerRoute = ModelerRouteImport.update({
+  id: '/modeler',
+  path: '/modeler',
   getParentRoute: () => rootRouteImport,
 } as any)
 const JobsRoute = JobsRouteImport.update({
@@ -32,30 +38,34 @@ const IndexRoute = IndexRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/jobs': typeof JobsRoute
+  '/modeler': typeof ModelerRoute
   '/swagger': typeof SwaggerRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/jobs': typeof JobsRoute
+  '/modeler': typeof ModelerRoute
   '/swagger': typeof SwaggerRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/jobs': typeof JobsRoute
+  '/modeler': typeof ModelerRoute
   '/swagger': typeof SwaggerRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/jobs' | '/swagger'
+  fullPaths: '/' | '/jobs' | '/modeler' | '/swagger'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/jobs' | '/swagger'
-  id: '__root__' | '/' | '/jobs' | '/swagger'
+  to: '/' | '/jobs' | '/modeler' | '/swagger'
+  id: '__root__' | '/' | '/jobs' | '/modeler' | '/swagger'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   JobsRoute: typeof JobsRoute
+  ModelerRoute: typeof ModelerRoute
   SwaggerRoute: typeof SwaggerRoute
 }
 
@@ -66,6 +76,13 @@ declare module '@tanstack/react-router' {
       path: '/swagger'
       fullPath: '/swagger'
       preLoaderRoute: typeof SwaggerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/modeler': {
+      id: '/modeler'
+      path: '/modeler'
+      fullPath: '/modeler'
+      preLoaderRoute: typeof ModelerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/jobs': {
@@ -88,6 +105,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   JobsRoute: JobsRoute,
+  ModelerRoute: ModelerRoute,
   SwaggerRoute: SwaggerRoute,
 }
 export const routeTree = rootRouteImport

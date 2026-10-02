@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -71,7 +70,7 @@ func TestEvaluateConditionBranches(t *testing.T) {
 		{name: "json number", expr: `total > 40 && count <= 2`, want: true},
 		{name: "string inequality", expr: `customer.tier != "silver"`, want: true},
 		{name: "null equality", expr: `null == null`, want: true},
-		{name: "truthy path", expr: `customer.tier && !enabled`, want: true},
+		{name: "path comparison", expr: `customer.tier != null && !enabled`, want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,8 +91,5 @@ func TestEvaluateConditionBranches(t *testing.T) {
 				t.Fatalf("expected condition %q to fail", expr)
 			}
 		})
-	}
-	if tokens := tokenizeCondition(`name == "a b" && total >= 1`); strings.Join(tokens, "|") != `name|==|"a b"|&&|total|>=|1` {
-		t.Fatalf("unexpected tokens: %#v", tokens)
 	}
 }

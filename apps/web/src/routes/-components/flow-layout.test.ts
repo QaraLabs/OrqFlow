@@ -2,9 +2,140 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkflowBlock } from "./types";
 
-import { autoLayout, layoutBlocks, nodeSize, routeEdges } from "./flow-layout";
+import {
+  autoLayout,
+  layoutBlocks,
+  nodeSize,
+  routeEdges,
+  withScopeInterruptEdges,
+} from "./flow-layout";
 
 describe("flow layout", () => {
+  it("keeps BPMN boundary handlers attached to their declared activity", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "process",
+        title: "Process",
+        kind: "subprocess",
+        sourceKind: "subProcess",
+        childStart: "start",
+        outgoing: [{ id: "process-done", from: "process", to: "done" }],
+      },
+      {
+        id: "activity",
+        title: "Review",
+        kind: "service",
+        sourceKind: "serviceTask",
+        outgoing: [{ id: "activity-done", from: "activity", to: "done" }],
+      },
+      {
+        id: "descendant",
+        title: "Nested task",
+        kind: "task",
+        sourceKind: "task",
+      },
+      {
+        id: "boundary",
+        title: "Review timeout",
+        kind: "task",
+        sourceKind: "boundaryEvent",
+        outgoing: [{ id: "boundary-handler", from: "boundary", to: "handler" }],
+      },
+      {
+        id: "handler",
+        title: "Timeout path",
+        kind: "end",
+        sourceKind: "endEvent",
+      },
+      { id: "done", title: "Done", kind: "end", sourceKind: "endEvent" },
+    ];
+    const scopes = [
+      {
+        id: "review-scope",
+        activityId: "activity",
+        blocks: ["process", "activity", "descendant", "boundary"],
+        interrupts: [{ id: "boundary", target: "handler", duration: "PT5M" }],
+      },
+    ];
+
+    const result = withScopeInterruptEdges(blocks, scopes);
+
+    expect(result.find((block) => block.id === "activity")?.outgoing).toEqual(
+      blocks[1].outgoing,
+    );
+    expect(result.find((block) => block.id === "descendant")?.outgoing).toBe(
+      undefined,
+    );
+    expect(result.find((block) => block.id === "boundary")?.outgoing).toEqual(
+      blocks[3].outgoing,
+    );
+    expect(result).toEqual(blocks);
+  });
+
+  it("preserves synthetic scope interrupt edges for DSL scopes", () => {
+    const blocks: WorkflowBlock[] = [
+      { id: "first", title: "First", kind: "service" },
+      { id: "second", title: "Second", kind: "task" },
+      { id: "target", title: "Target", kind: "end" },
+    ];
+
+    const result = withScopeInterruptEdges(blocks, [
+      {
+        id: "dsl-scope",
+        blocks: ["first", "second"],
+        interrupts: [{ id: "timeout", target: "target", duration: "5m" }],
+      },
+    ]);
+
+    expect(result.find((block) => block.id === "first")?.outgoing).toEqual([
+      {
+        id: "scope:dsl-scope:first:timeout",
+        from: "first",
+        to: "target",
+        label: "after 5m",
+      },
+    ]);
+    expect(
+      result.find((block) => block.id === "second")?.outgoing,
+    ).toHaveLength(1);
+  });
+
+  it("preserves BPMN DI positions for XML source kinds without collision relayout", () => {
+    const blocks: WorkflowBlock[] = [
+      {
+        id: "diagram-task-a",
+        title: "First task",
+        kind: "task",
+        sourceKind: "serviceTask",
+        position: { x: 120, y: 80, width: 104, height: 82 },
+      },
+      {
+        id: "diagram-task-b",
+        title: "Second task",
+        kind: "task",
+        sourceKind: "exclusiveGateway",
+        position: { x: 160, y: 90, width: 96, height: 72 },
+      },
+    ];
+
+    expect(layoutBlocks(blocks)).toEqual([
+      { block: blocks[0], x: 120, y: 80, width: 104, height: 82 },
+      { block: blocks[1], x: 160, y: 90, width: 96, height: 72 },
+    ]);
+  });
+
+  it("uses source dimensions when sizing BPMN nodes", () => {
+    expect(
+      nodeSize({
+        id: "start",
+        title: "Start",
+        kind: "start",
+        sourceKind: "startEvent",
+        position: { x: 40, y: 260, width: 60, height: 60 },
+      }),
+    ).toEqual({ width: 60, height: 60 });
+  });
+
   it("terminates when workflow edges contain a cycle", () => {
     const blocks: WorkflowBlock[] = [
       {

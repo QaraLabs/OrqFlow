@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
+import { useWorkflowOverview, useWorkflowVersions } from "@/lib/api/operations";
 import {
   REQUEST_PAGE_SIZE,
   useJobsQuery,
@@ -13,12 +14,10 @@ import {
 
 import type { Request } from "./types";
 
+import { overviewTokens } from "./operations-state";
 import {
-  buildFlowTokens,
-  buildRequestCountsForWorkflowId,
   buildWorkflowOptions,
   filterRequestsByWorkflowId,
-  workflowForSelectedId,
 } from "./operator-state";
 
 const SELECTED_WORKFLOW_ID_STORAGE_KEY = "orqflow.operator.workflowId";
@@ -56,6 +55,7 @@ export function useOperatorRuntime(props: { detailRequestId: string }) {
   const [selectedWorkflowId, setSelectedWorkflowId] =
     useState<string>(readStoredWorkflowId);
   const [requestPage, setRequestPage] = useState(1);
+  const [selectedSnapshotId, setSelectedSnapshotId] = useState("");
   const requestFilterDeferred = useDeferredValue(requestFilter);
 
   const workflows = useWorkflowsQuery();
@@ -104,25 +104,42 @@ export function useOperatorRuntime(props: { detailRequestId: string }) {
     () => filterRequestsByWorkflowId(allRequests, effectiveWorkflowId),
     [allRequests, effectiveWorkflowId],
   );
-  const workflow = workflowForSelectedId({
-    workflows: activeWorkflows,
-    selectedWorkflowId: effectiveWorkflowId,
-  });
+  const activeSnapshot = activeWorkflows.find(
+    (snapshot) => snapshot.definition.name === effectiveWorkflowId,
+  );
+  const versions = useWorkflowVersions(effectiveWorkflowId);
+  const workflowSnapshot =
+    versions.data?.find(
+      (snapshot) => snapshot.snapshotId === selectedSnapshotId,
+    ) ?? activeSnapshot;
+  const workflow = workflowSnapshot?.definition;
+  const overview = useWorkflowOverview(
+    effectiveWorkflowId,
+    workflowSnapshot?.snapshotId ?? "",
+  );
   const detailRequest =
     requestDetails.data ??
     allRequests.find((request) => request.requestId === props.detailRequestId);
-  const tokens = useMemo(
-    () => buildFlowTokens(scopedRequests),
-    [scopedRequests],
-  );
-  const counts = useMemo(
-    () => buildRequestCountsForWorkflowId(allRequests, effectiveWorkflowId),
-    [allRequests, effectiveWorkflowId],
-  );
+  const tokens = useMemo(() => overviewTokens(overview.data), [overview.data]);
+  const counts = overview.data?.counts ?? {
+    active: 0,
+    incidents: 0,
+    history: 0,
+  };
   const visibleRequests = pagedRequests.data?.items ?? [];
   const syncErrorNotice = useMemo(
     () =>
       buildSyncErrorNotice([
+        {
+          label: "Activity",
+          error: overview.error,
+          errorUpdatedAt: overview.errorUpdatedAt,
+        },
+        {
+          label: "Versions",
+          error: versions.error,
+          errorUpdatedAt: versions.errorUpdatedAt,
+        },
         {
           label: "Workflows",
           error: workflows.error,
@@ -150,6 +167,10 @@ export function useOperatorRuntime(props: { detailRequestId: string }) {
         },
       ]),
     [
+      overview.error,
+      overview.errorUpdatedAt,
+      versions.error,
+      versions.errorUpdatedAt,
       pagedRequests.error,
       pagedRequests.errorUpdatedAt,
       props.detailRequestId,
@@ -169,6 +190,7 @@ export function useOperatorRuntime(props: { detailRequestId: string }) {
 
   function changeWorkflowId(workflowId: string) {
     setSelectedWorkflowId(workflowId);
+    setSelectedSnapshotId("");
     setRequestPage(1);
   }
 
@@ -211,11 +233,13 @@ export function useOperatorRuntime(props: { detailRequestId: string }) {
     request: Request,
     executionId: string,
     topic: string,
+    payload: Record<string, unknown>,
   ) {
-    receiveMessage.mutate({
+    return receiveMessage.mutateAsync({
       requestId: request.requestId,
       executionId,
       topic,
+      payload,
     });
   }
 
@@ -244,6 +268,11 @@ export function useOperatorRuntime(props: { detailRequestId: string }) {
     tokens,
     visibleRequests,
     workflow,
+    workflowSnapshot,
+    activeSnapshot,
+    versions,
+    overview,
+    setSelectedSnapshotId,
     workflowOptions,
     workflows,
   };

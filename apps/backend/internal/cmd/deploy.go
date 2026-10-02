@@ -35,7 +35,7 @@ func newDeployCommand() *cobra.Command {
 	var local bool
 	cmd := &cobra.Command{
 		Use:   "deploy <workflow.orq>...",
-		Short: "Deploy one or more committed .orq workflows",
+		Short: "Deploy workflows from .orq, .orq.json, or BPMN sources",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -92,12 +92,14 @@ func runDeploy(ctx context.Context, args []string, stdout, stderr io.Writer) err
 }
 
 func prevalidateDeploymentFile(path string) (string, error) {
-	doc, err := orqcontract.ParseFile(path)
-	if err != nil {
-		return "", fmt.Errorf("validate %s: %w", path, err)
-	}
-	if len(doc.Flows) != 1 {
-		return "", fmt.Errorf("validate %s: workflow file must declare exactly one flow, found %d", path, len(doc.Flows))
+	if !workflow.IsGraphPath(path) {
+		doc, err := orqcontract.ParseFile(path)
+		if err != nil {
+			return "", fmt.Errorf("validate %s: %w", path, err)
+		}
+		if len(doc.Flows) != 1 {
+			return "", fmt.Errorf("validate %s: workflow file must declare exactly one flow, found %d", path, len(doc.Flows))
+		}
 	}
 	definition, _, err := workflow.LoadDefinitionFile(path)
 	if err != nil {
@@ -150,8 +152,8 @@ func deploymentRequestFromLocal(ctx context.Context, args []string, actor string
 		}
 		readPath = filepath.Join(root, filepath.FromSlash(workflowPath))
 	}
-	if !strings.HasSuffix(strings.ToLower(workflowPath), ".orq") {
-		return workflow.CreateDeploymentInput{}, fmt.Errorf("workflow path must point to a .orq file")
+	if !workflow.IsWorkflowPath(workflowPath) {
+		return workflow.CreateDeploymentInput{}, fmt.Errorf("workflow path must point to a .orq, .orq.json, or .bpmn file")
 	}
 	content, err := os.ReadFile(readPath)
 	if err != nil {
@@ -210,8 +212,8 @@ func deploymentRequestFromGit(ctx context.Context, args []string, cfg deployCont
 	if strings.HasPrefix(relPath, "../") || relPath == ".." {
 		return workflow.CreateDeploymentInput{}, fmt.Errorf("workflow path %q is outside git repository", workflowPath)
 	}
-	if !strings.HasSuffix(strings.ToLower(relPath), ".orq") {
-		return workflow.CreateDeploymentInput{}, fmt.Errorf("workflow path must point to a .orq file")
+	if !workflow.IsWorkflowPath(relPath) {
+		return workflow.CreateDeploymentInput{}, fmt.Errorf("workflow path must point to a .orq, .orq.json, or .bpmn file")
 	}
 	if err := ensureTrackedClean(ctx, root, relPath); err != nil {
 		return workflow.CreateDeploymentInput{}, err
@@ -247,7 +249,7 @@ func deploymentRequestFromGit(ctx context.Context, args []string, cfg deployCont
 }
 
 func discoverSingleOrqFile(ctx context.Context, root string) (string, error) {
-	out, err := gitOutputContext(ctx, root, "ls-files", "*.orq")
+	out, err := gitOutputContext(ctx, root, "ls-files", "*.orq", "*.orq.json", "*.bpmn", "*.bpmn2")
 	if err != nil {
 		return "", err
 	}

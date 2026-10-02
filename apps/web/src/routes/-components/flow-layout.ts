@@ -1,4 +1,4 @@
-import type { WorkflowBlock } from "./types";
+import type { WorkflowBlock, WorkflowScope } from "./types";
 
 import { isEventBlockKind, isGatewayBlockKind } from "./block-metadata";
 
@@ -40,6 +40,52 @@ export type RoutedHandle = {
   side: PortSide;
   offset: number;
 };
+
+// DSL scope blocks represent the interruption's affected region. BPMN scopes
+// carry activityId, so their boundary event is attached only to that activity;
+// its normal outgoing flows already render the handler path.
+export function withScopeInterruptEdges(
+  blocks: WorkflowBlock[],
+  scopes: WorkflowScope[],
+) {
+  const blockIDs = new Set(blocks.map((block) => block.id));
+  const extraEdges = new Map<string, NonNullable<WorkflowBlock["outgoing"]>>();
+  for (const scope of scopes) {
+    if (scope.activityId) {
+      continue;
+    }
+    for (const source of scope.blocks) {
+      if (!blockIDs.has(source)) {
+        continue;
+      }
+      for (const interrupt of scope.interrupts) {
+        if (!blockIDs.has(interrupt.target)) {
+          continue;
+        }
+        const label = interrupt.duration
+          ? `after ${interrupt.duration}`
+          : interrupt.condition
+            ? `when ${interrupt.condition}`
+            : "interrupt";
+        extraEdges.set(source, [
+          ...(extraEdges.get(source) ?? []),
+          {
+            id: `scope:${scope.id}:${source}:${interrupt.id}`,
+            from: source,
+            to: interrupt.target,
+            label,
+          },
+        ]);
+      }
+    }
+  }
+  return blocks.map((block) => {
+    const edges = extraEdges.get(block.id);
+    return edges
+      ? { ...block, outgoing: [...(block.outgoing ?? []), ...edges] }
+      : block;
+  });
+}
 
 const CARD_WIDTH = 256;
 const CARD_HEIGHT = 210;
@@ -91,6 +137,20 @@ const ROTATED_CORNER_OFFSET = Math.round(
 );
 
 export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
+  if (blocks.some((block) => block.position)) {
+    const auto = autoLayout(blocks);
+    return blocks.map((block) => {
+      const fallback = nodeSize(block);
+      const position = auto.get(block.id) ?? AUTO_LAYOUT_ORIGIN;
+      return {
+        block,
+        x: block.position?.x ?? block.layout?.x ?? position.x,
+        y: block.position?.y ?? block.layout?.y ?? position.y,
+        width: block.position?.width ?? fallback.width,
+        height: block.position?.height ?? fallback.height,
+      };
+    });
+  }
   const auto = autoLayout(blocks);
   const nodes = blocks.map((block) => {
     const fallback = auto.get(block.id) ?? AUTO_LAYOUT_ORIGIN;
@@ -109,6 +169,12 @@ export function layoutBlocks(blocks: WorkflowBlock[]): CanvasNode[] {
 }
 
 export function nodeSize(blockOrKind: WorkflowBlock | string) {
+  if (typeof blockOrKind !== "string" && blockOrKind.position) {
+    return {
+      width: blockOrKind.position.width,
+      height: blockOrKind.position.height,
+    };
+  }
   const kind = typeof blockOrKind === "string" ? blockOrKind : blockOrKind.kind;
   if (isGateway(kind)) {
     return { width: GATEWAY_SIZE, height: GATEWAY_SIZE };

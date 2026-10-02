@@ -41,6 +41,11 @@ export type Execution = {
   parentExecutionId?: string;
   scopeId?: string;
   scopeInterruptId?: string;
+  taskId?: string;
+  taskTopic?: string;
+  activationSequence?: number;
+  localVariables?: Record<string, unknown>;
+  activityVariables?: Record<string, unknown>;
   blockId: string;
   status: ExecutionStatus;
   waitingTopic?: string;
@@ -91,6 +96,12 @@ export type WorkflowBlock = {
   title: string;
   kind: BlockKind | string;
   sourceName?: string;
+  parentId?: string;
+  childStart?: string;
+  sourceKind?: string;
+  position?: { x: number; y: number; width: number; height: number };
+  inputMappings?: WorkflowMapping[];
+  outputMappings?: WorkflowMapping[];
   description?: string;
   deprecated?: string;
   outgoing?: WorkflowEdge[];
@@ -99,6 +110,14 @@ export type WorkflowBlock = {
   timeout?: string;
   cube?: string;
   task?: string;
+  humanTask?: {
+    assignee?: string;
+    candidateUsers?: string;
+    candidateGroups?: string;
+    formKey?: string;
+    dueDate?: string;
+    followUpDate?: string;
+  };
   receiver?: string;
   mode?: string;
   endStatus?: string;
@@ -115,6 +134,12 @@ export type WorkflowBlock = {
     x: number;
     y: number;
   };
+};
+
+export type WorkflowMapping = {
+  name: string;
+  expression?: string;
+  value?: unknown;
 };
 
 export type WorkflowEdge = {
@@ -135,6 +160,7 @@ export type WorkflowEdge = {
 
 export type WorkflowScope = {
   id: string;
+  activityId?: string;
   blocks: string[];
   interrupts: Array<{
     id: string;
@@ -294,6 +320,8 @@ export type OrqImportState = {
 };
 
 export type WorkflowDoc = {
+  schemaVersion?: string;
+  semantics?: string;
   name: string;
   description?: string;
   entry?: {

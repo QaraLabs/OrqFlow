@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS service_call_results (
   status TEXT NOT NULL,
   response JSONB,
   error TEXT,
+  error_code TEXT,
   worker_id TEXT,
   lease_token TEXT,
   lease_expires_at TIMESTAMPTZ,
@@ -63,6 +64,22 @@ CREATE TABLE IF NOT EXISTS service_call_results (
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS message_inbox (
+  workflow_id TEXT NOT NULL,
+  message_id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL DEFAULT '',
+  business_key TEXT NOT NULL DEFAULT '',
+  topic TEXT NOT NULL,
+  payload JSONB NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  consumed_request_id TEXT NOT NULL DEFAULT '',
+  consumed_execution_id TEXT NOT NULL DEFAULT ''
+);
+
+ALTER TABLE service_call_results ADD COLUMN IF NOT EXISTS error_code TEXT;
 
 CREATE TABLE IF NOT EXISTS workflow_snapshots (
   snapshot_id TEXT PRIMARY KEY,
@@ -112,9 +129,13 @@ CREATE INDEX IF NOT EXISTS idx_workflow_executions_status_lease_expiry ON workfl
 CREATE INDEX IF NOT EXISTS idx_workflow_executions_request ON workflow_executions(request_id);
 CREATE INDEX IF NOT EXISTS idx_workflow_executions_status_waiting_topic ON workflow_executions(status, waiting_topic, updated_at);
 CREATE INDEX IF NOT EXISTS idx_service_jobs_activation ON service_call_results(status, topic, available_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_message_inbox_pending ON message_inbox(topic, received_at) WHERE consumed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_message_inbox_workflow_target ON message_inbox(workflow_id, request_id, business_key, topic) WHERE consumed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_message_inbox_expiration ON message_inbox(expires_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_commit_hash ON workflow_snapshots(commit_hash, published_at);
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_source_graph_hash_revision ON workflow_snapshots(source_graph_hash, revision DESC);
 CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_workflow_graph_revision ON workflow_snapshots(workflow_id, source_graph_hash, revision DESC);
+CREATE INDEX IF NOT EXISTS idx_workflow_snapshots_workflow_revision ON workflow_snapshots(workflow_id, revision DESC);
 CREATE INDEX IF NOT EXISTS idx_workflow_deployments_workflow_created_at ON workflow_deployments(workflow_id, created_at DESC);
 
 ALTER TABLE workflow_executions SET (

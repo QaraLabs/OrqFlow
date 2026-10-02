@@ -2,11 +2,27 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
+
+func TestWorkflowForRequestDoesNotFallbackWhenPinnedSnapshotIsMissing(t *testing.T) {
+	ctx := context.Background()
+	repo := newBenchmarkRepo(t, benchmarkDefinition())
+	service := NewService(repo)
+	var snapshot WorkflowSnapshot
+	for _, item := range repo.snapshots {
+		snapshot = item
+	}
+	request := Request{WorkflowSnapshotID: "missing-snapshot", WorkflowCommitHash: snapshot.CommitHash}
+	_, err := service.workflowForRequest(ctx, request)
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected missing pinned snapshot error, got %v", err)
+	}
+}
 
 func TestCreateWorkflowRequestSelectsWorkflowByID(t *testing.T) {
 	ctx := context.Background()

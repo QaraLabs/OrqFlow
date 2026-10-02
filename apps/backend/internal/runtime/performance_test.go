@@ -90,6 +90,7 @@ type benchmarkRepo struct {
 	requests                map[string]Request
 	executions              map[string]WorkflowExecution
 	serviceCalls            map[string]ServiceCallResult
+	inbox                   map[string]InboxMessage
 	events                  []RequestEvent
 	deployments             []WorkflowDeploymentSummary
 }
@@ -97,16 +98,14 @@ type benchmarkRepo struct {
 func newBenchmarkRepo(tb testing.TB, definition WorkflowDefinition) *benchmarkRepo {
 	tb.Helper()
 	source := SourceMetadataForContent([]byte("benchmark"))
-	snapshot, err := buildSnapshot(definition, "benchmark", source, 1, WorkflowSnapshotLifecycleActive)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	snapshot := buildSnapshot(definition, "benchmark", source, 1, WorkflowSnapshotLifecycleActive)
 	return &benchmarkRepo{
 		activeWorkflowSnapshots: map[string]string{definition.Name: snapshot.SnapshotID},
 		snapshots:               map[string]WorkflowSnapshot{snapshot.SnapshotID: snapshot},
 		requests:                map[string]Request{},
 		executions:              map[string]WorkflowExecution{},
 		serviceCalls:            map[string]ServiceCallResult{},
+		inbox:                   map[string]InboxMessage{},
 	}
 }
 
@@ -155,6 +154,31 @@ func (r *benchmarkRepo) RequestStatusCounts(context.Context) (RequestStatusCount
 		}
 	}
 	return counts, nil
+}
+
+func (r *benchmarkRepo) TaskRequestIDs(_ context.Context, workflowID string, offset, limit int) ([]string, int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := make([]string, 0)
+	for id, request := range r.requests {
+		if workflowID != "" && request.WorkflowName != workflowID {
+			continue
+		}
+		for _, execution := range request.ActiveExecutions {
+			if execution.Status == ExecutionStatusWaiting && execution.TaskID != "" {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+	if offset > len(ids) {
+		return []string{}, len(ids), nil
+	}
+	end := offset + limit
+	if end > len(ids) {
+		end = len(ids)
+	}
+	return append([]string(nil), ids[offset:end]...), len(ids), nil
 }
 
 func (r *benchmarkRepo) RequestWorkflowCommitSummaries(context.Context) ([]WorkflowCommitSummary, error) {
@@ -247,6 +271,110 @@ func (r *benchmarkRepo) UpdateRequest(_ context.Context, request Request, events
 	return nil
 }
 
+func (r *benchmarkRepo) CommitRequestTransition(_ context.Context, request Request, events []RequestEvent, expectedRevision int64, writes []ServiceJobWrite) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, ok := r.requests[request.RequestID]
+	if !ok {
+		return ErrNotFound
+	}
+	if current.Revision != expectedRevision {
+		return ErrConflict
+	}
+	// The in-memory test repository follows the same all-or-nothing ordering as
+	// PostgreSQL: validate and apply staged writes only after the request CAS.
+	r.requests[request.RequestID] = request
+	r.syncExecutions(request)
+	for _, write := range writes {
+		switch write.Kind {
+		case ServiceJobReserve:
+			if _, exists := r.serviceCalls[write.Result.IdempotencyKey]; !exists {
+				r.serviceCalls[write.Result.IdempotencyKey] = write.Result
+			}
+		case ServiceJobRetry:
+			job, exists := r.serviceCalls[write.Result.IdempotencyKey]
+			if exists {
+				job.Status, job.AvailableAt, job.UpdatedAt = ServiceCallStatusAvailable, write.AvailableAt, write.Now
+				r.serviceCalls[write.Result.IdempotencyKey] = job
+			}
+		case ServiceJobReset:
+			job, exists := r.serviceCalls[write.Result.IdempotencyKey]
+			if exists {
+				job.Status, job.Response, job.Error, job.ErrorCode = ServiceCallStatusAvailable, map[string]any{}, "", ""
+				job.WorkerID, job.LeaseToken, job.LeaseExpiresAt, job.Attempt = "", "", nil, 0
+				job.AvailableAt, job.UpdatedAt = write.Now, write.Now
+				r.serviceCalls[write.Result.IdempotencyKey] = job
+			}
+		case ServiceJobConsumeInbox:
+			message, exists := r.inbox[write.MessageID]
+			if exists && !message.ExpiresAt.Before(write.Now) {
+				message.ConsumedAt = &write.Now
+				message.ConsumedRequestID = request.RequestID
+				message.ConsumedExecutionID = write.ExecutionID
+				r.inbox[write.MessageID] = message
+			}
+		}
+	}
+	for id, execution := range r.executions {
+		if execution.RequestID != request.RequestID || execution.Status != WorkflowExecutionStatusWaiting || execution.WaitingTopic == "" {
+			continue
+		}
+		for _, message := range r.inbox {
+			if message.ConsumedAt == nil && message.ExpiresAt.After(request.UpdatedAt) && message.WorkflowID == request.WorkflowName && message.Topic == execution.WaitingTopic && ((message.RequestID != "" && message.RequestID == request.RequestID) || (message.BusinessKey != "" && message.BusinessKey == request.BusinessKey)) {
+				execution.Status, execution.RunAt, execution.UpdatedAt = WorkflowExecutionStatusReady, request.UpdatedAt, request.UpdatedAt
+				r.executions[id] = execution
+				break
+			}
+		}
+	}
+	r.events = append(r.events, events...)
+	return nil
+}
+
+func (r *benchmarkRepo) StoreInboxMessage(_ context.Context, message InboxMessage) (InboxMessage, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, existing := range r.inbox {
+		if !existing.ExpiresAt.After(message.ReceivedAt) {
+			delete(r.inbox, id)
+		}
+	}
+	if _, exists := r.inbox[message.MessageID]; exists {
+		return r.inbox[message.MessageID], false, nil
+	}
+	r.inbox[message.MessageID] = message
+	for id, execution := range r.executions {
+		request := r.requests[execution.RequestID]
+		if execution.Status == WorkflowExecutionStatusWaiting && execution.WaitingTopic == message.Topic && request.WorkflowName == message.WorkflowID && ((message.RequestID != "" && message.RequestID == request.RequestID) || (message.BusinessKey != "" && message.BusinessKey == request.BusinessKey)) {
+			execution.Status, execution.RunAt, execution.UpdatedAt = WorkflowExecutionStatusReady, message.ReceivedAt, message.ReceivedAt
+			r.executions[id] = execution
+		}
+	}
+	return message, true, nil
+}
+
+func (r *benchmarkRepo) InboxMessage(_ context.Context, messageID string) (InboxMessage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, message := range r.inbox {
+		if message.MessageID == messageID {
+			return message, nil
+		}
+	}
+	return InboxMessage{}, ErrNotFound
+}
+
+func (r *benchmarkRepo) PendingInboxMessage(_ context.Context, workflowID, requestID, businessKey, topic string, now time.Time) (InboxMessage, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, message := range r.inbox {
+		if message.WorkflowID == workflowID && message.Topic == topic && message.ExpiresAt.After(now) && message.ConsumedAt == nil && ((requestID != "" && message.RequestID == requestID) || (businessKey != "" && message.BusinessKey == businessKey)) {
+			return message, nil
+		}
+	}
+	return InboxMessage{}, ErrNotFound
+}
+
 func (r *benchmarkRepo) ClaimReadyExecutions(_ context.Context, owner string, limit int, leaseExpiresAt time.Time, now time.Time) ([]WorkflowExecution, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -300,6 +428,16 @@ func (r *benchmarkRepo) ReserveServiceCall(_ context.Context, result ServiceCall
 	return result, true, nil
 }
 
+func (r *benchmarkRepo) ServiceCall(_ context.Context, jobID string) (ServiceCallResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.serviceCalls[jobID]
+	if !ok {
+		return ServiceCallResult{}, ErrNotFound
+	}
+	return job, nil
+}
+
 func (r *benchmarkRepo) CompleteServiceCall(_ context.Context, result ServiceCallResult) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -348,14 +486,14 @@ func (r *benchmarkRepo) CompleteServiceJob(_ context.Context, jobID, leaseToken 
 	return job, nil
 }
 
-func (r *benchmarkRepo) FailServiceJob(_ context.Context, jobID, leaseToken, failure string, now time.Time) (ServiceCallResult, error) {
+func (r *benchmarkRepo) FailServiceJob(_ context.Context, jobID, leaseToken, failure, errorCode string, now time.Time) (ServiceCallResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	job, ok := r.serviceCalls[jobID]
 	if !ok || job.Status != workflow.ServiceCallStatusLeased || job.LeaseToken != leaseToken {
 		return ServiceCallResult{}, ErrConflict
 	}
-	job.Status, job.Error, job.UpdatedAt = ServiceCallStatusFailed, failure, now
+	job.Status, job.Error, job.ErrorCode, job.UpdatedAt = ServiceCallStatusFailed, failure, errorCode, now
 	r.serviceCalls[jobID] = job
 	r.wakeJobExecution(job.ExecutionID, now)
 	return job, nil
@@ -539,6 +677,27 @@ func (r *benchmarkRepo) ListEvents(_ context.Context, requestID string, limit in
 	return items, nil
 }
 
+func (r *benchmarkRepo) ListEventsPage(_ context.Context, requestID string, offset, limit int) ([]RequestEvent, int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	items := make([]RequestEvent, 0)
+	for _, event := range r.events {
+		if event.RequestID == requestID {
+			items = append(items, event)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].OccurredAt.After(items[j].OccurredAt) })
+	total := len(items)
+	if offset >= total {
+		return []RequestEvent{}, total, nil
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	return items[offset:end], total, nil
+}
+
 func (r *benchmarkRepo) ListRecentEvents(_ context.Context, limit int) ([]RequestEvent, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -616,6 +775,72 @@ func (r *benchmarkRepo) WorkflowSnapshot(_ context.Context, snapshotID string) (
 	return snapshot, nil
 }
 
+func (r *benchmarkRepo) ListWorkflowSnapshots(_ context.Context, workflowID string) ([]WorkflowSnapshot, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	items := make([]WorkflowSnapshot, 0)
+	for _, item := range r.snapshots {
+		if workflowID == "" || item.Definition.Name == workflowID {
+			items = append(items, item)
+		}
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Revision > items[j].Revision })
+	return items, nil
+}
+
+func (r *benchmarkRepo) WorkflowOverview(_ context.Context, workflowID, snapshotID string) (workflow.WorkflowOverview, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result := workflow.WorkflowOverview{Activity: []workflow.WorkflowActivityCount{}, Snapshots: []workflow.WorkflowSnapshotCount{}}
+	activity := map[string]*workflow.WorkflowActivityCount{}
+	for _, request := range r.requests {
+		if request.WorkflowName != workflowID {
+			continue
+		}
+		if request.WorkflowSnapshotID == snapshotID {
+			switch request.Status {
+			case RequestStatusActive:
+				result.Counts.Active++
+			case RequestStatusIncidentRestartable:
+				result.Counts.Incidents++
+			case RequestStatusCompleted, RequestStatusCancelled, RequestStatusFailed:
+				result.Counts.History++
+			}
+		}
+	}
+	counts := map[string]int{}
+	for _, request := range r.requests {
+		if request.WorkflowName == workflowID {
+			counts[request.WorkflowSnapshotID]++
+		}
+	}
+	for id, count := range counts {
+		result.Snapshots = append(result.Snapshots, workflow.WorkflowSnapshotCount{SnapshotID: id, Count: count})
+	}
+	for _, execution := range r.executions {
+		if execution.WorkflowSnapshotID != snapshotID {
+			continue
+		}
+		item := activity[execution.BlockID]
+		if item == nil {
+			item = &workflow.WorkflowActivityCount{BlockID: execution.BlockID}
+			activity[execution.BlockID] = item
+		}
+		switch execution.Status {
+		case WorkflowExecutionStatusReady, WorkflowExecutionStatusLeased:
+			item.Active++
+		case WorkflowExecutionStatusWaiting:
+			item.Waiting++
+		case WorkflowExecutionStatusIncident:
+			item.Incidents++
+		}
+	}
+	for _, item := range activity {
+		result.Activity = append(result.Activity, *item)
+	}
+	return result, nil
+}
+
 func (r *benchmarkRepo) WorkflowSnapshotByCommitHash(_ context.Context, commitHash string) (WorkflowSnapshot, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -634,12 +859,12 @@ func (r *benchmarkRepo) WorkflowSnapshotByCommitHash(_ context.Context, commitHa
 	return latest, nil
 }
 
-func (r *benchmarkRepo) LatestSnapshotRevision(_ context.Context, sourceGraphHash string) (int, error) {
+func (r *benchmarkRepo) LatestWorkflowSnapshotRevision(_ context.Context, workflowID string) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	latest := 0
 	for _, snapshot := range r.snapshots {
-		if snapshot.SourceGraphHash == sourceGraphHash && snapshot.Revision > latest {
+		if snapshot.Definition.Name == workflowID && snapshot.Revision > latest {
 			latest = snapshot.Revision
 		}
 	}

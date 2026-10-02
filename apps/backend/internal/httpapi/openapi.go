@@ -70,9 +70,10 @@ func startRequestOperation(workflowID string, input workflow.EntrySpec) map[stri
 }
 
 func correlatedMessageOperation(workflowID string, block workflow.BlockSpec) map[string]any {
-	schema := map[string]any{
+	legacySchema := map[string]any{
 		"type":     "object",
 		"required": []any{"payload"},
+		"not":      map[string]any{"required": []any{"workflowId"}},
 		"properties": map[string]any{
 			"requestId":   map[string]any{"type": "string", "format": "uuid"},
 			"businessKey": map[string]any{"type": "string"},
@@ -83,13 +84,41 @@ func correlatedMessageOperation(workflowID string, block workflow.BlockSpec) map
 			map[string]any{"required": []any{"businessKey"}},
 		},
 	}
-	example := map[string]any{"businessKey": "business-key", "payload": block.Input.Example}
+	publishSchema := map[string]any{
+		"type":     "object",
+		"required": []any{"workflowId", "messageId", "payload"},
+		"properties": map[string]any{
+			"workflowId":  map[string]any{"type": "string", "const": workflowID},
+			"messageId":   map[string]any{"type": "string"},
+			"requestId":   map[string]any{"type": "string", "format": "uuid"},
+			"businessKey": map[string]any{"type": "string"},
+			"payload":     block.Input.Schema,
+			"ttlSeconds":  map[string]any{"type": "integer", "minimum": 1, "maximum": 2592000, "default": 604800},
+		},
+		"oneOf": []any{
+			map[string]any{"required": []any{"requestId"}},
+			map[string]any{"required": []any{"businessKey"}},
+		},
+	}
+	example := map[string]any{"workflowId": workflowID, "messageId": "decision-42", "businessKey": "business-key", "payload": block.Input.Example}
+	responses := requestResponses(http.StatusOK)
+	responses["202"] = map[string]any{
+		"description": "Message durably accepted",
+		"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+			"type": "object", "required": []any{"messageId", "status", "expiresAt"},
+			"properties": map[string]any{
+				"messageId": map[string]any{"type": "string"}, "status": map[string]any{"type": "string", "enum": []any{"pending", "consumed"}},
+				"expiresAt":  map[string]any{"type": "string", "format": "date-time"},
+				"consumedBy": map[string]any{"type": "object", "properties": map[string]any{"requestId": map[string]any{"type": "string"}, "executionId": map[string]any{"type": "string"}}},
+			},
+		}}},
+	}
 	return map[string]any{
 		"tags":        []any{workflowID},
-		"summary":     "Send " + block.Title,
-		"operationId": "correlate" + block.Title,
-		"requestBody": jsonRequestBody(schema, example),
-		"responses":   requestResponses(http.StatusOK),
+		"summary":     "Publish or correlate " + block.Title,
+		"operationId": "publishOrCorrelate" + block.Title,
+		"requestBody": jsonRequestBody(map[string]any{"oneOf": []any{publishSchema, legacySchema}}, example),
+		"responses":   responses,
 	}
 }
 
@@ -97,7 +126,7 @@ func directMessageOperation(workflowID string, block workflow.BlockSpec) map[str
 	schema := map[string]any{
 		"type":       "object",
 		"required":   []any{"payload"},
-		"properties": map[string]any{"payload": block.Input.Schema},
+		"properties": map[string]any{"payload": block.Input.Schema, "messageId": map[string]any{"type": "string"}},
 	}
 	return map[string]any{
 		"tags":        []any{workflowID},

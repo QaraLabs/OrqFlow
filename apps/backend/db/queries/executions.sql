@@ -178,6 +178,8 @@ INSERT INTO service_call_results (
   status,
   response,
   error,
+  error_code,
+  available_at,
   created_at,
   updated_at
 ) VALUES (
@@ -190,6 +192,8 @@ INSERT INTO service_call_results (
   sqlc.arg(status),
   sqlc.arg(response)::jsonb,
   sqlc.narg(error),
+  sqlc.narg(error_code),
+  sqlc.arg(available_at),
   sqlc.arg(created_at),
   sqlc.arg(updated_at)
 )
@@ -204,6 +208,8 @@ RETURNING idempotency_key,
           status,
           response,
           error,
+          error_code,
+          available_at,
           created_at,
           updated_at,
           (xmax = 0) AS inserted;
@@ -213,6 +219,7 @@ UPDATE service_call_results
 SET status = sqlc.arg(status),
     response = sqlc.arg(response)::jsonb,
     error = sqlc.narg(error),
+    error_code = NULL,
     updated_at = sqlc.arg(updated_at)
 WHERE idempotency_key = sqlc.arg(idempotency_key);
 
@@ -250,6 +257,7 @@ RETURNING job.idempotency_key,
           job.status,
           job.response,
           job.error,
+          job.error_code,
           job.worker_id,
           job.lease_token,
           job.lease_expires_at,
@@ -264,6 +272,7 @@ WITH completed AS (
   SET status = sqlc.arg(completed_status),
       response = sqlc.arg(response)::jsonb,
       error = NULL,
+      error_code = NULL,
       updated_at = sqlc.arg(now)
   WHERE job.idempotency_key = sqlc.arg(idempotency_key)
     AND job.status = sqlc.arg(leased_status)
@@ -291,6 +300,7 @@ WITH failed AS (
   SET status = sqlc.arg(failed_status),
       response = '{}'::jsonb,
       error = sqlc.arg(error),
+      error_code = sqlc.narg(error_code),
       updated_at = sqlc.arg(now)
   WHERE job.idempotency_key = sqlc.arg(idempotency_key)
     AND job.status = sqlc.arg(leased_status)
@@ -340,6 +350,7 @@ SET status = sqlc.arg(available_status),
     worker_id = NULL,
     lease_token = NULL,
     lease_expires_at = NULL,
+    error_code = NULL,
     available_at = sqlc.arg(available_at),
     updated_at = sqlc.arg(now)
 WHERE idempotency_key = sqlc.arg(idempotency_key)
@@ -350,6 +361,7 @@ UPDATE service_call_results
 SET status = sqlc.arg(available_status),
     response = '{}'::jsonb,
     error = NULL,
+    error_code = NULL,
     worker_id = NULL,
     lease_token = NULL,
     lease_expires_at = NULL,

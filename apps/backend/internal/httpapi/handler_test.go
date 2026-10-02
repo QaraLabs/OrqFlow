@@ -14,6 +14,7 @@ import (
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 	appruntime "github.com/QaraLabs/OrqFlow/apps/backend/internal/runtime"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/QaraLabs/OrqFlow/packages/go/orqgraph"
 )
 
 func TestHandlerHealthReadyAndWorkflows(t *testing.T) {
@@ -77,7 +78,7 @@ func TestHandlerWorkflowRequestsAndOpenAPIAreExplicitAndCaseSensitive(t *testing
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openapi":"3.1.0"`) || !strings.Contains(rec.Body.String(), `"/api/v1/workflows/TestFlow/requests"`) || !strings.Contains(rec.Body.String(), `"orderId":"order-1"`) || !strings.Contains(rec.Body.String(), `"X-OrqFlow-Business-Key"`) {
 		t.Fatalf("unexpected OpenAPI document: code=%d body=%s", rec.Code, rec.Body.String())
 	}
-	for _, want := range []string{`"/api/v1/messages/decide-application-receiver"`, `"/api/v1/requests/{requestId}/executions/{executionId}/messages/decide-application-receiver"`, `"approved":true`} {
+	for _, want := range []string{`"/api/v1/messages/decide-application-receiver"`, `"/api/v1/requests/{requestId}/executions/{executionId}/messages/decide-application-receiver"`, `"approved":true`, `"not":{"required":["workflowId"]}`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("OpenAPI missing %s: body=%s", want, rec.Body.String())
 		}
@@ -518,8 +519,8 @@ func TestHandlerDeploymentValidationErrors(t *testing.T) {
 		want string
 	}{
 		{name: "invalid json", body: `{`, want: "invalid deployment request body"},
-		{name: "missing path", body: `{"source":{"type":"git","remote":"https://example.com/repo.git","commitHash":"abc123"}}`, want: "deployment source must include a .orq path"},
-		{name: "non orq path", body: `{"source":{"type":"git","remote":"https://example.com/repo.git","commitHash":"abc123","path":"workflow.yaml"}}`, want: "deployment source must include a .orq path"},
+		{name: "missing path", body: `{"source":{"type":"git","remote":"https://example.com/repo.git","commitHash":"abc123"}}`, want: "deployment source must include a .orq, .orq.json, or .bpmn path"},
+		{name: "non orq path", body: `{"source":{"type":"git","remote":"https://example.com/repo.git","commitHash":"abc123","path":"workflow.yaml"}}`, want: "deployment source must include a .orq, .orq.json, or .bpmn path"},
 		{name: "git missing remote", body: `{"source":{"type":"git","commitHash":"abc123","path":"workflow.orq"}}`, want: "git deployment source must include remote and commitHash"},
 		{name: "git missing commit", body: `{"source":{"type":"git","remote":"https://example.com/repo.git","path":"workflow.orq"}}`, want: "git deployment source must include remote and commitHash"},
 		{name: "local missing content", body: `{"source":{"type":"local","path":"workflow.orq","content":"  "}}`, want: "local deployment source must include content"},
@@ -725,10 +726,26 @@ func (s *fakeService) HandleReceive(_ context.Context, _, _, topic string, _ map
 	return s.requests[0], s.err
 }
 
+func (s *fakeService) HandleReceiveWithID(_ context.Context, _, _, _, topic string, _ map[string]any, correlationID string) (workflow.Request, error) {
+	s.lastReceiveTopic = topic
+	s.lastCorrelation = correlationID
+	return s.requests[0], s.err
+}
+
 func (s *fakeService) CorrelateMessage(_ context.Context, _, _, topic string, _ map[string]any, correlationID string) (workflow.Request, error) {
 	s.lastReceiveTopic = topic
 	s.lastCorrelation = correlationID
 	return s.requests[0], s.err
+}
+
+func (s *fakeService) CorrelateMessageWithID(_ context.Context, _, _, _, topic string, _ map[string]any, correlationID string) (workflow.Request, error) {
+	s.lastReceiveTopic = topic
+	s.lastCorrelation = correlationID
+	return s.requests[0], s.err
+}
+
+func (s *fakeService) PublishMessage(_ context.Context, _ appruntime.PublishMessageInput) (appruntime.MessageReceipt, error) {
+	return appruntime.MessageReceipt{MessageID: "message-1", Status: "pending"}, s.err
 }
 
 func (s *fakeService) UpdateVariables(_ context.Context, _ string, _ workflow.UpdateVariablesInput, correlationID string) (workflow.Request, error) {
@@ -738,6 +755,47 @@ func (s *fakeService) UpdateVariables(_ context.Context, _ string, _ workflow.Up
 
 func (s *fakeService) CompleteTask(_ context.Context, input workflow.TaskCompletionInput, correlationID string) (workflow.Request, error) {
 	s.lastTask = input
+	s.lastCorrelation = correlationID
+	return s.requests[0], s.err
+}
+
+func (s *fakeService) ListTasks(_ context.Context, _ string, page, pageSize int) (workflow.TaskListPage, error) {
+	return workflow.TaskListPage{Page: page, PageSize: pageSize}, s.err
+}
+
+func (s *fakeService) ClaimTask(_ context.Context, input workflow.TaskClaimInput, correlationID string) (workflow.Request, error) {
+	s.lastCorrelation = correlationID
+	return s.requests[0], s.err
+}
+
+func (s *fakeService) ListRequestEvents(_ context.Context, _ string, page, pageSize int) (workflow.RequestEventPage, error) {
+	return workflow.RequestEventPage{Page: page, PageSize: pageSize}, s.err
+}
+
+func (s *fakeService) WorkflowVersions(_ context.Context, _ string) ([]workflow.WorkflowSnapshot, error) {
+	return s.workflows, s.err
+}
+
+func (s *fakeService) Snapshot(_ context.Context, _ string) (workflow.WorkflowSnapshot, error) {
+	if len(s.workflows) == 0 {
+		return workflow.WorkflowSnapshot{}, s.err
+	}
+	return s.workflows[0], s.err
+}
+
+func (s *fakeService) CompareWorkflowVersions(_ context.Context, _, _, _ string) (orqgraph.Diff, error) {
+	return orqgraph.Diff{Changes: []orqgraph.Change{}}, s.err
+}
+
+func (s *fakeService) WorkflowOperatorOverview(_ context.Context, _, _ string) (workflow.WorkflowOverview, error) {
+	return workflow.WorkflowOverview{Activity: []workflow.WorkflowActivityCount{}, Snapshots: []workflow.WorkflowSnapshotCount{}}, s.err
+}
+
+func (s *fakeService) PreviewMigration(_ context.Context, _ string, input appruntime.MigrationInput) (appruntime.MigrationPreview, error) {
+	return appruntime.MigrationPreview{SourceSnapshotID: "source", TargetSnapshotID: input.TargetSnapshotID, ExpectedRevision: input.ExpectedRevision, CanMigrate: true, Issues: []orqgraph.Issue{}, Diff: orqgraph.Diff{Changes: []orqgraph.Change{}}}, s.err
+}
+
+func (s *fakeService) ApplyMigration(_ context.Context, _ string, _ appruntime.MigrationInput, correlationID string) (workflow.Request, error) {
 	s.lastCorrelation = correlationID
 	return s.requests[0], s.err
 }

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
 )
@@ -38,15 +39,44 @@ func (step advanceStep) setJoinArrivals(joinID, groupID string, arrived map[stri
 	workflow.SetSystemValue(step.request.Context, systemPathJoins+"."+joinID+"."+groupID, values)
 }
 
+func (step advanceStep) clearJoinArrivals(joinID, groupID string) {
+	root, ok := step.request.Context[workflow.SystemContextKey].(map[string]any)
+	if !ok {
+		return
+	}
+	joins, ok := root[systemPathJoins].(map[string]any)
+	if !ok {
+		return
+	}
+	groups, ok := joins[joinID].(map[string]any)
+	if !ok {
+		return
+	}
+	delete(groups, groupID)
+	if len(groups) == 0 {
+		delete(joins, joinID)
+	}
+	if len(joins) == 0 {
+		delete(root, systemPathJoins)
+	}
+	if len(root) == 0 {
+		delete(step.request.Context, workflow.SystemContextKey)
+	}
+}
+
 func (step advanceStep) joinReady(block BlockSpec, arrived map[string]bool) bool {
 	required := 0
 	matched := 0
+	requiredMatched := 0
 	for _, arrival := range block.JoinArrivals {
 		if !arrival.Optional {
 			required++
 		}
 		if arrived[arrival.ID] {
 			matched++
+			if !arrival.Optional {
+				requiredMatched++
+			}
 		}
 	}
 	switch block.JoinMode {
@@ -55,6 +85,13 @@ func (step advanceStep) joinReady(block BlockSpec, arrived map[string]bool) bool
 	case "quorum":
 		return matched >= block.JoinQuorum
 	default:
-		return matched >= required
+		return requiredMatched == required
 	}
+}
+
+func bpmnJoinGroup(scopeExecutionID string) string {
+	if strings.TrimSpace(scopeExecutionID) == "" {
+		return "root"
+	}
+	return scopeExecutionID
 }

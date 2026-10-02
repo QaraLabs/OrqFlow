@@ -137,7 +137,7 @@ func TestLoadDefinitionLocalSourceRejectsInvalidInputs(t *testing.T) {
 		wantErr string
 	}{
 		{name: "missing path", source: DeploymentSource{Type: "local", Content: string(deployWorkflowContent())}, wantErr: "deployment source path is required"},
-		{name: "non orq path", source: DeploymentSource{Type: "local", Path: "workflow.yaml", Content: string(deployWorkflowContent())}, wantErr: "deployment source path must point to a .orq file"},
+		{name: "non orq path", source: DeploymentSource{Type: "local", Path: "workflow.yaml", Content: string(deployWorkflowContent())}, wantErr: "deployment source path must point to a .orq, .orq.json, or .bpmn file"},
 		{name: "missing content", source: DeploymentSource{Type: "local", Path: "workflow.orq"}, wantErr: "deployment source content is required"},
 		{name: "invalid content", source: DeploymentSource{Type: "local", Path: "workflow.orq", Content: "not orq"}, wantErr: "invalid top-level statement"},
 	}
@@ -161,7 +161,7 @@ func TestLoadDefinitionGitSourceRejectsInvalidInputs(t *testing.T) {
 		{name: "missing remote", source: DeploymentSource{Type: "git", CommitHash: "abc", Path: "workflow.orq"}, wantErr: "deployment source remote is required"},
 		{name: "missing commit", source: DeploymentSource{Type: "git", Remote: "repo", Path: "workflow.orq"}, wantErr: "deployment source commitHash is required"},
 		{name: "missing path", source: DeploymentSource{Type: "git", Remote: "repo", CommitHash: "abc"}, wantErr: "deployment source path is required"},
-		{name: "non orq path", source: DeploymentSource{Type: "git", Remote: "repo", CommitHash: "abc", Path: "workflow.yaml"}, wantErr: "deployment source path must point to a .orq file"},
+		{name: "non orq path", source: DeploymentSource{Type: "git", Remote: "repo", CommitHash: "abc", Path: "workflow.yaml"}, wantErr: "deployment source path must point to a .orq, .orq.json, or .bpmn file"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

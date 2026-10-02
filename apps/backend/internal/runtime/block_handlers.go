@@ -24,9 +24,18 @@ func (step advanceStep) handleExecution(idx int, execution ExecutionState, block
 	case BlockKindExclusiveGateway, BlockKindLoopGateway, BlockKindChoose:
 		step.handleGatewayBlock(idx, execution, block)
 	case BlockKindParallelGateway, BlockKindFork:
+		if step.version.Definition.Semantics == "bpmn" && block.Kind == BlockKindParallelGateway && step.isGatewayJoin(block) {
+			if step.handleBPMNGatewayJoin(idx, execution, block, false) {
+				break
+			}
+		}
 		step.handleParallelGatewayBlock(idx, execution, block)
 	case BlockKindInclusiveGateway:
-		step.handleInclusiveGatewayBlock(idx, execution, block)
+		if step.version.Definition.Semantics == "bpmn" && step.isGatewayJoin(block) {
+			step.handleBPMNInclusiveJoin(idx, execution, block)
+		} else {
+			step.handleInclusiveGatewayBlock(idx, execution, block)
+		}
 	case BlockKindRace:
 		step.handleRaceBlock(idx, execution, block)
 	case BlockKindReceive:
@@ -38,7 +47,9 @@ func (step advanceStep) handleExecution(idx int, execution ExecutionState, block
 	case BlockKindKill:
 		step.handleKillBlock(idx, execution, block)
 	case BlockKindEnd:
-		step.handleEndBlock(execution, block)
+		step.handleEndBlock(idx, execution, block)
+	case BlockKindSubprocess:
+		step.handleSubprocessBlock(idx, execution, block)
 	default:
 		step.handleUnsupportedBlock(idx, execution, block)
 	}
@@ -64,8 +75,19 @@ func (step advanceStep) handleSetBlock(idx int, execution ExecutionState, block 
 	step.handleLinearBlock(idx, execution, block)
 }
 
-func (step advanceStep) handleEndBlock(execution ExecutionState, block BlockSpec) {
+func (step advanceStep) handleEndBlock(idx int, execution ExecutionState, block BlockSpec) {
 	step.completeBlock(block.ID)
+	if step.version.Definition.Semantics == "bpmn" && (block.EndStatus == "token" || block.EndStatus == "terminate") {
+		step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+		step.request.ActiveExecutions[idx].UpdatedAt = step.now
+		step.request.ActiveExecutions[idx].ThrowKind = block.ThrowKind
+		step.request.ActiveExecutions[idx].ThrowCode = block.ThrowCode
+		if block.EndStatus == "terminate" {
+			step.terminateScope(execution)
+		}
+		step.addEvent(execution.ExecutionID, workflow.EventTypeStepCompleted, "BPMN token reached end event", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+		return
+	}
 	for executionIndex := range step.request.ActiveExecutions {
 		if step.request.ActiveExecutions[executionIndex].ExecutionID == execution.ExecutionID {
 			step.request.ActiveExecutions[executionIndex].Status = ExecutionStatusCompleted
@@ -88,6 +110,16 @@ func (step advanceStep) handleEndBlock(execution ExecutionState, block BlockSpec
 
 func (step advanceStep) handleTaskBlock(idx int, execution ExecutionState, block BlockSpec) {
 	if block.Task == "" {
+		if step.version.Definition.Semantics == "bpmn" && (len(block.InputMappings) > 0 || len(block.OutputMappings) > 0) {
+			if err := applyHandlerInputs(step.request, execution.ExecutionID, block.InputMappings); err != nil {
+				step.markIncident(idx, execution, block, err.Error(), "task input mapping failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+				return
+			}
+			if err := applyHandlerOutputs(step.request, execution.ExecutionID, block.OutputMappings, nil); err != nil {
+				step.markIncident(idx, execution, block, err.Error(), "task output mapping failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+				return
+			}
+		}
 		step.handleLinearBlock(idx, execution, block)
 		return
 	}
@@ -97,6 +129,16 @@ func (step advanceStep) handleTaskBlock(idx int, execution ExecutionState, block
 	}
 	switch block.Mode {
 	case "", "manual":
+		if step.version.Definition.Semantics == "bpmn" && execution.ActivityVariables == nil {
+			if err := applyHandlerInputs(step.request, execution.ExecutionID, block.InputMappings); err != nil {
+				step.markIncident(idx, execution, block, err.Error(), "task input mapping failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+				return
+			}
+		}
+		if err := initializeHumanTask(step.request, idx, block.HumanTask, step.now); err != nil {
+			step.markIncident(idx, execution, block, err.Error(), "task metadata is invalid", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+			return
+		}
 		taskID := execution.TaskID
 		if taskID == "" {
 			taskID = uuid.NewString()
@@ -144,6 +186,12 @@ func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, bl
 		step.addEvent(execution.ExecutionID, workflow.EventTypeServiceTopicDispatch, "service job created", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTopic(block.Topic)))
 	}
 	step.request.ActiveExecutions[idx].WakeUpAt = nil
+	if step.version.Definition.Semantics == "bpmn" && execution.ActivityVariables == nil {
+		if err := applyHandlerInputs(step.request, execution.ExecutionID, block.InputMappings); err != nil {
+			step.markIncident(idx, execution, block, err.Error(), "service input mapping failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+			return
+		}
+	}
 	job, err := step.serviceJob(execution, block)
 	if err != nil {
 		step.markIncident(idx, execution, block, err.Error(), "service job persistence failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
@@ -158,24 +206,50 @@ func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, bl
 		return
 	}
 	if job.Status == ServiceCallStatusFailed {
+		if step.version.Definition.Semantics == "bpmn" && job.ErrorCode != "" {
+			if hasBPMNErrorBoundary(step.version.Definition, block.ID, job.ErrorCode) {
+				step.request.ActiveExecutions[idx].ThrowKind = "error"
+				step.request.ActiveExecutions[idx].ThrowCode = job.ErrorCode
+				step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+				step.request.ActiveExecutions[idx].UpdatedAt = step.now
+				current := step.request.Blocks[block.ID]
+				current.Status = BlockRuntimeStatusWaiting
+				current.LastError = job.Error
+				step.request.Blocks[block.ID] = current
+				return
+			}
+			if _, declared := MatchBlockError(block, job.ErrorCode); !declared && block.FailTarget == "" {
+				reason := job.Error
+				if reason == "" {
+					reason = job.ErrorCode
+				}
+				step.markIncident(idx, execution, block, reason, "unhandled BPMN business error", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(job.ErrorCode)))
+				return
+			}
+		}
 		execErr := errors.New(job.Error)
-		var invalidMutation invalidMutationError
-		if errors.As(execErr, &invalidMutation) {
-			step.markIncident(idx, execution, block, execErr.Error(), "service mutations failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
-			return
+		if job.ErrorCode != "" {
+			execErr = errors.New(job.ErrorCode)
 		}
 		step.routeServiceFailure(idx, execution, block, execErr)
 		return
 	}
 	mutations := job.Response
-	if err := validateServiceMutations(mutations); err != nil {
+	if step.version.Definition.Semantics == "bpmn" {
+		if err := applyHandlerOutputs(step.request, execution.ExecutionID, block.OutputMappings, mutations); err != nil {
+			step.markIncident(idx, execution, block, err.Error(), "service output mapping failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+			return
+		}
+	} else if err := validateServiceMutations(mutations); err != nil {
 		step.markIncident(idx, execution, block, err.Error(), "service mutations failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
 		return
 	}
-	for path, value := range mutations {
-		if err := Set(step.request.Context, path, value); err != nil {
-			step.markIncident(idx, execution, block, err.Error(), "service mutations failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
-			return
+	if step.version.Definition.Semantics != "bpmn" {
+		for path, value := range mutations {
+			if err := Set(step.request.Context, path, value); err != nil {
+				step.markIncident(idx, execution, block, err.Error(), "service mutations failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+				return
+			}
 		}
 	}
 	current := step.completeBlock(block.ID)
@@ -188,29 +262,42 @@ func (step advanceStep) handleServiceBlock(idx int, execution ExecutionState, bl
 }
 
 func (step advanceStep) serviceJob(execution ExecutionState, block BlockSpec) (ServiceCallResult, error) {
-	idempotencyKey := serviceCallID(step.request.RequestID, execution.ExecutionID, block.ID)
-	reserved, _, err := step.service.repo.ReserveServiceCall(step.ctx, ServiceCallResult{
+	idempotencyKey := serviceCallID(step.request.RequestID, execution.ExecutionID, block.ID, execution.ActivationSequence)
+	if existing, err := step.service.repo.ServiceCall(step.ctx, idempotencyKey); err == nil {
+		return existing, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return ServiceCallResult{}, err
+	}
+	result := ServiceCallResult{
 		IdempotencyKey: idempotencyKey,
 		RequestID:      step.request.RequestID,
 		ExecutionID:    execution.ExecutionID,
 		BlockID:        block.ID,
 		Topic:          block.Topic,
-		Input:          maps.Clone(step.request.Context),
+		Input:          maps.Clone(handlerInput(step.request, execution.ExecutionID)),
 		Status:         ServiceCallStatusAvailable,
 		Response:       map[string]any{},
 		AvailableAt:    step.now,
 		CreatedAt:      step.now,
 		UpdatedAt:      step.now,
-	})
-	if err != nil {
-		return ServiceCallResult{}, err
 	}
-	return reserved, nil
+	*step.jobWrites = append(*step.jobWrites, ServiceJobWrite{Kind: ServiceJobReserve, Result: result, Now: step.now})
+	return result, nil
 }
 
 func (step advanceStep) handleGatewayBlock(idx int, execution ExecutionState, block BlockSpec) {
 	step.completeBlock(block.ID)
-	next, err := selectConditionalOutgoing(block, step.request.Context)
+	var next FlowEdgeSpec
+	var err error
+	if step.version.Definition.Semantics == "bpmn" {
+		selected, selectErr := step.selectBPMNConditionalOutgoing(execution, block, false)
+		err = selectErr
+		if len(selected) > 0 {
+			next = selected[0]
+		}
+	} else {
+		next, err = selectConditionalOutgoing(block, step.request.Context)
+	}
 	if err != nil {
 		step.markIncident(idx, execution, block, err.Error(), "gateway condition failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
 		return
@@ -236,7 +323,13 @@ func (step advanceStep) handleParallelGatewayBlock(idx int, execution ExecutionS
 }
 
 func (step advanceStep) handleInclusiveGatewayBlock(idx int, execution ExecutionState, block BlockSpec) {
-	selected, err := selectInclusiveOutgoing(block, step.request.Context)
+	var selected []FlowEdgeSpec
+	var err error
+	if step.version.Definition.Semantics == "bpmn" {
+		selected, err = step.selectBPMNConditionalOutgoing(execution, block, true)
+	} else {
+		selected, err = selectInclusiveOutgoing(block, step.request.Context)
+	}
 	if err != nil {
 		step.markIncident(idx, execution, block, err.Error(), "inclusive gateway condition failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
 		return
@@ -260,6 +353,7 @@ func (step advanceStep) fanOutGateway(idx int, execution ExecutionState, block B
 		step.request.ActiveExecutions = append(step.request.ActiveExecutions, ExecutionState{
 			ExecutionID:       childExecutionID,
 			ParentExecutionID: execution.ExecutionID,
+			ScopeExecutionID:  execution.ScopeExecutionID,
 			BlockID:           next.To,
 			Status:            ExecutionStatusActive,
 			ArrivalID:         next.ArrivalID,
@@ -284,6 +378,7 @@ func (step advanceStep) handleJoinBlock(idx int, execution ExecutionState, block
 	if groupID == "" {
 		groupID = execution.ExecutionID
 	}
+	groupID = joinScopeGroup(groupID, execution.ScopeExecutionID)
 	arrived := step.joinArrivals(block.ID, groupID)
 	arrived[arrivalID] = true
 	step.setJoinArrivals(block.ID, groupID, arrived)
@@ -309,7 +404,7 @@ func (step advanceStep) handleJoinBlock(idx int, execution ExecutionState, block
 		if otherGroup == "" {
 			otherGroup = other.ExecutionID
 		}
-		if otherGroup == groupID {
+		if joinScopeGroup(otherGroup, other.ScopeExecutionID) == groupID {
 			step.request.ActiveExecutions[executionIndex].Status = ExecutionStatusCompleted
 			step.request.ActiveExecutions[executionIndex].UpdatedAt = step.now
 		}
@@ -317,6 +412,247 @@ func (step advanceStep) handleJoinBlock(idx int, execution ExecutionState, block
 	step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, workflow.EventTypeJoinCompleted, "join completed", func(next FlowEdgeSpec) map[string]any {
 		return workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadEdgeID(next.ID), workflow.PayloadTo(next.To))
 	})
+}
+
+func (step advanceStep) handleBPMNInclusiveJoin(idx int, execution ExecutionState, block BlockSpec) {
+	groupID := bpmnJoinGroup(execution.ScopeExecutionID)
+	arrived := step.joinArrivals(block.ID, groupID)
+	arrival := execution.ArrivalID
+	if arrival == "" {
+		arrival = execution.BlockID
+	}
+	arrived[arrival] = true
+	step.setJoinArrivals(block.ID, groupID, arrived)
+	step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+	step.request.ActiveExecutions[idx].UpdatedAt = step.now
+}
+
+func (step advanceStep) handleBPMNGatewayJoin(idx int, execution ExecutionState, block BlockSpec, inclusive bool) bool {
+	groupID := bpmnJoinGroup(execution.ScopeExecutionID)
+	arrivals := step.joinArrivals(block.ID, groupID)
+	arrivalID := execution.ArrivalID
+	if arrivalID == "" {
+		arrivalID = execution.BlockID
+	}
+	arrivals[arrivalID] = true
+	step.setJoinArrivals(block.ID, groupID, arrivals)
+	if !inclusive && !step.allBPMNIncomingArrived(block, arrivals) {
+		step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+		step.request.ActiveExecutions[idx].UpdatedAt = step.now
+		return true
+	}
+	if inclusive {
+		step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+		step.request.ActiveExecutions[idx].UpdatedAt = step.now
+		return true
+	}
+	step.clearJoinArrivals(block.ID, groupID)
+	step.completeGatewayArrivals(block.ID, groupID, execution.ExecutionID)
+	step.completeBlock(block.ID)
+	step.addEvent(execution.ExecutionID, workflow.EventTypeJoinCompleted, "parallel gateway join completed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+	step.advanceBPMNGateway(idx, execution, block)
+	return true
+}
+
+func (step advanceStep) allBPMNIncomingArrived(block BlockSpec, arrived map[string]bool) bool {
+	count := 0
+	for _, source := range step.version.Definition.Blocks {
+		for _, edge := range source.Outgoing {
+			if edge.To != block.ID {
+				continue
+			}
+			count++
+			arrivalID := edge.ArrivalID
+			if arrivalID == "" {
+				arrivalID = edge.ID
+			}
+			if !arrived[arrivalID] {
+				return false
+			}
+		}
+	}
+	return count > 0
+}
+
+func (step advanceStep) completeGatewayArrivals(blockID, groupedScopeID, keepExecutionID string) {
+	for idx, candidate := range step.request.ActiveExecutions {
+		if candidate.ExecutionID == keepExecutionID || candidate.BlockID != blockID || !isLiveExecution(candidate) {
+			continue
+		}
+		group := candidate.ParentExecutionID
+		if group == "" {
+			group = candidate.ExecutionID
+		}
+		matches := joinScopeGroup(group, candidate.ScopeExecutionID) == groupedScopeID
+		if step.version.Definition.Semantics == "bpmn" {
+			matches = bpmnJoinGroup(candidate.ScopeExecutionID) == groupedScopeID
+		}
+		if matches {
+			step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+			step.request.ActiveExecutions[idx].UpdatedAt = step.now
+		}
+	}
+}
+
+func (step advanceStep) advanceBPMNGateway(idx int, execution ExecutionState, block BlockSpec) {
+	if len(block.Outgoing) == 0 {
+		step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+		return
+	}
+	outgoing := block.Outgoing
+	if block.Kind == BlockKindInclusiveGateway {
+		var err error
+		outgoing, err = step.selectBPMNConditionalOutgoing(execution, block, true)
+		if err != nil {
+			step.markIncident(idx, execution, block, err.Error(), "inclusive gateway condition failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+			return
+		}
+	}
+	if len(outgoing) == 1 {
+		next := outgoing[0]
+		step.activateNextBlockFromEdge(idx, next.To, execution.ExecutionID, next.ID, next.ArrivalID)
+		step.addActivatedEvent(execution.ExecutionID, next.To, next.ID)
+		return
+	}
+	step.request.ActiveExecutions[idx].Status = ExecutionStatusActive
+	eventType := workflow.EventTypeParallelRouted
+	if block.Kind == BlockKindInclusiveGateway {
+		eventType = workflow.EventTypeInclusiveRouted
+	}
+	step.fanOutGateway(idx, execution, block, outgoing, eventType)
+}
+
+func joinScopeGroup(groupID, scopeExecutionID string) string {
+	if scopeExecutionID == "" {
+		return groupID
+	}
+	return scopeExecutionID + "/" + groupID
+}
+
+func (step advanceStep) isGatewayJoin(block BlockSpec) bool {
+	incoming := 0
+	for _, candidate := range step.version.Definition.Blocks {
+		for _, edge := range candidate.Outgoing {
+			if edge.To == block.ID {
+				incoming++
+			}
+		}
+	}
+	return incoming > 1
+}
+
+func (step advanceStep) canReach(from, target string) bool {
+	blocks := step.version.Definition.BlockMap()
+	seen := map[string]bool{}
+	var walk func(string) bool
+	walk = func(id string) bool {
+		if id == target {
+			return true
+		}
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		for _, edge := range blocks[id].Outgoing {
+			if walk(edge.To) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(from)
+}
+
+func (step advanceStep) reconcileBPMNJoins() bool {
+	if step.version.Definition.Semantics != "bpmn" {
+		return false
+	}
+	changed := false
+	blocks := step.version.Definition.BlockMap()
+	for idx := range step.request.ActiveExecutions {
+		execution := step.request.ActiveExecutions[idx]
+		if execution.Status != ExecutionStatusWaiting {
+			continue
+		}
+		block, ok := blocks[execution.BlockID]
+		if !ok || block.Kind != BlockKindInclusiveGateway || !step.isGatewayJoin(block) {
+			continue
+		}
+		pending := false
+		for _, other := range step.request.ActiveExecutions {
+			if !isLiveExecution(other) || other.ExecutionID == execution.ExecutionID || other.ScopeExecutionID != execution.ScopeExecutionID || other.BlockID == block.ID {
+				continue
+			}
+			if step.canReach(other.BlockID, block.ID) {
+				pending = true
+				break
+			}
+		}
+		if pending {
+			continue
+		}
+		groupID := bpmnJoinGroup(execution.ScopeExecutionID)
+		for otherIndex, other := range step.request.ActiveExecutions {
+			if otherIndex != idx && other.BlockID == block.ID && other.ScopeExecutionID == execution.ScopeExecutionID && isLiveExecution(other) {
+				step.request.ActiveExecutions[otherIndex].Status = ExecutionStatusCompleted
+				step.request.ActiveExecutions[otherIndex].UpdatedAt = step.now
+			}
+		}
+		step.clearJoinArrivals(block.ID, groupID)
+		step.completeBlock(block.ID)
+		step.addEvent(execution.ExecutionID, workflow.EventTypeJoinCompleted, "inclusive gateway join completed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+		if len(block.Outgoing) == 0 {
+			step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+		} else {
+			step.advanceBPMNGateway(idx, execution, block)
+		}
+		changed = true
+	}
+	return changed
+}
+
+func (step advanceStep) handleSubprocessBlock(idx int, execution ExecutionState, block BlockSpec) {
+	if execution.Status == ExecutionStatusWaiting {
+		return
+	}
+	if block.ChildStart == "" {
+		step.handleUnsupportedBlock(idx, execution, block)
+		return
+	}
+	if err := applySubprocessInputMappings(step.request, execution.ExecutionID, block.InputMappings); err != nil {
+		step.markIncident(idx, execution, block, err.Error(), "subprocess input mapping failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+		return
+	}
+	step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+	step.request.ActiveExecutions[idx].UpdatedAt = step.now
+	childID := uuid.NewString()
+	step.request.ActiveExecutions = append(step.request.ActiveExecutions, ExecutionState{
+		ExecutionID: childID, ParentExecutionID: execution.ExecutionID, BlockID: block.ChildStart,
+		Status: ExecutionStatusActive, ScopeExecutionID: execution.ExecutionID, StartedAt: step.now, UpdatedAt: step.now,
+	})
+	step.request.Blocks[block.ID] = BlockState{BlockID: block.ID, Status: BlockRuntimeStatusWaiting, ExecutionID: execution.ExecutionID}
+	step.request.Blocks[block.ChildStart] = BlockState{BlockID: block.ChildStart, Status: BlockRuntimeStatusActive, ExecutionID: childID, ActivatedAt: new(step.now)}
+	step.addEvent(execution.ExecutionID, workflow.EventTypeStepActivated, "subprocess started", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadTo(block.ChildStart)))
+	step.addActivatedEvent(childID, block.ChildStart, "")
+}
+
+func hasBPMNErrorBoundary(definition WorkflowDefinition, activityID, code string) bool {
+	blocks := definition.BlockMap()
+	activityIDs := map[string]bool{}
+	for current := activityID; current != ""; current = blocks[current].ParentID {
+		activityIDs[current] = true
+	}
+	for _, scope := range definition.Scopes {
+		if !activityIDs[scope.ActivityID] {
+			continue
+		}
+		for _, interrupt := range scope.Interrupts {
+			if interrupt.ErrorCode == "*" || interrupt.ErrorCode == code {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (step advanceStep) handleRaceBlock(idx int, execution ExecutionState, block BlockSpec) {
@@ -337,6 +673,7 @@ func (step advanceStep) handleRaceBlock(idx int, execution ExecutionState, block
 		child := ExecutionState{
 			ExecutionID:       childExecutionID,
 			ParentExecutionID: groupID,
+			ScopeExecutionID:  execution.ScopeExecutionID,
 			BlockID:           block.ID,
 			Status:            ExecutionStatusWaiting,
 			WaitingTopic:      next.WaitTopic,
@@ -424,6 +761,10 @@ func (step advanceStep) handleReceiveBlock(idx int, execution ExecutionState, bl
 }
 
 func (step advanceStep) handleTimerBlock(idx int, execution ExecutionState, block BlockSpec) {
+	if step.version.Definition.Semantics == "bpmn" && block.ThrowKind == "conditionCatch" {
+		step.handleConditionCatchBlock(idx, execution, block)
+		return
+	}
 	if execution.Status == ExecutionStatusWaiting {
 		current := step.completeBlock(block.ID)
 		current.WakeUpAt = nil
@@ -452,6 +793,33 @@ func (step advanceStep) handleTimerBlock(idx int, execution ExecutionState, bloc
 	step.addEvent(execution.ExecutionID, workflow.EventTypeTimerScheduled, "timer scheduled", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadWakeUpAt(wakeUpAt)))
 }
 
+func (step advanceStep) handleConditionCatchBlock(idx int, execution ExecutionState, block BlockSpec) {
+	matched, err := workflow.EvaluateCondition(block.ThrowCode, step.request.Context)
+	if err != nil {
+		step.markIncident(idx, execution, block, err.Error(), "conditional catch expression failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+		return
+	}
+	if !matched {
+		step.request.ActiveExecutions[idx].Status = ExecutionStatusWaiting
+		step.request.ActiveExecutions[idx].WakeUpAt = nil
+		step.request.ActiveExecutions[idx].UpdatedAt = step.now
+		current := step.request.Blocks[block.ID]
+		current.Status = BlockRuntimeStatusWaiting
+		current.WakeUpAt = nil
+		step.request.Blocks[block.ID] = current
+		if execution.Status != ExecutionStatusWaiting {
+			step.addEvent(execution.ExecutionID, workflow.EventTypeStepWaiting, "execution is waiting for condition", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+		}
+		return
+	}
+	current := step.completeBlock(block.ID)
+	current.WakeUpAt = nil
+	step.request.Blocks[block.ID] = current
+	step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, execution, block, workflow.EventTypeConditionMatched, "conditional catch condition matched", func(edge FlowEdgeSpec) map[string]any {
+		return workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadEdgeID(edge.ID), workflow.PayloadTo(edge.To))
+	})
+}
+
 func (step advanceStep) handleFinishBlock(execution ExecutionState, block BlockSpec) {
 	step.completeBlock(block.ID)
 	for executionIndex := range step.request.ActiveExecutions {
@@ -471,6 +839,11 @@ func (step advanceStep) handleKillBlock(idx int, execution ExecutionState, block
 	step.completeBlock(block.ID)
 	step.request.ActiveExecutions[idx].Status = ExecutionStatusKilled
 	step.request.ActiveExecutions[idx].UpdatedAt = step.now
+	if step.version.Definition.Semantics == "bpmn" && block.EndStatus == "terminate" {
+		step.terminateScope(execution)
+		step.request.ActiveExecutions[idx].ThrowKind = block.ThrowKind
+		step.request.ActiveExecutions[idx].ThrowCode = block.ThrowCode
+	}
 	step.addEvent(execution.ExecutionID, workflow.EventTypeTokenKilled, "execution token reached kill block", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
 }
 
@@ -496,7 +869,11 @@ func (step advanceStep) activateNextBlock(idx int, blockID, executionID string) 
 
 func (step advanceStep) activateNextBlockFromEdge(idx int, blockID, executionID, edgeID, arrivalID string) {
 	activateExecution(step.request, idx, blockID, executionID, step.now)
+	if arrivalID == "" && edgeID != "" && step.version.Definition.Semantics == "bpmn" {
+		arrivalID = edgeID
+	}
 	step.request.ActiveExecutions[idx].ArrivalID = arrivalID
+	// The containing subprocess instance is carried through every ordinary edge.
 	step.request.ActiveExecutions[idx].DelayedTarget = ""
 	step.request.ActiveExecutions[idx].DelayedEdgeID = ""
 	step.request.ActiveExecutions[idx].RaceGroupID = ""
@@ -506,6 +883,86 @@ func (step advanceStep) activateNextBlockFromEdge(idx int, blockID, executionID,
 		block.ExecutionID = executionID
 		step.request.Blocks[blockID] = block
 	}
+}
+
+func (step advanceStep) terminateScope(execution ExecutionState) {
+	processScope := execution.ScopeExecutionID
+	if processScope == "" {
+		for index, candidate := range step.request.ActiveExecutions {
+			if candidate.ExecutionID != execution.ExecutionID && isLiveExecution(candidate) {
+				step.cancelExecution(index)
+			}
+		}
+		return
+	}
+	scopeIDs := map[string]bool{processScope: true}
+	ids := map[string]bool{execution.ExecutionID: true}
+	blocks := step.version.Definition.BlockMap()
+	for changed := true; changed; {
+		changed = false
+		for _, candidate := range step.request.ActiveExecutions {
+			if candidate.ExecutionID == execution.ExecutionID || (!scopeIDs[candidate.ScopeExecutionID] && !ids[candidate.ParentExecutionID]) {
+				continue
+			}
+			if !ids[candidate.ExecutionID] {
+				ids[candidate.ExecutionID] = true
+				if blocks[candidate.BlockID].Kind == BlockKindSubprocess {
+					scopeIDs[candidate.ExecutionID] = true
+				}
+				changed = true
+			}
+		}
+	}
+	for index, candidate := range step.request.ActiveExecutions {
+		if candidate.ExecutionID != execution.ExecutionID && ids[candidate.ExecutionID] && isLiveExecution(candidate) {
+			step.cancelExecution(index)
+		}
+	}
+}
+
+func (step advanceStep) reconcileSubprocesses() bool {
+	changed := false
+	blocks := step.version.Definition.BlockMap()
+	for idx := range step.request.ActiveExecutions {
+		parent := step.request.ActiveExecutions[idx]
+		if parent.Status != ExecutionStatusWaiting {
+			continue
+		}
+		block, ok := blocks[parent.BlockID]
+		if !ok || block.Kind != BlockKindSubprocess {
+			continue
+		}
+		activeChild := false
+		for _, child := range step.request.ActiveExecutions {
+			if child.ScopeExecutionID == parent.ExecutionID && isLiveExecution(child) {
+				activeChild = true
+				break
+			}
+		}
+		if activeChild {
+			continue
+		}
+		if err := applySubprocessOutputMappings(step.request, parent.ExecutionID, block.OutputMappings); err != nil {
+			step.markIncident(idx, parent, block, err.Error(), "subprocess output mapping failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadError(err.Error())))
+			changed = true
+			continue
+		}
+		step.completeBlock(block.ID)
+		step.request.ActiveExecutions[idx].Status = ExecutionStatusActive
+		step.request.ActiveExecutions[idx].UpdatedAt = step.now
+		if len(block.Outgoing) == 0 {
+			step.request.ActiveExecutions[idx].Status = ExecutionStatusCompleted
+		} else {
+			step.completeAndActivateFirstOutgoingFromCompletedBlock(idx, parent, block, workflow.EventTypeStepCompleted, "subprocess completed", func(next FlowEdgeSpec) map[string]any {
+				return workflow.NewEventPayload(workflow.PayloadBlockID(block.ID), workflow.PayloadEdgeID(next.ID), workflow.PayloadTo(next.To))
+			})
+		}
+		if len(block.Outgoing) == 0 {
+			step.addEvent(parent.ExecutionID, workflow.EventTypeStepCompleted, "subprocess completed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
+		}
+		changed = true
+	}
+	return changed
 }
 
 func (step advanceStep) scheduleDelayedRoute(idx int, execution ExecutionState, block BlockSpec, next FlowEdgeSpec) {

@@ -6,9 +6,10 @@ description: Use @xyflow/react for OrqFlow's runtime workflow graph and any expl
 # React Flow in OrqFlow
 
 The shared graph implementation is `apps/web/src/routes/-components/flow-canvas.tsx`.
-Reuse its `WorkflowNode`/`WorkflowEdge` types and layout helpers before adding
-another canvas or graph model. Keep graph derivation pure and test it without a
-browser where possible.
+Reuse its graph types and layout helpers in the visual modeler under
+`apps/web/src/routes/-components/modeler/`. Keep graph derivation pure and test
+it without a browser where possible. The modeler edits complete native graph
+documents; preserve unedited fields, outgoing edge order, scopes and mappings.
 
 ## Project rules
 

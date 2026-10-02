@@ -33,17 +33,10 @@ func Build(ctx context.Context, cfg config.RuntimeConfig) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	success := false
-	defer func() {
-		if !success {
-			_ = store.Close()
-		}
-	}()
 	service := appruntime.NewService(store)
 	service.ConfigureWorker(cfg.WorkerID, cfg.WorkerBatchSize, cfg.WorkerConcurrency, cfg.WorkerLeaseTTL)
 	handler := httpapi.New(service, httpapi.Options{ControlToken: cfg.ControlToken, DeployToken: cfg.DeployToken, WorkerToken: cfg.WorkerToken, WebDir: webDistDir(cfg.ProjectRoot)})
 	runtime := &Runtime{Config: cfg, Logger: logger, Store: store, Service: service, HTTPServer: &http.Server{Addr: cfg.HTTPAddr, Handler: handler}}
-	success = true
 	return runtime, nil
 }
 

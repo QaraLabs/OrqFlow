@@ -1,0 +1,397 @@
+{
+  "schemaVersion": "orqflow/v1",
+  "semantics": "bpmn",
+  "name": "OrderFulfillment",
+  "entry": {
+    "description": "BPMN process entry"
+  },
+  "blocks": [
+    {
+      "id": "approval",
+      "parentId": "fulfillment",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 1150,
+        "y": 240,
+        "width": 160,
+        "height": 90
+      },
+      "title": "Dispatch approval",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "approved",
+          "from": "approval",
+          "to": "dispatch"
+        }
+      ],
+      "topic": "dispatch-approved",
+      "input": {}
+    },
+    {
+      "id": "cancelled",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 780,
+        "y": 595,
+        "width": 60,
+        "height": 60
+      },
+      "title": "Cancelled",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "charge",
+      "parentId": "fulfillment",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 780,
+        "y": 335,
+        "width": 160,
+        "height": 90
+      },
+      "title": "Charge payment",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "payment-ready",
+          "from": "charge",
+          "to": "join"
+        }
+      ],
+      "topic": "charge-payment",
+      "input": {}
+    },
+    {
+      "id": "completed",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 1780,
+        "y": 260,
+        "width": 60,
+        "height": 60
+      },
+      "title": "Completed",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "deadline",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 550,
+        "y": 425,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Deadline expired",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "expired",
+          "from": "deadline",
+          "to": "reject"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "decision",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 350,
+        "y": 260,
+        "width": 60,
+        "height": 60
+      },
+      "title": "Valid amount?",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "valid",
+          "from": "decision",
+          "to": "fulfillment",
+          "condition": "amount \u003e 0"
+        },
+        {
+          "id": "invalid",
+          "from": "decision",
+          "to": "reject",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "dispatch",
+      "parentId": "fulfillment",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1380,
+        "y": 240,
+        "width": 160,
+        "height": 90
+      },
+      "title": "Dispatch order",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "dispatched",
+          "from": "dispatch",
+          "to": "fulfillment-end"
+        }
+      ],
+      "topic": "dispatch-order",
+      "input": {}
+    },
+    {
+      "id": "fulfillment",
+      "childStart": "fulfillment-start",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 480,
+        "y": 100,
+        "width": 1230,
+        "height": 350
+      },
+      "title": "Fulfillment",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "fulfilled",
+          "from": "fulfillment",
+          "to": "completed"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "fulfillment-end",
+      "parentId": "fulfillment",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 1610,
+        "y": 255,
+        "width": 60,
+        "height": 60
+      },
+      "title": "Fulfilled",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "fulfillment-start",
+      "parentId": "fulfillment",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 520,
+        "y": 255,
+        "width": 60,
+        "height": 60
+      },
+      "title": "Begin fulfillment",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "inside-start",
+          "from": "fulfillment-start",
+          "to": "split"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "join",
+      "parentId": "fulfillment",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 1020,
+        "y": 255,
+        "width": 60,
+        "height": 60
+      },
+      "title": "Ready to dispatch",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "approval-ready",
+          "from": "join",
+          "to": "approval"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "payment-error",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 700,
+        "y": 425,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Payment declined",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "declined",
+          "from": "payment-error",
+          "to": "reject"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "reject",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 520,
+        "y": 580,
+        "width": 160,
+        "height": 90
+      },
+      "title": "Notify cancellation",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "notified",
+          "from": "reject",
+          "to": "cancelled"
+        }
+      ],
+      "topic": "notify-cancellation",
+      "input": {}
+    },
+    {
+      "id": "reserve",
+      "parentId": "fulfillment",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 780,
+        "y": 150,
+        "width": 160,
+        "height": 90
+      },
+      "title": "Reserve inventory",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "inventory-ready",
+          "from": "reserve",
+          "to": "join"
+        }
+      ],
+      "topic": "reserve-stock",
+      "input": {}
+    },
+    {
+      "id": "split",
+      "parentId": "fulfillment",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 640,
+        "y": 255,
+        "width": 60,
+        "height": 60
+      },
+      "title": "Reserve and charge",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "reserve-branch",
+          "from": "split",
+          "to": "reserve"
+        },
+        {
+          "id": "charge-branch",
+          "from": "split",
+          "to": "charge"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "start",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 40,
+        "y": 260,
+        "width": 60,
+        "height": 60
+      },
+      "title": "Order received",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "received",
+          "from": "start",
+          "to": "validate"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "validate",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 150,
+        "y": 245,
+        "width": 150,
+        "height": 90
+      },
+      "title": "Validate order",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "validated",
+          "from": "validate",
+          "to": "decision"
+        }
+      ],
+      "topic": "validate-order",
+      "input": {}
+    }
+  ],
+  "scopes": [
+    {
+      "id": "fulfillment::scope",
+      "activityId": "fulfillment",
+      "blocks": [
+        "approval",
+        "charge",
+        "dispatch",
+        "fulfillment",
+        "fulfillment-end",
+        "fulfillment-start",
+        "join",
+        "reserve",
+        "split"
+      ],
+      "interrupts": [
+        {
+          "id": "deadline",
+          "target": "deadline",
+          "duration": "PT5M"
+        },
+        {
+          "id": "payment-error",
+          "target": "payment-error",
+          "errorCode": "PAYMENT_DECLINED"
+        }
+      ]
+    }
+  ]
+}

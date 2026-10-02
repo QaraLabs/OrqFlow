@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -113,9 +115,15 @@ func SetWorkflowSystemMetadata(input map[string]any, snapshot WorkflowSnapshot) 
 }
 
 func ValidateUserContextMutations(mutations map[string]any) error {
-	for path := range mutations {
+	paths := slices.Sorted(maps.Keys(mutations))
+	for index, path := range paths {
 		if _, err := validateUserContextPath(path); err != nil {
 			return fmt.Errorf("invalid mutation path %q: %w", path, err)
+		}
+		for _, previous := range paths[:index] {
+			if strings.HasPrefix(path, previous+".") {
+				return fmt.Errorf("overlapping mutation paths %q and %q", previous, path)
+			}
 		}
 	}
 	return nil
@@ -129,6 +137,11 @@ func validateUserContextPath(path string) ([]string, error) {
 	parts := strings.Split(path, ".")
 	if len(parts) == 0 || parts[0] == "" {
 		return nil, fmt.Errorf("path is required")
+	}
+	for _, part := range parts {
+		if part == "" || strings.TrimSpace(part) != part {
+			return nil, fmt.Errorf("path components must be non-empty and have no surrounding whitespace")
+		}
 	}
 	if IsReservedTopLevelKey(parts[0]) {
 		return nil, fmt.Errorf("top-level keys starting with underscore are reserved")

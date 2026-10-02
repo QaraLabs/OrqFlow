@@ -49,6 +49,7 @@ func newServeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			defer func() { _ = runtime.Store.Close() }()
 			if err := runtime.Serve(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}

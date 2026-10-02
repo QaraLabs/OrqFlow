@@ -93,6 +93,7 @@ type ServiceCallResult struct {
 	Status         ServiceCallStatus `json:"status"`
 	Response       map[string]any    `json:"response,omitempty"`
 	Error          string            `json:"error,omitempty"`
+	ErrorCode      string            `json:"errorCode,omitempty"`
 	WorkerID       string            `json:"workerId,omitempty"`
 	LeaseToken     string            `json:"leaseToken,omitempty"`
 	LeaseExpiresAt *time.Time        `json:"leaseExpiresAt,omitempty"`
@@ -161,25 +162,44 @@ type Request struct {
 }
 
 type ExecutionState struct {
-	ExecutionID       string          `json:"executionId"`
-	ParentExecutionID string          `json:"parentExecutionId,omitempty"`
-	BlockID           string          `json:"blockId"`
-	Status            ExecutionStatus `json:"status"`
-	WaitingTopic      string          `json:"waitingTopic,omitempty"`
-	WakeUpAt          *time.Time      `json:"wakeUpAt,omitempty"`
-	TaskID            string          `json:"taskId,omitempty"`
-	TaskTopic         string          `json:"taskTopic,omitempty"`
-	ArrivalID         string          `json:"arrivalId,omitempty"`
-	DelayedTarget     string          `json:"delayedTarget,omitempty"`
-	DelayedEdgeID     string          `json:"delayedEdgeId,omitempty"`
-	RaceGroupID       string          `json:"raceGroupId,omitempty"`
-	RaceTarget        string          `json:"raceTarget,omitempty"`
-	RaceEdgeID        string          `json:"raceEdgeId,omitempty"`
-	ScopeID           string          `json:"scopeId,omitempty"`
-	ScopeInterruptID  string          `json:"scopeInterruptId,omitempty"`
-	Attempts          int             `json:"attempts,omitempty"`
-	UpdatedAt         time.Time       `json:"updatedAt"`
-	StartedAt         time.Time       `json:"startedAt"`
+	ExecutionID        string          `json:"executionId"`
+	ParentExecutionID  string          `json:"parentExecutionId,omitempty"`
+	BlockID            string          `json:"blockId"`
+	Status             ExecutionStatus `json:"status"`
+	WaitingTopic       string          `json:"waitingTopic,omitempty"`
+	WakeUpAt           *time.Time      `json:"wakeUpAt,omitempty"`
+	TaskID             string          `json:"taskId,omitempty"`
+	TaskTopic          string          `json:"taskTopic,omitempty"`
+	Assignee           string          `json:"assignee,omitempty"`
+	HumanTask          *HumanTaskState `json:"humanTask,omitempty"`
+	ArrivalID          string          `json:"arrivalId,omitempty"`
+	DelayedTarget      string          `json:"delayedTarget,omitempty"`
+	DelayedEdgeID      string          `json:"delayedEdgeId,omitempty"`
+	RaceGroupID        string          `json:"raceGroupId,omitempty"`
+	RaceTarget         string          `json:"raceTarget,omitempty"`
+	RaceEdgeID         string          `json:"raceEdgeId,omitempty"`
+	ScopeID            string          `json:"scopeId,omitempty"`
+	ScopeInterruptID   string          `json:"scopeInterruptId,omitempty"`
+	ScopeExecutionID   string          `json:"scopeExecutionId,omitempty"`
+	ThrowKind          string          `json:"throwKind,omitempty"`
+	ThrowCode          string          `json:"throwCode,omitempty"`
+	ActivationSequence int             `json:"activationSequence,omitempty"`
+	LocalVariables     map[string]any  `json:"localVariables,omitempty"`
+	ActivityVariables  map[string]any  `json:"activityVariables,omitempty"`
+	Attempts           int             `json:"attempts,omitempty"`
+	UpdatedAt          time.Time       `json:"updatedAt"`
+	StartedAt          time.Time       `json:"startedAt"`
+}
+
+// HumanTaskState captures metadata evaluated once when the task is created.
+// Assignment is stored separately on ExecutionState so an explicit unassignment
+// remains empty instead of reverting to the definition's initial assignee.
+type HumanTaskState struct {
+	CandidateUsers  []string   `json:"candidateUsers,omitempty"`
+	CandidateGroups []string   `json:"candidateGroups,omitempty"`
+	FormKey         string     `json:"formKey,omitempty"`
+	DueAt           *time.Time `json:"dueAt,omitempty"`
+	FollowUpAt      *time.Time `json:"followUpAt,omitempty"`
 }
 
 type BlockState struct {
@@ -213,6 +233,35 @@ type RequestEvent struct {
 	OccurredAt  time.Time      `json:"occurredAt"`
 }
 
+type RequestEventPage struct {
+	Items    []RequestEvent `json:"items"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"pageSize"`
+}
+
+type WorkflowOverview struct {
+	Counts    WorkflowOverviewCounts  `json:"counts"`
+	Activity  []WorkflowActivityCount `json:"activity"`
+	Snapshots []WorkflowSnapshotCount `json:"snapshots"`
+}
+
+type WorkflowOverviewCounts struct {
+	Active    int `json:"active"`
+	Incidents int `json:"incidents"`
+	History   int `json:"history"`
+}
+type WorkflowActivityCount struct {
+	BlockID   string `json:"blockId"`
+	Active    int    `json:"active"`
+	Waiting   int    `json:"waiting"`
+	Incidents int    `json:"incidents"`
+}
+type WorkflowSnapshotCount struct {
+	SnapshotID string `json:"snapshotId"`
+	Count      int    `json:"count"`
+}
+
 type OperatorAction struct {
 	Action           string `json:"action"`
 	ExpectedRevision int64  `json:"expectedRevision"`
@@ -222,10 +271,42 @@ type OperatorAction struct {
 }
 
 type TaskCompletionInput struct {
-	RequestID string         `json:"requestId"`
-	TaskID    string         `json:"taskId"`
-	Topic     string         `json:"topic,omitempty"`
-	Output    map[string]any `json:"output,omitempty"`
+	RequestID        string         `json:"requestId,omitempty"`
+	TaskID           string         `json:"taskId"`
+	Topic            string         `json:"topic,omitempty"`
+	ExpectedRevision int64          `json:"expectedRevision,omitempty"`
+	Output           map[string]any `json:"output,omitempty"`
+}
+
+type TaskClaimInput struct {
+	TaskID           string `json:"taskId,omitempty"`
+	ExpectedRevision int64  `json:"expectedRevision"`
+	Assignee         string `json:"assignee"`
+}
+
+type TaskListItem struct {
+	TaskID             string     `json:"taskId"`
+	RequestID          string     `json:"requestId"`
+	ExecutionID        string     `json:"executionId"`
+	WorkflowID         string     `json:"workflowId"`
+	WorkflowSnapshotID string     `json:"workflowSnapshotId"`
+	BlockID            string     `json:"blockId"`
+	Topic              string     `json:"topic"`
+	Title              string     `json:"title"`
+	Assignee           string     `json:"assignee,omitempty"`
+	CandidateUsers     []string   `json:"candidateUsers,omitempty"`
+	CandidateGroups    []string   `json:"candidateGroups,omitempty"`
+	FormKey            string     `json:"formKey,omitempty"`
+	DueAt              *time.Time `json:"dueAt,omitempty"`
+	FollowUpAt         *time.Time `json:"followUpAt,omitempty"`
+	Revision           int64      `json:"revision"`
+}
+
+type TaskListPage struct {
+	Items    []TaskListItem `json:"items"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"pageSize"`
 }
 
 type WorkflowSnapshot struct {

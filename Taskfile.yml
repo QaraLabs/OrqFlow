@@ -18,6 +18,11 @@ tasks:
     cmds:
       - sqlc generate
       - go run ./cmd/orqc generate examples/worker/workflow.orq examples/worker/gen
+      - go run ./cmd/orqc import-bpmn examples/migration/order.bpmn examples/migration/order.orq.json --report examples/migration/order.import.json
+      - go run ./cmd/orqc generate examples/migration/order.orq.json examples/migration/gen --package order
+      - go run ./cmd/orqc generate examples/migration/order.orq.json examples/typed-migration/gen --package typedmigration --bindings examples/typed-migration/bindings.json
+      - go run ./cmd/orqc import-bpmn examples/bpmn/process_a.bpmn examples/bpmn/process_a.orq.json --report examples/bpmn/process_a.import.json
+      - go run ./cmd/orqc import-bpmn examples/bpmn/process_b.bpmn examples/bpmn/process_b.orq.json --report examples/bpmn/process_b.import.json
 
   build:
     desc: Build Go binaries and the web app
@@ -55,6 +60,7 @@ tasks:
     cmds:
       - mkdir -p bin
       - go build -o bin/orqflow-example-worker ./examples/worker
+      - go build -o bin/orqflow-order-worker ./examples/migration
 
   check:
     desc: Run tests and lint
@@ -95,7 +101,9 @@ tasks:
           bin/orqflow serve &
           runtime_pid=$!
           worker_pid=
+          order_worker_pid=
           cleanup() {
+            [ -z "$order_worker_pid" ] || kill "$order_worker_pid" 2>/dev/null || true
             [ -z "$worker_pid" ] || kill "$worker_pid" 2>/dev/null || true
             kill "$runtime_pid" 2>/dev/null || true
           }
@@ -106,9 +114,11 @@ tasks:
             kill -0 "$runtime_pid" 2>/dev/null || exit 1
             sleep 1
           done
-          bin/orqflow deploy examples/quickstart/workflow.orq examples/approval/workflow.orq examples/worker/workflow.orq --local
+          bin/orqflow deploy examples/quickstart/workflow.orq examples/approval/workflow.orq examples/worker/workflow.orq examples/migration/order.orq.json --local
           bin/orqflow-example-worker &
           worker_pid=$!
+          bin/orqflow-order-worker &
+          order_worker_pid=$!
           echo "Frontend: http://127.0.0.1:5173"
           pnpm --filter @orqflow/web dev
         '

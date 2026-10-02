@@ -31,6 +31,10 @@ const (
 	routeOperatorRuntime        = "/api/v1/operator/runtime"
 	routeOperatorStream         = "/api/v1/operator/stream"
 	routeOperatorJobs           = "/api/v1/operator/jobs"
+	routeOperatorTasks          = "/api/v1/operator/tasks"
+	routeOperatorTasksByID      = routeOperatorTasks + "/"
+	routeOperatorWorkflows      = "/api/v1/operator/workflows/"
+	routeOperatorSnapshots      = "/api/v1/operator/snapshots/"
 )
 
 const (

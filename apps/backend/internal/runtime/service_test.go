@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/QaraLabs/OrqFlow/packages/go/orqgraph"
 )
 
 func TestWorkflowAccessors(t *testing.T) {
@@ -129,7 +130,7 @@ func TestManualTaskCompletionResumesWorkflow(t *testing.T) {
 		Entry: workflow.EntrySpec{Schema: map[string]any{workflow.SchemaKeyType: string(workflow.SchemaTypeObject)}},
 		Blocks: []workflow.BlockSpec{
 			{ID: "start", Kind: workflow.BlockKindStart, Outgoing: []workflow.FlowEdgeSpec{edge("start", "review")}},
-			{ID: "review", Kind: workflow.BlockKindTask, Task: "ReviewOrder", Duration: "1h", Outgoing: []workflow.FlowEdgeSpec{edge("review", "done")}},
+			{ID: "review", Kind: workflow.BlockKindTask, Task: "ReviewOrder", Duration: "1h", HumanTask: &orqgraph.HumanTaskSpec{CandidateUsers: "alice,bob", FormKey: "review-form"}, Outgoing: []workflow.FlowEdgeSpec{edge("review", "done")}},
 			{ID: "done", Kind: workflow.BlockKindFinish},
 		},
 	}
@@ -151,7 +152,15 @@ func TestManualTaskCompletionResumesWorkflow(t *testing.T) {
 	if !hasEvent(repo.events, workflow.EventTypeTaskCreated) {
 		t.Fatalf("expected task_created event, got %+v", repo.events)
 	}
-	completed, err := service.CompleteTask(ctx, workflow.TaskCompletionInput{RequestID: request.RequestID, TaskID: execution.TaskID, Topic: "review-order", Output: map[string]any{"approved": true}}, "complete")
+	page, err := service.ListTasks(ctx, definition.Name, 1, 10)
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].TaskID != execution.TaskID || page.Items[0].FormKey != "review-form" || len(page.Items[0].CandidateUsers) != 2 {
+		t.Fatalf("task discovery omitted active user task: page=%+v err=%v", page, err)
+	}
+	claimed, err := service.ClaimTask(ctx, workflow.TaskClaimInput{TaskID: execution.TaskID, ExpectedRevision: waiting.Revision, Assignee: "alice"}, "claim")
+	if err != nil || claimed.ActiveExecutions[0].Assignee != "alice" {
+		t.Fatalf("task claim failed: request=%+v err=%v", claimed, err)
+	}
+	completed, err := service.CompleteTask(ctx, workflow.TaskCompletionInput{RequestID: request.RequestID, TaskID: execution.TaskID, Topic: "review-order", ExpectedRevision: claimed.Revision, Output: map[string]any{"approved": true}}, "complete")
 	if err != nil {
 		t.Fatal(err)
 	}

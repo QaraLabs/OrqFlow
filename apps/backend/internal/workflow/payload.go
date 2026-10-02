@@ -93,6 +93,7 @@ func matchesType(expected string, value any) bool {
 		case float64, float32, int, int32, int64:
 			return true
 		}
+		return false
 	case SchemaTypeInteger:
 		switch value := value.(type) {
 		case int, int32, int64:
@@ -100,6 +101,7 @@ func matchesType(expected string, value any) bool {
 		case float64:
 			return value == math.Trunc(value)
 		}
+		return false
 	case SchemaTypeBoolean:
 		_, ok := value.(bool)
 		return ok

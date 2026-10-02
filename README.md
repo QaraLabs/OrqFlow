@@ -1,17 +1,19 @@
 # OrqFlow
 
-OrqFlow is a developer-first workflow runtime for versioned `.orq` files. It
-keeps the useful Camunda execution model—durable waits, external jobs, retries,
-incidents, parallel routing, timers and message correlation—without a modeler,
-broker, generated transport stack or embedded business-service HTTP server.
+OrqFlow is a Go workflow runtime with explicit, versioned execution graphs,
+Postgres durability, generated worker bindings and an operator console. Import
+Camunda BPMN into `.orq.json`, or author typed contracts in `.orq`. Nested
+subprocesses, parallel work, durable waits, boundary events and external workers
+share one runtime.
 
 ## Components
 
 - `orqflow`: Postgres runtime, HTTP API and operator UI.
-- `orqc`: contract validation, compatibility checks and Go worker generation.
+- `orqc`: BPMN import, graph/contract validation and Go worker generation.
 - `orqlsp`: editor diagnostics for `.orq` files.
 - `apps/web`: request, incident and job operations.
 - `packages/go/orqclient`: external worker client.
+- `packages/go/orqgraph`, `orqbpmn`, `orqexpr`: public graph, import and expression libraries.
 
 Each workflow has its own active immutable snapshot. Running requests stay
 pinned to the snapshot selected at creation, so redeploying a workflow affects
@@ -19,17 +21,27 @@ only its new requests.
 
 ## Documentation
 
-See the [complete guide](docs/guide.md) for the contract language, control-flow
-steps, CLI, deployment model, request and worker APIs, operator UI,
-configuration, scaling, and runtime guarantees. Runnable contracts are under
+Start with [getting started](docs/getting-started.md), or use the
+[Russian local runbook](docs/quickstart-ru.md) for setup and end-to-end cases.
+Then read [OrqFlow concepts](docs/concepts.md), the [operator guide](docs/operator-guide.md),
+and [workflow version lifecycle](docs/version-lifecycle.md). The focused
+[Camunda migration guide](docs/bpmn.md), [execution architecture](docs/architecture.md),
+[operations](docs/operations.md), [testing](docs/testing.md), and
+[dependency security](docs/security-checks.md) pages cover
+deployment and runtime details. The [complete guide](docs/guide.md) is the
+language, CLI, and HTTP API reference. Runnable contracts are available under
 [`examples/`](examples/README.md).
+Go integrations are covered by the [SDK guide](docs/go-sdk.md) and
+[typed bindings](docs/typed-bindings.md); [graph diff](docs/graph-diff.md)
+documents definition comparison.
 
 ## Local development
 
 ```sh
 nix develop
-cp .env.example .env
+if [ ! -f .env ]; then cp .env.example .env; fi
 task setup
+task generate
 task example
 ```
 
@@ -44,15 +56,31 @@ is unavailable. To use an existing Postgres instead, set only
 changed.
 
 `task example` starts one backend and the Vite frontend, deploys the quickstart,
-approval, and worker workflows into that runtime, and serves the web UI at
+approval, worker, and imported order workflows into that runtime, and serves the web UI at
 <http://127.0.0.1:5173>. The routes are `/` for workflow operations, `/jobs`
-for the job queue, and `/swagger` for the API explorer.
+for the job queue, `/modeler` for workflow editing, and `/swagger` for the API
+explorer. See the [workflow modeler guide](docs/modeler.md) for import, editing,
+validation and deployment behavior.
+It builds the runtime and bundled workers; run `task build` to create all four
+CLI/web production build outputs, including `./bin/orqc`.
 
 Deploy one or more workflows:
 
 ```sh
 ./bin/orqflow deploy path/to/first.orq path/to/second.orq --local
 ```
+
+Import and deploy an existing Camunda process:
+
+```sh
+./bin/orqc import-bpmn process.bpmn process.orq.json --report import.json
+./bin/orqc generate process.orq.json gen --package process
+./bin/orqflow deploy process.orq.json --local
+```
+
+The import report accounts for executable elements and rejects unsupported
+constructs. [Compatibility scope](docs/bpmn.md) and two larger imported reference
+diagrams are included; arbitrary Camunda extensions are not silently accepted.
 
 Generate typed Go worker bindings:
 
@@ -65,7 +93,7 @@ the entry command to OrqFlow over HTTP.
 
 ## Workflows and requests
 
-The exact, case-sensitive DSL flow name is its `workflowId`. List active
+The exact, case-sensitive flow name or BPMN process ID is its `workflowId`. List active
 workflow snapshots with `GET /api/v1/workflows` and start a request by ID with
 raw JSON:
 

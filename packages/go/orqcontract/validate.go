@@ -33,6 +33,11 @@ func Validate(doc *Document) error {
 		}
 	}
 	for _, st := range doc.Structs {
+		switch st.Kind {
+		case StructEntity, StructType, StructEvent, StructCommand:
+		default:
+			return fmt.Errorf("%s %s has unsupported struct kind %q", st.Kind, st.Name, st.Kind)
+		}
 		if err := addType(types, st.Name, string(st.Kind)); err != nil {
 			return err
 		}

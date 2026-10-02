@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
-	"slices"
 
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
@@ -16,10 +15,13 @@ func renderNativeGo(doc *orqcontract.Document, pkg string) ([]byte, error) {
 	if usesUUIDScalar(doc) || len(doc.Cubes) > 0 || len(doc.Flows) > 0 {
 		f("import (\n")
 		if len(doc.Cubes) > 0 || len(doc.Flows) > 0 {
-			f("\t\"context\"\n\t\"github.com/QaraLabs/OrqFlow/packages/go/orqclient\"\n")
+			f("\t\"context\"\n")
 		}
-		if slices.ContainsFunc(doc.Cubes, func(cube orqcontract.Cube) bool { return len(cube.Errors) > 0 }) {
+		if len(doc.Cubes) > 0 {
 			f("\t\"fmt\"\n")
+		}
+		if len(doc.Cubes) > 0 || len(doc.Flows) > 0 {
+			f("\n\t\"github.com/QaraLabs/OrqFlow/packages/go/orqclient\"\n")
 		}
 		if usesUUIDScalar(doc) {
 			f("\t\"github.com/google/uuid\"\n")
@@ -40,8 +42,12 @@ func renderNativeGo(doc *orqcontract.Document, pkg string) ([]byte, error) {
 
 func renderFlows(b *bytes.Buffer, doc *orqcontract.Document) {
 	for _, flow := range doc.Flows {
+		clientType := orqcontract.ExportName(flow.Name) + "Client"
+		fmt.Fprintf(b, "type %s struct { api *orqclient.Client }\n\n", clientType)
+		fmt.Fprintf(b, "func New%s(config orqclient.Config) *%s { return &%s{api: orqclient.NewClient(config)} }\n\n", clientType, clientType, clientType)
 		for _, receiver := range doc.Receivers {
 			if receiver.Name == flow.Receiver {
+				fmt.Fprintf(b, "func (c *%s) Start(ctx context.Context, businessKey string, input %s) (orqclient.Request, error) { return c.api.StartRequest(ctx, %q, businessKey, input) }\n\n", clientType, orqcontract.ExportName(receiver.Accepts), flow.Name)
 				fmt.Fprintf(b, "func Start%s(ctx context.Context, baseURL, businessKey string, input %s) (orqclient.Request, error) {\n\treturn orqclient.StartRequest(ctx, baseURL, %q, businessKey, input)\n}\n\n", orqcontract.ExportName(flow.Name), orqcontract.ExportName(receiver.Accepts), flow.Name)
 				break
 			}
@@ -54,11 +60,13 @@ func renderFlows(b *bytes.Buffer, doc *orqcontract.Document) {
 			seen[step.Receiver] = true
 			for _, receiver := range doc.Receivers {
 				if receiver.Name == step.Receiver {
+					fmt.Fprintf(b, "func (c *%s) Send%s(ctx context.Context, requestID, businessKey string, input %s) (orqclient.Request, error) { return c.api.SendMessage(ctx, %q, requestID, businessKey, input) }\n\n", clientType, orqcontract.ExportName(receiver.Name), orqcontract.ExportName(receiver.Accepts), orqcontract.KebabName(receiver.Name))
 					fmt.Fprintf(b, "func Send%s(ctx context.Context, baseURL, requestID, businessKey string, input %s) (orqclient.Request, error) {\n\treturn orqclient.SendMessage(ctx, baseURL, %q, requestID, businessKey, input)\n}\n\n", orqcontract.ExportName(receiver.Name), orqcontract.ExportName(receiver.Accepts), orqcontract.KebabName(receiver.Name))
 					break
 				}
 			}
 		}
+		fmt.Fprintf(b, "func (c *%s) GetRequest(ctx context.Context, requestID string) (orqclient.Request, error) { return c.api.GetRequest(ctx, requestID) }\n\n", clientType)
 	}
 }
 
@@ -110,6 +118,24 @@ func renderCubes(b *bytes.Buffer, doc *orqcontract.Document) {
 			fmt.Fprintf(b, "var Err%s%s = fmt.Errorf(\"%s.%s\")\n\n", name, orqcontract.ExportName(cubeErr), cube.Name, cubeErr)
 		}
 		fmt.Fprintf(b, "func Register%sWorker(worker *orqclient.Worker, handler %sCube) {\n\tworker.Handle(\"%s\", orqclient.Adapt(handler.Run))\n}\n\n", name, name, orqcontract.KebabName(cube.Name))
+	}
+	if len(doc.Cubes) > 0 {
+		fmt.Fprintln(b, "type WorkerHandlers struct {")
+		for _, cube := range doc.Cubes {
+			fmt.Fprintf(b, "\t%s %sCube\n", orqcontract.ExportName(cube.Name), orqcontract.ExportName(cube.Name))
+		}
+		fmt.Fprintln(b, "}")
+		fmt.Fprintln(b, "func (handlers WorkerHandlers) Register(worker *orqclient.Worker) error {")
+		fmt.Fprintln(b, "\tif worker == nil { return fmt.Errorf(\"worker is required\") }")
+		for _, cube := range doc.Cubes {
+			name := orqcontract.ExportName(cube.Name)
+			fmt.Fprintf(b, "\tif handlers.%s == nil { return fmt.Errorf(%q) }\n", name, name+" handler is required")
+		}
+		for _, cube := range doc.Cubes {
+			name := orqcontract.ExportName(cube.Name)
+			fmt.Fprintf(b, "\tRegister%sWorker(worker, handlers.%s)\n", name, name)
+		}
+		fmt.Fprintln(b, "\treturn nil\n}")
 	}
 }
 

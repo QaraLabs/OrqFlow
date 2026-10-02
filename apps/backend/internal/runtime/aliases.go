@@ -58,6 +58,7 @@ const (
 	BlockKindReceive                  = workflow.BlockKindReceive
 	BlockKindService                  = workflow.BlockKindService
 	BlockKindStart                    = workflow.BlockKindStart
+	BlockKindSubprocess               = workflow.BlockKindSubprocess
 	BlockKindTask                     = workflow.BlockKindTask
 	BlockKindTimer                    = workflow.BlockKindTimer
 	BlockRuntimeStatusActive          = workflow.BlockRuntimeStatusActive
@@ -95,6 +96,8 @@ var (
 	ErrInvalidOperator             = workflow.ErrInvalidOperator
 	ErrInvalidReceiveState         = workflow.ErrInvalidReceiveState
 	ErrInvalidTaskState            = workflow.ErrInvalidTaskState
+	ErrInvalidMessage              = workflow.ErrInvalidMessage
+	ErrInvalidMigration            = workflow.ErrInvalidMigration
 	ErrNoActiveWorkflow            = workflow.ErrNoActiveWorkflow
 	ErrNotFound                    = workflow.ErrNotFound
 	EvaluateCondition              = workflow.EvaluateCondition

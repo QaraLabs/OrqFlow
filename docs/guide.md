@@ -5,15 +5,21 @@ short path to a running local system is in the [root README](../README.md).
 
 ## How OrqFlow works
 
-OrqFlow turns one versioned `.orq` contract into four things:
+OrqFlow accepts typed `.orq` contracts, explicit `.orq.json` graphs and supported
+Camunda BPMN. See [BPMN migration](bpmn.md) for the import pipeline and
+[architecture](architecture.md) for graph identity and execution semantics.
+The language reference below describes typed `.orq` contracts.
+
+OrqFlow turns one versioned workflow into four things:
 
 1. a validated workflow definition;
 2. an immutable runtime snapshot stored in Postgres;
 3. an HTTP API for starting and operating requests;
 4. optional generated Go types, request starters, and external-worker bindings.
 
-Each deployed file must contain exactly one `flow`. Its exact, case-sensitive
-name is the `workflowId`. A deployment activates a new snapshot for that one
+Each deployed `.orq` file must contain exactly one `flow`; native graphs have one
+workflow and BPMN imports one executable process. Its exact, case-sensitive
+name or process ID is the `workflowId`. A deployment activates a new snapshot for that one
 workflow. New requests use it; existing requests remain pinned to the snapshot
 with which they started.
 
@@ -362,6 +368,25 @@ Content-Type: application/json
 Correlation requires exactly one active waiter for the topic. No match returns
 not found; more than one match returns conflict.
 
+For callbacks that can arrive before the receiver starts waiting, publish a
+durable message with a stable `messageId`, workflow ID, topic, and exactly one
+request ID or business key:
+
+```http
+POST /api/v1/messages/decision-received
+Content-Type: application/json
+
+{"workflowId":"OrderFlow","businessKey":"order-42","messageId":"decision-42","payload":{"approved":true}}
+```
+
+This returns `202 Accepted` with a receipt. If one matching wait is already
+active, the message is consumed immediately; otherwise it remains available
+until that wait is reached or the message expires. The default TTL is seven
+days; `ttlSeconds` may extend it up to thirty days. Repeating the same message
+ID and content returns its receipt; reusing that ID for different content
+returns `409 Conflict`. A duplicate message does not deliver the same input a
+second time.
+
 External systems may set and delete context paths using optimistic revision
 checking:
 
@@ -440,18 +465,25 @@ endpoints.
 
 ## Operator UI and API
 
-The `/` UI selects an active workflow and shows its live graph plus paginated
+The `/` console selects an active workflow and shows its graph plus paginated
 active, incident, and historical requests. Request search covers ID, status,
-current step, and business key. Opening a request shows its state, incident,
-recent events, executions, context, and commit; clicking a graph block shows
-its details and routes. Operators can cancel an active request, restart an
-incident execution, or send the built-in test payload to a waiting receive.
-Mutating actions use the request revision, and cancellation asks for
-confirmation.
+current step, and business key. **Start Request** opens a JSON input form with an
+optional business key; `/swagger` remains available for inspecting and calling
+the generated workflow API.
 
-The header remembers the workflow selection, opens Start Request in the
-workflow Swagger page, links to Jobs, stores or clears the control bearer token
-locally, and switches light, dark, or system theme.
+Opening a request shows its pinned snapshot, status, incident, executions,
+context and paginated event history. The execution inspector exposes the active
+block, source IDs and mappings, with variable scopes that distinguish process,
+local and activity values. Select a graph node to inspect its source details.
+Operators can cancel an active request or restart an incident execution;
+mutations use the current request revision.
+
+The console also compares workflow snapshots and offers an explicit migration
+preview for active requests. Human tasks appear in the task workspace, where
+operators can claim and complete assigned work. `/jobs` remains the view for
+external worker jobs. The header remembers workflow selection, links to Jobs,
+stores or clears the control bearer token locally, and switches light, dark, or
+system theme.
 
 `/jobs` summarizes available, leased, and failed jobs and workers, then shows
 status, job ID, topic, worker, attempt, availability, lease expiry, and request
@@ -466,10 +498,27 @@ Operator endpoints:
 | `GET` | `/api/v1/operator/requests?pageSize=100` | Recent requests as the same array returned by `/api/v1/requests`. |
 | `GET` | `/api/v1/operator/requests/search` | Filter and page requests with `tab`, `workflowId`, `requestSearch`, `executionSearch`, `page`, and `pageSize`. |
 | `GET` | `/api/v1/operator/jobs?pageSize=100` | List recent jobs. |
+| `GET` | `/api/v1/operator/tasks?workflowId=...&page=1&pageSize=30` | Page manual tasks for a workflow. |
+| `POST` | `/api/v1/operator/tasks/{taskId}/claim` | Claim a task with `expectedRevision` and `assignee`. |
+| `POST` | `/api/v1/operator/tasks/{taskId}/complete` | Complete a task with `expectedRevision` and optional `output`. |
+| `GET` | `/api/v1/operator/requests/{requestId}/events?page=1&pageSize=50` | Page request history. |
+| `GET` | `/api/v1/operator/snapshots/{snapshotId}` | Inspect a stored workflow version. |
+| `GET` | `/api/v1/operator/workflows/{workflowId}/versions` | List stored versions. |
+| `GET` | `/api/v1/operator/workflows/{workflowId}/compare?from=...&to=...` | Compare two versions. |
+| `GET` | `/api/v1/operator/workflows/{workflowId}/overview?snapshotId=...` | Summarize workflow and snapshot activity. |
+| `POST` | `/api/v1/operator/requests/{requestId}/migration/preview` | Preview the explicit target snapshot and node mapping. |
+| `POST` | `/api/v1/operator/requests/{requestId}/migration` | Apply the migration with `targetSnapshotId`, `mapping`, and `expectedRevision`. |
 | `GET` | `/api/v1/operator/stream` | Return recent events as the current polling payload. |
 | `POST` | `/api/v1/operator/requests/{requestId}/actions` | `cancel` a request or `restart` an incident execution. |
 
-Set `ORQFLOW_CONTROL_TOKEN` to protect every `/api/v1/operator/` endpoint with
+The [modeler](modeler.md) at `/modeler` edits native graphs and imports BPMN.
+`POST /api/v1/modeler/import` accepts `{filename, content}` and returns the
+definition, validation issues and optional import report. Unsupported BPMN
+returns issues without a partial definition. `POST /api/v1/modeler/validate`
+accepts `{definition}`; deployment uses `/api/v1/deployments` after validation.
+
+Set `ORQFLOW_CONTROL_TOKEN` to protect every `/api/v1/operator/` and
+`/api/v1/modeler/` endpoint with
 a bearer token. The same token takes precedence over the deploy-only token for
 `POST /api/v1/deployments`.
 
@@ -539,7 +588,8 @@ backend on `127.0.0.1:17400`.
   must declare their timeout on the `wait` step.
 - Operator actions and variable patches support optimistic revisions to
   prevent stale writes; `expectedRevision: 0` disables that check. Job writes
-  are fenced by lease tokens instead.
+  are fenced by lease tokens instead. Migration and operator task actions
+  require a nonzero current revision.
 - An empty workflow registry is healthy. Deploy at least one workflow before
   attempting to start a request or generate its OpenAPI document.
 - The schema is pre-release and remains squashed in

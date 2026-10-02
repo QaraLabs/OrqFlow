@@ -1,0 +1,19 @@
+{
+  "imports": [
+    {
+      "path": "github.com/QaraLabs/OrqFlow/examples/typed-migration/contracts",
+      "alias": "contracts"
+    }
+  ],
+  "start": "contracts.StartOrderInput",
+  "services": {
+    "validate-order": {"input": "contracts.OrderInput", "output": "contracts.ValidationOutput"},
+    "reserve-stock": {"input": "contracts.OrderInput", "output": "contracts.InventoryOutput"},
+    "charge-payment": {"input": "contracts.OrderInput", "output": "contracts.PaymentOutput"},
+    "dispatch-order": {"input": "contracts.OrderInput", "output": "contracts.DispatchOutput"},
+    "notify-cancellation": {"input": "contracts.OrderInput", "output": "contracts.CancellationOutput"}
+  },
+  "messages": {
+    "dispatch-approved": "contracts.DispatchApproval"
+  }
+}

@@ -2,6 +2,7 @@
 package workflow
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"slices"
@@ -10,143 +11,58 @@ import (
 	"time"
 
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
+	"github.com/QaraLabs/OrqFlow/packages/go/orqgraph"
 )
 
-type WorkflowDefinition struct {
-	Name        string      `json:"name"`
-	Description string      `json:"description,omitempty"`
-	Entry       EntrySpec   `json:"entry"`
-	Blocks      []BlockSpec `json:"blocks"`
-	Scopes      []ScopeSpec `json:"scopes,omitempty"`
-}
-
-type BlockKind string
+type (
+	WorkflowDefinition = orqgraph.WorkflowDefinition
+	BlockKind          = orqgraph.BlockKind
+	GatewayMode        = orqgraph.GatewayMode
+	LoopRole           = orqgraph.LoopRole
+	EntrySpec          = orqgraph.EntrySpec
+	BlockSpec          = orqgraph.BlockSpec
+	HumanTaskSpec      = orqgraph.HumanTaskSpec
+	CubeErrorSpec      = orqgraph.CubeErrorSpec
+	ErrorRouteSpec     = orqgraph.ErrorRouteSpec
+	JoinArrivalSpec    = orqgraph.JoinArrivalSpec
+	SetValue           = orqgraph.SetValue
+	RetryPolicy        = orqgraph.RetryPolicy
+	GatewaySpec        = orqgraph.GatewaySpec
+	FlowEdgeSpec       = orqgraph.FlowEdgeSpec
+	ScopeSpec          = orqgraph.ScopeSpec
+	ScopeInterruptSpec = orqgraph.ScopeInterruptSpec
+	Position           = orqgraph.Position
+	Mapping            = orqgraph.Mapping
+)
 
 const (
-	BlockKindStart            BlockKind = "start"
-	BlockKindDefault          BlockKind = "default"
-	BlockKindTask             BlockKind = "task"
-	BlockKindService          BlockKind = "service"
-	BlockKindReceive          BlockKind = "receive"
-	BlockKindExclusiveGateway BlockKind = "exclusive_gateway"
-	BlockKindLoopGateway      BlockKind = "loop_gateway"
-	BlockKindParallelGateway  BlockKind = "parallel_gateway"
-	BlockKindInclusiveGateway BlockKind = "inclusive_gateway"
-	BlockKindChoose           BlockKind = "choose"
-	BlockKindFork             BlockKind = "fork"
-	BlockKindJoin             BlockKind = "join"
-	BlockKindRace             BlockKind = "race"
-	BlockKindEnd              BlockKind = "end"
-	BlockKindTimer            BlockKind = "timer"
-	BlockKindSubprocess       BlockKind = "subprocess"
-	BlockKindKill             BlockKind = "kill"
-	BlockKindFinish           BlockKind = "finish"
+	BlockKindStart            = orqgraph.BlockKindStart
+	BlockKindDefault          = orqgraph.BlockKindDefault
+	BlockKindTask             = orqgraph.BlockKindTask
+	BlockKindService          = orqgraph.BlockKindService
+	BlockKindReceive          = orqgraph.BlockKindReceive
+	BlockKindExclusiveGateway = orqgraph.BlockKindExclusiveGateway
+	BlockKindLoopGateway      = orqgraph.BlockKindLoopGateway
+	BlockKindParallelGateway  = orqgraph.BlockKindParallelGateway
+	BlockKindInclusiveGateway = orqgraph.BlockKindInclusiveGateway
+	BlockKindChoose           = orqgraph.BlockKindChoose
+	BlockKindFork             = orqgraph.BlockKindFork
+	BlockKindJoin             = orqgraph.BlockKindJoin
+	BlockKindRace             = orqgraph.BlockKindRace
+	BlockKindEnd              = orqgraph.BlockKindEnd
+	BlockKindTimer            = orqgraph.BlockKindTimer
+	BlockKindSubprocess       = orqgraph.BlockKindSubprocess
+	BlockKindKill             = orqgraph.BlockKindKill
+	BlockKindFinish           = orqgraph.BlockKindFinish
+	GatewayModeExclusive      = orqgraph.GatewayModeExclusive
+	GatewayModeLoop           = orqgraph.GatewayModeLoop
+	GatewayModeParallel       = orqgraph.GatewayModeParallel
+	GatewayModeInclusive      = orqgraph.GatewayModeInclusive
+	GatewayModeJoin           = orqgraph.GatewayModeJoin
+	GatewayModeRace           = orqgraph.GatewayModeRace
+	LoopRoleRepeat            = orqgraph.LoopRoleRepeat
+	LoopRoleExit              = orqgraph.LoopRoleExit
 )
-
-type GatewayMode string
-
-const (
-	GatewayModeExclusive GatewayMode = "exclusive"
-	GatewayModeLoop      GatewayMode = "loop"
-	GatewayModeParallel  GatewayMode = "parallel"
-	GatewayModeInclusive GatewayMode = "inclusive"
-	GatewayModeJoin      GatewayMode = "join"
-	GatewayModeRace      GatewayMode = "race"
-)
-
-type LoopRole string
-
-const (
-	LoopRoleRepeat LoopRole = "repeat"
-	LoopRoleExit   LoopRole = "exit"
-)
-
-type EntrySpec struct {
-	Description    string         `json:"description,omitempty"`
-	Example        map[string]any `json:"example,omitempty"`
-	Schema         map[string]any `json:"schema,omitempty"`
-	IdempotencyKey string         `json:"idempotencyKey,omitempty"`
-}
-
-type BlockSpec struct {
-	ID           string            `json:"id"`
-	Title        string            `json:"title"`
-	Kind         BlockKind         `json:"kind"`
-	Description  string            `json:"description,omitempty"`
-	Outgoing     []FlowEdgeSpec    `json:"outgoing,omitempty"`
-	Topic        string            `json:"topic,omitempty"`
-	Input        EntrySpec         `json:"input"`
-	Duration     string            `json:"duration,omitempty"`
-	Retry        *RetryPolicy      `json:"retry,omitempty"`
-	Errors       []CubeErrorSpec   `json:"errors,omitempty"`
-	ErrorRoutes  []ErrorRouteSpec  `json:"errorRoutes,omitempty"`
-	FailTarget   string            `json:"failTarget,omitempty"`
-	EndStatus    string            `json:"endStatus,omitempty"`
-	Set          []SetValue        `json:"set,omitempty"`
-	Task         string            `json:"task,omitempty"`
-	Mode         string            `json:"mode,omitempty"`
-	JoinMode     string            `json:"joinMode,omitempty"`
-	JoinQuorum   int               `json:"joinQuorum,omitempty"`
-	JoinArrivals []JoinArrivalSpec `json:"joinArrivals,omitempty"`
-	Gateway      *GatewaySpec      `json:"gateway,omitempty"`
-	Deprecated   string            `json:"deprecated,omitempty"`
-}
-
-type CubeErrorSpec struct {
-	Name string `json:"name"`
-}
-
-type ErrorRouteSpec struct {
-	Error  string `json:"error"`
-	Target string `json:"target"`
-}
-
-type JoinArrivalSpec struct {
-	ID       string `json:"id"`
-	Optional bool   `json:"optional,omitempty"`
-}
-
-type SetValue struct {
-	Path       string `json:"path"`
-	Value      any    `json:"value,omitempty"`
-	SourcePath string `json:"sourcePath,omitempty"`
-}
-
-type RetryPolicy struct {
-	MaxAttempts int    `json:"maxAttempts"`
-	Backoff     string `json:"backoff,omitempty"`
-}
-
-type GatewaySpec struct {
-	Mode GatewayMode `json:"mode,omitempty"`
-}
-
-type FlowEdgeSpec struct {
-	ID        string   `json:"id"`
-	From      string   `json:"from"`
-	To        string   `json:"to"`
-	Label     string   `json:"label,omitempty"`
-	Condition string   `json:"condition,omitempty"`
-	IsDefault bool     `json:"default,omitempty"`
-	LoopRole  LoopRole `json:"loopRole,omitempty"`
-	ArrivalID string   `json:"arrivalId,omitempty"`
-	WaitTopic string   `json:"waitTopic,omitempty"`
-	Duration  string   `json:"duration,omitempty"`
-}
-
-type ScopeSpec struct {
-	ID         string               `json:"id"`
-	Blocks     []string             `json:"blocks"`
-	Interrupts []ScopeInterruptSpec `json:"interrupts"`
-}
-
-type ScopeInterruptSpec struct {
-	ID        string `json:"id"`
-	Target    string `json:"target"`
-	ArrivalID string `json:"arrivalId,omitempty"`
-	Duration  string `json:"duration,omitempty"`
-	Condition string `json:"condition,omitempty"`
-}
 
 func LoadDefinitionFile(path string) (WorkflowDefinition, string, error) {
 	definition, source, _, err := LoadDefinitionFileWithMetadata(path)
@@ -157,6 +73,14 @@ func LoadDefinitionFileWithMetadata(path string) (WorkflowDefinition, string, So
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return WorkflowDefinition{}, "", SourceMetadata{}, err
+	}
+	if IsGraphPath(path) {
+		definition, err := loadGraphSource(content)
+		if err != nil {
+			return WorkflowDefinition{}, string(content), SourceMetadata{}, err
+		}
+		meta, err := graphSourceMetadata(path, content, definition)
+		return definition, string(content), meta, err
 	}
 	doc, files, err := orqcontract.ResolveFile(path)
 	if err != nil {
@@ -170,6 +94,11 @@ func LoadDefinitionFileWithMetadata(path string) (WorkflowDefinition, string, So
 }
 
 func LoadDefinitionBytes(content []byte, _ ...string) (WorkflowDefinition, string, error) {
+	trimmed := bytes.TrimSpace(content)
+	if bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("<")) {
+		definition, err := loadGraphSource(content)
+		return definition, string(content), err
+	}
 	return LoadDefinitionFromContractBytes(content)
 }
 
@@ -757,6 +686,12 @@ func scalarName(index contractIndex, name string) string {
 }
 
 func ValidateDefinition(definition WorkflowDefinition) []ValidationIssue {
+	if definition.SchemaVersion != "" {
+		if err := orqgraph.Validate(definition); err != nil {
+			return []ValidationIssue{issue("invalid_graph", "graph", definition.Name, err.Error(), "fix the graph before deployment")}
+		}
+		return nil
+	}
 	issues := make([]ValidationIssue, 0)
 	if definition.Name == "" {
 		issues = append(issues, issue("missing_name", "name", "", "workflow name is required", "set the root name field"))

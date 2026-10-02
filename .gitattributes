@@ -1,0 +1,5 @@
+**/*.gen.go linguist-generated=true
+examples/bpmn/*.orq.json linguist-generated=true
+examples/bpmn/*.import.json linguist-generated=true
+examples/migration/*.orq.json linguist-generated=true
+examples/migration/*.import.json linguist-generated=true

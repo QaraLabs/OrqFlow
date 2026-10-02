@@ -1,8 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import { BriefcaseBusiness, KeyRound, Play, Workflow } from "lucide-react";
-import { useState } from "react";
+import {
+  BriefcaseBusiness,
+  KeyRound,
+  PencilRuler,
+  Play,
+  Workflow,
+} from "lucide-react";
+import { useRef, useState } from "react";
 
 import { ThemeToggle } from "@/components/theme-toggle";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,6 +39,7 @@ import {
   getControlToken,
   setControlToken,
 } from "@/lib/api/client";
+import { useStartWorkflowRequestMutation } from "@/lib/api/operator";
 
 import type { WorkflowOption } from "./operator-state";
 
@@ -42,6 +50,12 @@ export function RuntimeHeader(props: {
 }) {
   const [isTokenDialogOpen, setIsTokenDialogOpen] = useState(false);
   const [token, setToken] = useState(getControlToken);
+  const [isStartDialogOpen, setIsStartDialogOpen] = useState(false);
+  const [requestJSON, setRequestJSON] = useState("{}");
+  const [businessKey, setBusinessKey] = useState("");
+  const [inputError, setInputError] = useState("");
+  const startRequestTrigger = useRef<HTMLButtonElement>(null);
+  const startRequest = useStartWorkflowRequestMutation();
   const hasToken = token.trim().length > 0;
   function saveToken() {
     setControlToken(token);
@@ -53,6 +67,33 @@ export function RuntimeHeader(props: {
     clearControlToken();
     setToken("");
     setIsTokenDialogOpen(false);
+  }
+
+  async function submitRequest() {
+    setInputError("");
+    let payload: Record<string, unknown>;
+    try {
+      payload = parseRequestPayload(requestJSON);
+    } catch (error) {
+      setInputError(
+        error instanceof Error ? error.message : "Enter a JSON object.",
+      );
+      return;
+    }
+    try {
+      await startRequest.mutateAsync({
+        workflowId: props.selectedWorkflowId,
+        payload,
+        businessKey: businessKey.trim() || undefined,
+      });
+      setIsStartDialogOpen(false);
+      setRequestJSON("{}");
+      setBusinessKey("");
+    } catch (error) {
+      setInputError(
+        error instanceof Error ? error.message : "Could not start request.",
+      );
+    }
   }
 
   return (
@@ -86,19 +127,29 @@ export function RuntimeHeader(props: {
         </Select>
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="flex w-full flex-wrap items-center justify-start gap-2 lg:ml-auto lg:w-auto lg:flex-nowrap">
         {props.selectedWorkflowId ? (
-          <Button asChild type="button" size="sm">
-            <Link
-              to="/swagger"
-              search={{ workflowId: props.selectedWorkflowId }}
-              target="_blank"
-              rel="noreferrer"
+          <>
+            <Button
+              ref={startRequestTrigger}
+              type="button"
+              size="sm"
+              onClick={() => setIsStartDialogOpen(true)}
             >
               <Play />
               Start Request
-            </Link>
-          </Button>
+            </Button>
+            <Button asChild type="button" variant="secondary" size="sm">
+              <Link
+                to="/swagger"
+                search={{ workflowId: props.selectedWorkflowId }}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Swagger
+              </Link>
+            </Button>
+          </>
         ) : (
           <Button type="button" size="sm" disabled>
             <Play />
@@ -109,6 +160,12 @@ export function RuntimeHeader(props: {
           <Link to="/jobs">
             <BriefcaseBusiness />
             Jobs
+          </Link>
+        </Button>
+        <Button asChild type="button" variant="secondary" size="sm">
+          <Link to="/modeler">
+            <PencilRuler />
+            Modeler
           </Link>
         </Button>
         <Dialog open={isTokenDialogOpen} onOpenChange={setIsTokenDialogOpen}>
@@ -162,6 +219,91 @@ export function RuntimeHeader(props: {
         </Dialog>
         <ThemeToggle />
       </div>
+      <Dialog open={isStartDialogOpen} onOpenChange={setIsStartDialogOpen}>
+        <DialogContent
+          className="sm:max-w-xl"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            startRequestTrigger.current?.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Start {props.selectedWorkflowId}</DialogTitle>
+            <DialogDescription>
+              Create a request using this workflow’s entry data.
+            </DialogDescription>
+          </DialogHeader>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="request-payload">Request JSON</FieldLabel>
+              <textarea
+                id="request-payload"
+                aria-invalid={Boolean(inputError)}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={requestJSON}
+                onChange={(event) => {
+                  setRequestJSON(event.target.value);
+                  setInputError("");
+                  startRequest.reset();
+                }}
+                className="min-h-40 w-full resize-y rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <FieldDescription>
+                Enter a JSON object for the workflow input.
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="business-key">
+                Business key (optional)
+              </FieldLabel>
+              <Input
+                id="business-key"
+                value={businessKey}
+                onChange={(event) => setBusinessKey(event.target.value)}
+                placeholder="e.g. order-1042"
+                autoComplete="off"
+              />
+            </Field>
+          </FieldGroup>
+          {inputError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Request not started</AlertTitle>
+              <AlertDescription>{inputError}</AlertDescription>
+            </Alert>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsStartDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={startRequest.isPending}
+              onClick={() => void submitRequest()}
+            >
+              {startRequest.isPending ? "Starting…" : "Start Request"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </header>
   );
+}
+
+export function parseRequestPayload(source: string): Record<string, unknown> {
+  let value: unknown;
+  try {
+    value = JSON.parse(source);
+  } catch {
+    throw new Error("Enter valid JSON before starting the request.");
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Request input must be a JSON object.");
+  }
+  return value as Record<string, unknown>;
 }

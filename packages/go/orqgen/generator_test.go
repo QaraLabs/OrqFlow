@@ -48,6 +48,7 @@ flow ValidationFlow {
 	if err != nil {
 		t.Fatal(err)
 	}
+	compileGeneratedPackage(t, dir, "demov1")
 	source := string(raw)
 	for _, want := range []string{
 		"type Order struct",
@@ -55,6 +56,12 @@ flow ValidationFlow {
 		"type ValidateOrderCubeFunc",
 		"func RegisterValidateOrderWorker(worker *orqclient.Worker",
 		"worker.Handle(\"validate-order\", orqclient.Adapt(handler.Run))",
+		"type WorkerHandlers struct",
+		"func (handlers WorkerHandlers) Register(worker *orqclient.Worker) error",
+		"func NewValidationFlowClient(config orqclient.Config) *ValidationFlowClient",
+		"func (c *ValidationFlowClient) Start(ctx context.Context, businessKey string, input ValidateOrder)",
+		"func (c *ValidationFlowClient) SendApproveOrderReceiver(ctx context.Context, requestID, businessKey string, input ValidateOrder)",
+		"func (c *ValidationFlowClient) GetRequest(ctx context.Context, requestID string)",
 		"var ErrValidateOrderInvalid",
 		"func StartValidationFlow(ctx context.Context, baseURL, businessKey string, input ValidateOrder) (orqclient.Request, error)",
 		`orqclient.StartRequest(ctx, baseURL, "ValidationFlow", businessKey, input)`,

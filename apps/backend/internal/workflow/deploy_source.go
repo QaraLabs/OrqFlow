@@ -29,13 +29,22 @@ func LoadDefinitionLocalSource(source DeploymentSource) (WorkflowDefinition, str
 	if strings.TrimSpace(source.Path) == "" {
 		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path is required")
 	}
-	if !strings.HasSuffix(strings.ToLower(source.Path), ".orq") {
-		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path must point to a .orq file")
+	if !IsWorkflowPath(source.Path) {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path must point to a .orq, .orq.json, or .bpmn file")
 	}
 	if strings.TrimSpace(source.Content) == "" {
 		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source content is required")
 	}
 	content := []byte(source.Content)
+	if IsGraphPath(source.Path) {
+		definition, err := loadGraphSource(content)
+		if err != nil {
+			return WorkflowDefinition{}, "", SourceMetadata{}, err
+		}
+		meta, err := graphSourceMetadata(source.Path, content, definition)
+		meta.SourceRef = SourcePrefixLocal + source.Path
+		return definition, string(content), meta, err
+	}
 	doc, files, err := orqcontract.ResolveBytes(source.Path, content)
 	if err != nil {
 		return WorkflowDefinition{}, "", SourceMetadata{}, err
@@ -73,8 +82,8 @@ func LoadDefinitionGitSource(ctx context.Context, source DeploymentSource) (Work
 	if strings.TrimSpace(source.Path) == "" {
 		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path is required")
 	}
-	if !strings.HasSuffix(strings.ToLower(source.Path), ".orq") {
-		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path must point to a .orq file")
+	if !IsWorkflowPath(source.Path) {
+		return WorkflowDefinition{}, "", SourceMetadata{}, fmt.Errorf("deployment source path must point to a .orq, .orq.json, or .bpmn file")
 	}
 
 	dir, err := os.MkdirTemp("", "orqflow-deploy-*")

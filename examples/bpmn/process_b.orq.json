@@ -1,0 +1,2714 @@
+{
+  "schemaVersion": "orqflow/v1",
+  "semantics": "bpmn",
+  "name": "reference_b",
+  "entry": {
+    "description": "BPMN process entry"
+  },
+  "blocks": [
+    {
+      "id": "process_b_id_0003",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 393,
+        "y": 909,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0003",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_b_id_0004",
+          "from": "process_b_id_0003",
+          "to": "process_b_id_0080"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0005",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 606,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0005",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0006",
+          "from": "process_b_id_0005",
+          "to": "process_b_id_0007"
+        },
+        {
+          "id": "process_b_id_0008",
+          "from": "process_b_id_0005",
+          "to": "process_b_id_0009"
+        },
+        {
+          "id": "process_b_id_0207",
+          "from": "process_b_id_0005",
+          "to": "process_b_id_0203"
+        },
+        {
+          "id": "process_b_id_0257",
+          "from": "process_b_id_0005",
+          "to": "process_b_id_0259"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0007",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 710,
+        "y": 887,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0094",
+          "from": "process_b_id_0007",
+          "to": "process_b_id_0010"
+        }
+      ],
+      "topic": "handler_topic_001",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0009",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 710,
+        "y": 1030,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0011",
+          "from": "process_b_id_0009",
+          "to": "process_b_id_0010"
+        }
+      ],
+      "topic": "handler_topic_002",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0010",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 856,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0010",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0013",
+          "from": "process_b_id_0010",
+          "to": "process_b_id_0012"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0012",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 955,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0012",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0017",
+          "from": "process_b_id_0012",
+          "to": "process_b_id_0075",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0065",
+          "from": "process_b_id_0012",
+          "to": "process_b_id_0089",
+          "condition": "var_008 == 'var_005'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0014",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1430,
+        "y": 690,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0022",
+          "from": "process_b_id_0014",
+          "to": "process_b_id_0021"
+        }
+      ],
+      "topic": "handler_topic_003",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0015",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 1978,
+        "y": 1072,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0015",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0018",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 1908,
+        "y": 1072,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0018",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0020",
+          "from": "process_b_id_0018",
+          "to": "process_b_id_0015"
+        }
+      ],
+      "input": {},
+      "duration": "PT5M"
+    },
+    {
+      "id": "process_b_id_0021",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1801,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0021",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0023",
+          "from": "process_b_id_0021",
+          "to": "process_b_id_0075",
+          "label": "Flow flow",
+          "condition": "var_001 == 'var_002'"
+        },
+        {
+          "id": "process_b_id_0024",
+          "from": "process_b_id_0021",
+          "to": "process_b_id_0082",
+          "label": "Flow flow",
+          "condition": "var_001 == 'var_003'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0025",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 2195,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0025",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0026",
+          "from": "process_b_id_0025",
+          "to": "process_b_id_0028"
+        },
+        {
+          "id": "process_b_id_0027",
+          "from": "process_b_id_0025",
+          "to": "process_b_id_0029"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0028",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 2260,
+        "y": 820,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0032",
+          "from": "process_b_id_0028",
+          "to": "process_b_id_0031"
+        }
+      ],
+      "topic": "handler_topic_004",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0029",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 2340,
+        "y": 950,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0030",
+          "from": "process_b_id_0029",
+          "to": "process_b_id_0031"
+        }
+      ],
+      "topic": "handler_topic_005",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0031",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 2455,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0031",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0033",
+          "from": "process_b_id_0031",
+          "to": "process_b_id_0034"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0034",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 2560,
+        "y": 887,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0098",
+          "from": "process_b_id_0034",
+          "to": "process_b_id_0035"
+        }
+      ],
+      "topic": "handler_topic_006",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0035",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 2735,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0035",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0036",
+          "from": "process_b_id_0035",
+          "to": "process_b_id_0251",
+          "label": "Flow flow",
+          "condition": "var_001 == 'var_003'"
+        },
+        {
+          "id": "process_b_id_0037",
+          "from": "process_b_id_0035",
+          "to": "process_b_id_0073",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0039",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 2942,
+        "y": 1092,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0039",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0042",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3575,
+        "y": 485,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0043",
+          "from": "process_b_id_0042",
+          "to": "process_b_id_0044",
+          "label": "Flow flow",
+          "condition": "var_007!= 'var_005'"
+        },
+        {
+          "id": "process_b_id_0052",
+          "from": "process_b_id_0042",
+          "to": "process_b_id_0153",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0044",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 3695,
+        "y": 675,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0044",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0045",
+          "from": "process_b_id_0044",
+          "to": "process_b_id_0046"
+        },
+        {
+          "id": "process_b_id_0047",
+          "from": "process_b_id_0044",
+          "to": "process_b_id_0104"
+        },
+        {
+          "id": "process_b_id_0049",
+          "from": "process_b_id_0044",
+          "to": "process_b_id_0074"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0046",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3960,
+        "y": 540,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0096",
+          "from": "process_b_id_0046",
+          "to": "process_b_id_0050"
+        }
+      ],
+      "topic": "handler_topic_007",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0048",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3830,
+        "y": 770,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0095",
+          "from": "process_b_id_0048",
+          "to": "process_b_id_0116"
+        }
+      ],
+      "topic": "handler_topic_008",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0050",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 4075,
+        "y": 675,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0050",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0051",
+          "from": "process_b_id_0050",
+          "to": "process_b_id_0153"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0053",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4335,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0053",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0055",
+          "from": "process_b_id_0053",
+          "to": "process_b_id_0056",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0063",
+          "from": "process_b_id_0053",
+          "to": "process_b_id_0062",
+          "condition": "var_008 == 'var_005'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0056",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 4310,
+        "y": 1070,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0057",
+          "from": "process_b_id_0056",
+          "to": "process_b_id_0058"
+        }
+      ],
+      "topic": "handler_topic_009",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0058",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 4452,
+        "y": 1092,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0058",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0061",
+          "from": "process_b_id_0058",
+          "to": "process_b_id_0060"
+        }
+      ],
+      "input": {},
+      "duration": "PT5M"
+    },
+    {
+      "id": "process_b_id_0060",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 4532,
+        "y": 1092,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0060",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0062",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4445,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0064",
+          "from": "process_b_id_0062",
+          "to": "process_b_id_0086",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0067",
+          "from": "process_b_id_0062",
+          "to": "process_b_id_0089",
+          "label": "Flow flow",
+          "condition": "var_006 == 'var_009'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0068",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 5180,
+        "y": 690,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0069",
+          "from": "process_b_id_0068",
+          "to": "process_b_id_0176"
+        }
+      ],
+      "topic": "handler_topic_010",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0070",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 5620,
+        "y": 1070,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0072",
+          "from": "process_b_id_0070",
+          "to": "process_b_id_0091"
+        }
+      ],
+      "topic": "handler_topic_011",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0071",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 5862,
+        "y": 1092,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0071",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0073",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 2710,
+        "y": 1070,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0038",
+          "from": "process_b_id_0073",
+          "to": "process_b_id_0077"
+        }
+      ],
+      "topic": "handler_topic_012",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0074",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3900,
+        "y": 660,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0097",
+          "from": "process_b_id_0074",
+          "to": "process_b_id_0050"
+        }
+      ],
+      "topic": "handler_topic_013",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0075",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1776,
+        "y": 1050,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0016",
+          "from": "process_b_id_0075",
+          "to": "process_b_id_0018"
+        }
+      ],
+      "topic": "handler_topic_014",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0076",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 4205,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0076",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0054",
+          "from": "process_b_id_0076",
+          "to": "process_b_id_0053",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0077",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 2872,
+        "y": 1092,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0077",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0079",
+          "from": "process_b_id_0077",
+          "to": "process_b_id_0039"
+        }
+      ],
+      "input": {},
+      "duration": "PT5M"
+    },
+    {
+      "id": "process_b_id_0080",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 486,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0081",
+          "from": "process_b_id_0080",
+          "to": "process_b_id_0005",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0084",
+          "from": "process_b_id_0080",
+          "to": "process_b_id_0082",
+          "label": "Flow flow",
+          "condition": "var_004== 'var_009'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0082",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 2015,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0082",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0083",
+          "from": "process_b_id_0082",
+          "to": "process_b_id_0249",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0085",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 4740,
+        "y": 887,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0211",
+          "from": "process_b_id_0085",
+          "to": "process_b_id_0212"
+        }
+      ],
+      "topic": "handler_topic_015",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0086",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4615,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0086",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0087",
+          "from": "process_b_id_0086",
+          "to": "process_b_id_0085",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0088",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 3035,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0088",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0040",
+          "from": "process_b_id_0088",
+          "to": "process_b_id_0215",
+          "condition": "var_004== 'var_005' \u0026\u0026 var_006 == 'var_005'"
+        },
+        {
+          "id": "process_b_id_0041",
+          "from": "process_b_id_0088",
+          "to": "process_b_id_0118",
+          "condition": "var_004== 'var_005' \u0026\u0026 var_006 == 'var_005'"
+        },
+        {
+          "id": "process_b_id_0066",
+          "from": "process_b_id_0088",
+          "to": "process_b_id_0086",
+          "label": "Flow flow",
+          "condition": "var_004 == 'var_009' || var_006 == 'var_009'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0089",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1070,
+        "y": 887,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0090",
+          "from": "process_b_id_0089",
+          "to": "process_b_id_0156"
+        }
+      ],
+      "topic": "handler_topic_016",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0091",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 5772,
+        "y": 1092,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0091",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0093",
+          "from": "process_b_id_0091",
+          "to": "process_b_id_0071"
+        }
+      ],
+      "input": {},
+      "duration": "PT5M"
+    },
+    {
+      "id": "process_b_id_0100",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 5772,
+        "y": 567,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0100",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0103",
+          "from": "process_b_id_0100",
+          "to": "process_b_id_0102"
+        }
+      ],
+      "input": {},
+      "duration": "PT5M"
+    },
+    {
+      "id": "process_b_id_0102",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 5852,
+        "y": 567,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0102",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0104",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3745,
+        "y": 785,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0104",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0105",
+          "from": "process_b_id_0104",
+          "to": "process_b_id_0048",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0106",
+          "from": "process_b_id_0104",
+          "to": "process_b_id_0116",
+          "label": "Flow flow",
+          "condition": "var_010== 'var_011'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0107",
+      "childStart": "process_b_id_0108",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 3260,
+        "y": 469,
+        "width": 270,
+        "height": 120
+      },
+      "title": "process_b_id_0107",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_b_id_0114",
+          "from": "process_b_id_0107",
+          "to": "process_b_id_0042"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0108",
+      "parentId": "process_b_id_0107",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 3282,
+        "y": 511,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0108",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_b_id_0111",
+          "from": "process_b_id_0108",
+          "to": "process_b_id_0112"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0109",
+      "parentId": "process_b_id_0107",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 3472,
+        "y": 511,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0109",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0112",
+      "parentId": "process_b_id_0107",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3350,
+        "y": 489,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0110",
+          "from": "process_b_id_0112",
+          "to": "process_b_id_0109"
+        }
+      ],
+      "topic": "handler_topic_017",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0116",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3965,
+        "y": 785,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0116",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0117",
+          "from": "process_b_id_0116",
+          "to": "process_b_id_0050",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0118",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3135,
+        "y": 310,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0118",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0119",
+          "from": "process_b_id_0118",
+          "to": "process_b_id_0122",
+          "condition": "var_012== 'var_009'"
+        },
+        {
+          "id": "process_b_id_0120",
+          "from": "process_b_id_0118",
+          "to": "process_b_id_0107",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0122",
+      "childStart": "process_b_id_0141",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 3260,
+        "y": 240,
+        "width": 1110,
+        "height": 190
+      },
+      "title": "process_b_id_0122",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_b_id_0113",
+          "from": "process_b_id_0122",
+          "to": "process_b_id_0042"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0132",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3915,
+        "y": 295,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0132",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0124",
+          "from": "process_b_id_0132",
+          "to": "process_b_id_0134",
+          "condition": "var_013=='var_009'"
+        },
+        {
+          "id": "process_b_id_0128",
+          "from": "process_b_id_0132",
+          "to": "process_b_id_0138",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0133",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 4140,
+        "y": 280,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0130",
+          "from": "process_b_id_0133",
+          "to": "process_b_id_0140"
+        }
+      ],
+      "topic": "handler_topic_018",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0134",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 4000,
+        "y": 280,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0123",
+          "from": "process_b_id_0134",
+          "to": "process_b_id_0133"
+        }
+      ],
+      "topic": "handler_topic_019",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0135",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 3712,
+        "y": 302,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0135",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0126",
+          "from": "process_b_id_0135",
+          "to": "process_b_id_0137"
+        }
+      ],
+      "input": {},
+      "duration": "${retry_delay}"
+    },
+    {
+      "id": "process_b_id_0137",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3780,
+        "y": 280,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0125",
+          "from": "process_b_id_0137",
+          "to": "process_b_id_0132"
+        }
+      ],
+      "topic": "handler_topic_020",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0138",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "exclusiveGateway",
+      "asyncBefore": true,
+      "position": {
+        "x": 3625,
+        "y": 295,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0138",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0127",
+          "from": "process_b_id_0138",
+          "to": "process_b_id_0135",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0139",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3360,
+        "y": 280,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0129",
+          "from": "process_b_id_0139",
+          "to": "process_b_id_0142"
+        }
+      ],
+      "topic": "handler_topic_021",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0140",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 4282,
+        "y": 302,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0140",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0141",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 3282,
+        "y": 302,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0141",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_b_id_0131",
+          "from": "process_b_id_0141",
+          "to": "process_b_id_0139"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0142",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3515,
+        "y": 295,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0142",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0143",
+          "from": "process_b_id_0142",
+          "to": "process_b_id_0138",
+          "label": "Flow flow",
+          "condition": "var_014=='var_009'"
+        },
+        {
+          "id": "process_b_id_0146",
+          "from": "process_b_id_0142",
+          "to": "process_b_id_0144",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0144",
+      "parentId": "process_b_id_0122",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 3522,
+        "y": 375,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0144",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token",
+      "throwCode": "escalationcode_009",
+      "throwKind": "escalation"
+    },
+    {
+      "id": "process_b_id_0147",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 3377,
+        "y": 412,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0147",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_b_id_0121",
+          "from": "process_b_id_0147",
+          "to": "process_b_id_0107"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0149",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 3512,
+        "y": 542,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0149",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_b_id_0115",
+          "from": "process_b_id_0149",
+          "to": "process_b_id_0042"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0151",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 4282,
+        "y": 412,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0151",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_b_id_0155",
+          "from": "process_b_id_0151",
+          "to": "process_b_id_0153"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0153",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4205,
+        "y": 675,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0153",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0154",
+          "from": "process_b_id_0153",
+          "to": "process_b_id_0076",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0156",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1215,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0156",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0099",
+          "from": "process_b_id_0156",
+          "to": "process_b_id_0158",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0159",
+          "from": "process_b_id_0156",
+          "to": "process_b_id_0224",
+          "condition": "var_015 == 'var_009'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0158",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 1215,
+        "y": 705,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0158",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0157",
+          "from": "process_b_id_0158",
+          "to": "process_b_id_0014"
+        },
+        {
+          "id": "process_b_id_0168",
+          "from": "process_b_id_0158",
+          "to": "process_b_id_0196"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0160",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1430,
+        "y": 790,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0241",
+          "from": "process_b_id_0160",
+          "to": "process_b_id_0239"
+        }
+      ],
+      "topic": "handler_topic_022",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0161",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 1430,
+        "y": 887,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_b_id_0227",
+          "from": "process_b_id_0161",
+          "to": "process_b_id_0239"
+        }
+      ],
+      "topic": "message_010",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0162",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1430,
+        "y": 450,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0238",
+          "from": "process_b_id_0162",
+          "to": "process_b_id_0236"
+        }
+      ],
+      "topic": "handler_topic_022",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0163",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 1430,
+        "y": 560,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_b_id_0223",
+          "from": "process_b_id_0163",
+          "to": "process_b_id_0236"
+        }
+      ],
+      "topic": "message_010",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0164",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 1702,
+        "y": 582,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0164",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0167",
+          "from": "process_b_id_0164",
+          "to": "process_b_id_0166"
+        }
+      ],
+      "input": {},
+      "duration": "PT5M"
+    },
+    {
+      "id": "process_b_id_0166",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 1808,
+        "y": 582,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0166",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0169",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4980,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0169",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0172",
+          "from": "process_b_id_0169",
+          "to": "process_b_id_0171",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0175",
+          "from": "process_b_id_0169",
+          "to": "process_b_id_0232",
+          "condition": "var_015 == 'var_009'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0171",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 4980,
+        "y": 705,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0171",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0170",
+          "from": "process_b_id_0171",
+          "to": "process_b_id_0068"
+        },
+        {
+          "id": "process_b_id_0191",
+          "from": "process_b_id_0171",
+          "to": "process_b_id_0199"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0173",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 5180,
+        "y": 790,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0247",
+          "from": "process_b_id_0173",
+          "to": "process_b_id_0245"
+        }
+      ],
+      "topic": "handler_topic_023",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0174",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 5180,
+        "y": 887,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_b_id_0235",
+          "from": "process_b_id_0174",
+          "to": "process_b_id_0245"
+        }
+      ],
+      "topic": "message_011",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0176",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 5565,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0176",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0177",
+          "from": "process_b_id_0176",
+          "to": "process_b_id_0070",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0178",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 5530,
+        "y": 450,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0244",
+          "from": "process_b_id_0178",
+          "to": "process_b_id_0242"
+        }
+      ],
+      "topic": "handler_topic_023",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0179",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 5530,
+        "y": 545,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_b_id_0231",
+          "from": "process_b_id_0179",
+          "to": "process_b_id_0242"
+        }
+      ],
+      "topic": "message_011",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0181",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1670,
+        "y": 887,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0180",
+          "from": "process_b_id_0181",
+          "to": "process_b_id_0021"
+        }
+      ],
+      "topic": "handler_topic_024",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0183",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 5430,
+        "y": 887,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0182",
+          "from": "process_b_id_0183",
+          "to": "process_b_id_0176"
+        }
+      ],
+      "topic": "handler_topic_025",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0184",
+      "childStart": "process_b_id_0187",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 5130,
+        "y": 520,
+        "width": 218,
+        "height": 120
+      },
+      "title": "process_b_id_0184",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_b_id_0248",
+          "from": "process_b_id_0184",
+          "to": "process_b_id_0228"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0185",
+      "parentId": "process_b_id_0184",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 5222,
+        "y": 567,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0185",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0190",
+          "from": "process_b_id_0185",
+          "to": "process_b_id_0189"
+        }
+      ],
+      "input": {},
+      "throwCode": "var_016== 'var_009' \u0026\u0026 var_017 == 'var_018'",
+      "throwKind": "conditionCatch"
+    },
+    {
+      "id": "process_b_id_0187",
+      "parentId": "process_b_id_0184",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 5152,
+        "y": 567,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0187",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_b_id_0188",
+          "from": "process_b_id_0187",
+          "to": "process_b_id_0185"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0189",
+      "parentId": "process_b_id_0184",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 5292,
+        "y": 567,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0189",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0192",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 5298,
+        "y": 622,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0192",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_b_id_0195",
+          "from": "process_b_id_0192",
+          "to": "process_b_id_0194"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0194",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 5382,
+        "y": 662,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0194",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0196",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1215,
+        "y": 575,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0197",
+          "from": "process_b_id_0196",
+          "to": "process_b_id_0220",
+          "label": "Flow flow",
+          "condition": "var_019== 'var_009'"
+        },
+        {
+          "id": "process_b_id_0198",
+          "from": "process_b_id_0196",
+          "to": "process_b_id_0166",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0199",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4980,
+        "y": 560,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0200",
+          "from": "process_b_id_0199",
+          "to": "process_b_id_0184",
+          "label": "Flow flow",
+          "condition": "var_019== 'var_009'"
+        },
+        {
+          "id": "process_b_id_0201",
+          "from": "process_b_id_0199",
+          "to": "process_b_id_0102",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0202",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 710,
+        "y": 660,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0208",
+          "from": "process_b_id_0202",
+          "to": "process_b_id_0204"
+        }
+      ],
+      "topic": "handler_topic_026",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0203",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 606,
+        "y": 775,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0203",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0205",
+          "from": "process_b_id_0203",
+          "to": "process_b_id_0204",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0206",
+          "from": "process_b_id_0203",
+          "to": "process_b_id_0202",
+          "condition": "var_020 != 'var_005'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0204",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 856,
+        "y": 775,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0204",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0210",
+          "from": "process_b_id_0204",
+          "to": "process_b_id_0209",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0209",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 962,
+        "y": 782,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0209",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_b_id_0212",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 4902,
+        "y": 909,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_b_id_0212",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_b_id_0214",
+          "from": "process_b_id_0212",
+          "to": "process_b_id_0169"
+        }
+      ],
+      "input": {},
+      "throwCode": "var_021== 'var_009' || var_020 == 'var_005'",
+      "throwKind": "conditionCatch"
+    },
+    {
+      "id": "process_b_id_0215",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3262,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0216",
+          "from": "process_b_id_0215",
+          "to": "process_b_id_0254",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0217",
+          "from": "process_b_id_0215",
+          "to": "process_b_id_0218",
+          "label": "Flow flow",
+          "condition": "var_022 == 'var_009'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0218",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3480,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0218",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0219",
+          "from": "process_b_id_0218",
+          "to": "process_b_id_0076",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0220",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 1335,
+        "y": 575,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0220",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0221",
+          "from": "process_b_id_0220",
+          "to": "process_b_id_0162"
+        },
+        {
+          "id": "process_b_id_0222",
+          "from": "process_b_id_0220",
+          "to": "process_b_id_0163"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0224",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 1335,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0224",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0225",
+          "from": "process_b_id_0224",
+          "to": "process_b_id_0160"
+        },
+        {
+          "id": "process_b_id_0226",
+          "from": "process_b_id_0224",
+          "to": "process_b_id_0161"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0228",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 5435,
+        "y": 560,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0228",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0229",
+          "from": "process_b_id_0228",
+          "to": "process_b_id_0178"
+        },
+        {
+          "id": "process_b_id_0230",
+          "from": "process_b_id_0228",
+          "to": "process_b_id_0179"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0232",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 5076,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0232",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0233",
+          "from": "process_b_id_0232",
+          "to": "process_b_id_0173"
+        },
+        {
+          "id": "process_b_id_0234",
+          "from": "process_b_id_0232",
+          "to": "process_b_id_0174"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0236",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 1575,
+        "y": 575,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0236",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0237",
+          "from": "process_b_id_0236",
+          "to": "process_b_id_0164"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0239",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 1575,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0239",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0240",
+          "from": "process_b_id_0239",
+          "to": "process_b_id_0181"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0242",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 5675,
+        "y": 560,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0242",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0243",
+          "from": "process_b_id_0242",
+          "to": "process_b_id_0100"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0245",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 5325,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0245",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0246",
+          "from": "process_b_id_0245",
+          "to": "process_b_id_0183"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_b_id_0249",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 2105,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0249",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0250",
+          "from": "process_b_id_0249",
+          "to": "process_b_id_0025",
+          "default": true
+        },
+        {
+          "id": "process_b_id_0253",
+          "from": "process_b_id_0249",
+          "to": "process_b_id_0251",
+          "label": "Flow flow",
+          "condition": "var_015 == 'var_009'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0251",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 2885,
+        "y": 902,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0251",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0252",
+          "from": "process_b_id_0251",
+          "to": "process_b_id_0088",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0254",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3345,
+        "y": 1005,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0255",
+          "from": "process_b_id_0254",
+          "to": "process_b_id_0218"
+        }
+      ],
+      "topic": "handler_topic_027",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0256",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 710,
+        "y": 1230,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_b_id_0258",
+          "from": "process_b_id_0256",
+          "to": "process_b_id_0261"
+        }
+      ],
+      "topic": "handler_topic_028",
+      "input": {}
+    },
+    {
+      "id": "process_b_id_0259",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 606,
+        "y": 1155,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0260",
+          "from": "process_b_id_0259",
+          "to": "process_b_id_0256",
+          "label": "Flow flow",
+          "condition": "var_023 == 'var_009'"
+        },
+        {
+          "id": "process_b_id_0263",
+          "from": "process_b_id_0259",
+          "to": "process_b_id_0261",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_b_id_0261",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 856,
+        "y": 1155,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_b_id_0261",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_b_id_0262",
+          "from": "process_b_id_0261",
+          "to": "process_b_id_0010",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    }
+  ],
+  "scopes": [
+    {
+      "id": "process_b_id_0107::scope",
+      "activityId": "process_b_id_0107",
+      "blocks": [
+        "process_b_id_0107",
+        "process_b_id_0108",
+        "process_b_id_0109",
+        "process_b_id_0112"
+      ],
+      "interrupts": [
+        {
+          "id": "process_b_id_0149",
+          "target": "process_b_id_0149",
+          "errorCode": "*"
+        }
+      ]
+    },
+    {
+      "id": "process_b_id_0122::scope",
+      "activityId": "process_b_id_0122",
+      "blocks": [
+        "process_b_id_0122",
+        "process_b_id_0132",
+        "process_b_id_0133",
+        "process_b_id_0134",
+        "process_b_id_0135",
+        "process_b_id_0137",
+        "process_b_id_0138",
+        "process_b_id_0139",
+        "process_b_id_0140",
+        "process_b_id_0141",
+        "process_b_id_0142",
+        "process_b_id_0144"
+      ],
+      "interrupts": [
+        {
+          "id": "process_b_id_0147",
+          "target": "process_b_id_0147",
+          "errorCode": "*"
+        },
+        {
+          "id": "process_b_id_0151",
+          "target": "process_b_id_0151",
+          "escalationCode": "escalationcode_009"
+        }
+      ]
+    },
+    {
+      "id": "process_b_id_0184::scope",
+      "activityId": "process_b_id_0184",
+      "blocks": [
+        "process_b_id_0184",
+        "process_b_id_0185",
+        "process_b_id_0187",
+        "process_b_id_0189"
+      ],
+      "interrupts": [
+        {
+          "id": "process_b_id_0192",
+          "target": "process_b_id_0192",
+          "duration": "PT5M"
+        }
+      ]
+    }
+  ]
+}

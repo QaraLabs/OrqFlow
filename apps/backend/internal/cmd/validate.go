@@ -9,7 +9,6 @@ import (
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/config"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
-	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 	"github.com/spf13/cobra"
 )
 
@@ -18,7 +17,7 @@ func newValidateCommand() *cobra.Command {
 	var runtimeEnv bool
 	cmd := &cobra.Command{
 		Use:   "validate [workflow.orq]",
-		Short: "Validate a workflow .orq file",
+		Short: "Validate a workflow graph, .orq contract, or BPMN process",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			resolvedWorkflowPath, err := resolveWorkflowPathArg(args, workflowPath, cmd.Flags().Changed("workflow"), "workflow.orq")
@@ -100,6 +99,6 @@ func resolveWorkflowPathArg(args []string, flagValue string, workflowFlagChanged
 }
 
 func validateRuntimeEnvironment(_ config.RuntimeConfig, workflowPath string) error {
-	_, _, err := orqcontract.ResolveFile(workflowPath)
+	_, _, err := workflow.LoadDefinitionFile(workflowPath)
 	return err
 }

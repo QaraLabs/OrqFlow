@@ -1,0 +1,7060 @@
+{
+  "schemaVersion": "orqflow/v1",
+  "semantics": "bpmn",
+  "name": "reference_a",
+  "entry": {
+    "description": "BPMN process entry"
+  },
+  "blocks": [
+    {
+      "id": "process_a_id_0003",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 152,
+        "y": 902,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0003",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0448",
+          "from": "process_a_id_0003",
+          "to": "process_a_id_0467"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0004",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 13332,
+        "y": 814,
+        "width": 36,
+        "height": 36
+      },
+      "title": "Node node",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_a_id_0451",
+          "from": "process_a_id_0004",
+          "to": "process_a_id_0446"
+        }
+      ],
+      "input": {},
+      "duration": "PT5M"
+    },
+    {
+      "id": "process_a_id_0006",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 13332,
+        "y": 1252,
+        "width": 36,
+        "height": 36
+      },
+      "title": "Node node",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_a_id_0457",
+          "from": "process_a_id_0006",
+          "to": "process_a_id_0446"
+        }
+      ],
+      "input": {},
+      "duration": "PT5M"
+    },
+    {
+      "id": "process_a_id_0008",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12870,
+        "y": 1060,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0650",
+          "from": "process_a_id_0008",
+          "to": "process_a_id_0645"
+        }
+      ],
+      "topic": "handler_topic_001",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0009",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 11755,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0450",
+          "from": "process_a_id_0009",
+          "to": "process_a_id_0497",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0452",
+          "from": "process_a_id_0009",
+          "to": "process_a_id_0463",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0010",
+      "sourceKind": "task",
+      "position": {
+        "x": 13680,
+        "y": 792,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0449",
+          "from": "process_a_id_0010",
+          "to": "process_a_id_0481"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0011",
+      "childStart": "process_a_id_0215",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 420,
+        "y": 390,
+        "width": 8250,
+        "height": 1090
+      },
+      "title": "process_a_id_0011",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_a_id_0460",
+          "from": "process_a_id_0011",
+          "to": "process_a_id_0445"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0012",
+      "parentId": "process_a_id_0011",
+      "childStart": "process_a_id_0015",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 3740,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_a_id_0226",
+          "from": "process_a_id_0012",
+          "to": "process_a_id_0332"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0013",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 425,
+        "y": 325,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0013",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0035",
+          "from": "process_a_id_0013",
+          "to": "process_a_id_0019",
+          "condition": "var_002 == true"
+        },
+        {
+          "id": "process_a_id_0036",
+          "from": "process_a_id_0013",
+          "to": "process_a_id_0026",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0014",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 235,
+        "y": 325,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0014",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0034",
+          "from": "process_a_id_0014",
+          "to": "process_a_id_0013",
+          "condition": "var_001==true"
+        },
+        {
+          "id": "process_a_id_0038",
+          "from": "process_a_id_0014",
+          "to": "process_a_id_0026",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0015",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 152,
+        "y": 332,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0015",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0037",
+          "from": "process_a_id_0015",
+          "to": "process_a_id_0014"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0016",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 953,
+        "y": 325,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0016",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0040",
+          "from": "process_a_id_0016",
+          "to": "process_a_id_0017",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0041",
+          "from": "process_a_id_0016",
+          "to": "process_a_id_0020",
+          "condition": "var_003 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0017",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 700,
+        "y": 332,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0017",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_a_id_0043",
+          "from": "process_a_id_0017",
+          "to": "process_a_id_0022"
+        }
+      ],
+      "input": {},
+      "duration": "${retry_delay}"
+    },
+    {
+      "id": "process_a_id_0019",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 605,
+        "y": 325,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0019",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0042",
+          "from": "process_a_id_0019",
+          "to": "process_a_id_0017",
+          "label": "Flow flow",
+          "condition": "var_004 == true"
+        },
+        {
+          "id": "process_a_id_0044",
+          "from": "process_a_id_0019",
+          "to": "process_a_id_0023",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0020",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1048,
+        "y": 310,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0045",
+          "from": "process_a_id_0020",
+          "to": "process_a_id_0021"
+        }
+      ],
+      "topic": "handler_topic_002",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0021",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1221,
+        "y": 310,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0046",
+          "from": "process_a_id_0021",
+          "to": "process_a_id_0023"
+        }
+      ],
+      "topic": "handler_topic_003",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0022",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 808,
+        "y": 310,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0039",
+          "from": "process_a_id_0022",
+          "to": "process_a_id_0016"
+        }
+      ],
+      "topic": "handler_topic_004",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0023",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1443,
+        "y": 325,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0048",
+          "from": "process_a_id_0023",
+          "to": "process_a_id_0027",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0049",
+          "from": "process_a_id_0023",
+          "to": "process_a_id_0025",
+          "label": "Flow flow",
+          "condition": "var_005 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0024",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 1812,
+        "y": 332,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0024",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0025",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1540,
+        "y": 190,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0051",
+          "from": "process_a_id_0025",
+          "to": "process_a_id_0027"
+        }
+      ],
+      "topic": "handler_topic_005",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0026",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1248,
+        "y": 460,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0047",
+          "from": "process_a_id_0026",
+          "to": "process_a_id_0023"
+        }
+      ],
+      "topic": "handler_topic_006",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0027",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1695,
+        "y": 325,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0027",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0050",
+          "from": "process_a_id_0027",
+          "to": "process_a_id_0024",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0028",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 1100,
+        "y": 372,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0028",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0052",
+          "from": "process_a_id_0028",
+          "to": "process_a_id_0026"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0030",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 1280,
+        "y": 372,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0030",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0054",
+          "from": "process_a_id_0030",
+          "to": "process_a_id_0026"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0032",
+      "parentId": "process_a_id_0012",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 860,
+        "y": 372,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0032",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0053",
+          "from": "process_a_id_0032",
+          "to": "process_a_id_0026"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0067",
+      "parentId": "process_a_id_0011",
+      "childStart": "process_a_id_0074",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 1920,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_a_id_0228",
+          "from": "process_a_id_0067",
+          "to": "process_a_id_0198"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0068",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1055,
+        "y": 315,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0102",
+          "from": "process_a_id_0068",
+          "to": "process_a_id_0070",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0103",
+          "from": "process_a_id_0068",
+          "to": "process_a_id_0069",
+          "label": "Flow flow",
+          "condition": "var_006 ==            true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0069",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1265,
+        "y": 315,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0069",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0105",
+          "from": "process_a_id_0069",
+          "to": "process_a_id_0168",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0070",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "task",
+      "position": {
+        "x": 1140,
+        "y": 300,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0104",
+          "from": "process_a_id_0070",
+          "to": "process_a_id_0069"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0071",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "task",
+      "position": {
+        "x": 930,
+        "y": 300,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0101",
+          "from": "process_a_id_0071",
+          "to": "process_a_id_0068"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0072",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "task",
+      "position": {
+        "x": 596,
+        "y": 1455,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0109",
+          "from": "process_a_id_0072",
+          "to": "process_a_id_0082"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0073",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 1582,
+        "y": 1132,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0073",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0074",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 154,
+        "y": 1132,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0074",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0111",
+          "from": "process_a_id_0074",
+          "to": "process_a_id_0089"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0075",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1295,
+        "y": 1105,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0075",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0114",
+          "from": "process_a_id_0075",
+          "to": "process_a_id_0168",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0076",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1045,
+        "y": 1105,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0112",
+          "from": "process_a_id_0076",
+          "to": "process_a_id_0075",
+          "label": "Flow flow",
+          "condition": "var_008            == true"
+        },
+        {
+          "id": "process_a_id_0116",
+          "from": "process_a_id_0076",
+          "to": "process_a_id_0077",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0077",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1140,
+        "y": 1090,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0113",
+          "from": "process_a_id_0077",
+          "to": "process_a_id_0075"
+        }
+      ],
+      "topic": "handler_topic_007",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0078",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 606,
+        "y": 210,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0118",
+          "from": "process_a_id_0078",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_008",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0079",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 975,
+        "y": 1670,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0079",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0121",
+          "from": "process_a_id_0079",
+          "to": "process_a_id_0082",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0080",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 741,
+        "y": 1670,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0119",
+          "from": "process_a_id_0080",
+          "to": "process_a_id_0079",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0123",
+          "from": "process_a_id_0080",
+          "to": "process_a_id_0084",
+          "label": "Flow flow",
+          "condition": "var_009 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0081",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 501,
+        "y": 1570,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0081",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0108",
+          "from": "process_a_id_0081",
+          "to": "process_a_id_0072"
+        },
+        {
+          "id": "process_a_id_0125",
+          "from": "process_a_id_0081",
+          "to": "process_a_id_0083"
+        },
+        {
+          "id": "process_a_id_0126",
+          "from": "process_a_id_0081",
+          "to": "process_a_id_0085"
+        },
+        {
+          "id": "process_a_id_0127",
+          "from": "process_a_id_0081",
+          "to": "process_a_id_0086"
+        },
+        {
+          "id": "process_a_id_0128",
+          "from": "process_a_id_0081",
+          "to": "process_a_id_0087"
+        },
+        {
+          "id": "process_a_id_0160",
+          "from": "process_a_id_0081",
+          "to": "process_a_id_0161"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0082",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 975,
+        "y": 1570,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0082",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0132",
+          "from": "process_a_id_0082",
+          "to": "process_a_id_0088"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0083",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 596,
+        "y": 1655,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0122",
+          "from": "process_a_id_0083",
+          "to": "process_a_id_0080"
+        }
+      ],
+      "topic": "handler_topic_009",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0084",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 716,
+        "y": 1755,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0120",
+          "from": "process_a_id_0084",
+          "to": "process_a_id_0079"
+        }
+      ],
+      "topic": "handler_topic_010",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0085",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 716,
+        "y": 1405,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0129",
+          "from": "process_a_id_0085",
+          "to": "process_a_id_0082"
+        }
+      ],
+      "topic": "handler_topic_011",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0086",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 716,
+        "y": 1505,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0130",
+          "from": "process_a_id_0086",
+          "to": "process_a_id_0082"
+        }
+      ],
+      "topic": "handler_topic_012",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0087",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 596,
+        "y": 1555,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0131",
+          "from": "process_a_id_0087",
+          "to": "process_a_id_0082"
+        }
+      ],
+      "topic": "handler_topic_013",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0088",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 1435,
+        "y": 1125,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0088",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0110",
+          "from": "process_a_id_0088",
+          "to": "process_a_id_0073",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0089",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 315,
+        "y": 1125,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0089",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0124",
+          "from": "process_a_id_0089",
+          "to": "process_a_id_0081",
+          "label": "Flow flow",
+          "condition": "var_010 == true"
+        },
+        {
+          "id": "process_a_id_0134",
+          "from": "process_a_id_0089",
+          "to": "process_a_id_0100",
+          "label": "Flow flow",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0090",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 716,
+        "y": 650,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0136",
+          "from": "process_a_id_0090",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_014",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0091",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 716,
+        "y": 950,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0138",
+          "from": "process_a_id_0091",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_015",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0092",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 606,
+        "y": 1000,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0140",
+          "from": "process_a_id_0092",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_016",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0093",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 716,
+        "y": 1090,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0115",
+          "from": "process_a_id_0093",
+          "to": "process_a_id_0076"
+        }
+      ],
+      "topic": "handler_topic_017",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0094",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 716,
+        "y": 850,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0143",
+          "from": "process_a_id_0094",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_018",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0095",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 606,
+        "y": 700,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0145",
+          "from": "process_a_id_0095",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_019",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0096",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 606,
+        "y": 900,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0147",
+          "from": "process_a_id_0096",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_020",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0097",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 606,
+        "y": 800,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0149",
+          "from": "process_a_id_0097",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_021",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0098",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1040,
+        "y": 480,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0156",
+          "from": "process_a_id_0098",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_022",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0099",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 930,
+        "y": 430,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0155",
+          "from": "process_a_id_0099",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_023",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0100",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 491,
+        "y": 765,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0100",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0106",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0150"
+        },
+        {
+          "id": "process_a_id_0117",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0078"
+        },
+        {
+          "id": "process_a_id_0135",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0090"
+        },
+        {
+          "id": "process_a_id_0137",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0091"
+        },
+        {
+          "id": "process_a_id_0139",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0092"
+        },
+        {
+          "id": "process_a_id_0141",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0093"
+        },
+        {
+          "id": "process_a_id_0142",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0094"
+        },
+        {
+          "id": "process_a_id_0144",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0095"
+        },
+        {
+          "id": "process_a_id_0146",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0096"
+        },
+        {
+          "id": "process_a_id_0148",
+          "from": "process_a_id_0100",
+          "to": "process_a_id_0097"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0150",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 606,
+        "y": 300,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0151",
+          "from": "process_a_id_0150",
+          "to": "process_a_id_0152"
+        }
+      ],
+      "topic": "handler_topic_024",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0152",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 775,
+        "y": 315,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0152",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0107",
+          "from": "process_a_id_0152",
+          "to": "process_a_id_0071",
+          "label": "Flow flow",
+          "condition": "var_007 == true"
+        },
+        {
+          "id": "process_a_id_0153",
+          "from": "process_a_id_0152",
+          "to": "process_a_id_0098",
+          "condition": "true"
+        },
+        {
+          "id": "process_a_id_0154",
+          "from": "process_a_id_0152",
+          "to": "process_a_id_0099",
+          "condition": "true"
+        },
+        {
+          "id": "process_a_id_0158",
+          "from": "process_a_id_0152",
+          "to": "process_a_id_0157",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0157",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 930,
+        "y": 530,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0159",
+          "from": "process_a_id_0157",
+          "to": "process_a_id_0168"
+        }
+      ],
+      "topic": "handler_topic_025",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0161",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 501,
+        "y": 1275,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0162",
+          "from": "process_a_id_0161",
+          "to": "process_a_id_0169",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0163",
+          "from": "process_a_id_0161",
+          "to": "process_a_id_0166",
+          "label": "Flow flow",
+          "condition": "var_011 != 'var_012'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0164",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 716,
+        "y": 1260,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0172",
+          "from": "process_a_id_0164",
+          "to": "process_a_id_0173"
+        }
+      ],
+      "topic": "handler_topic_026",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0166",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 975,
+        "y": 1275,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0166",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0167",
+          "from": "process_a_id_0166",
+          "to": "process_a_id_0082",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0168",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 1385,
+        "y": 765,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0168",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0133",
+          "from": "process_a_id_0168",
+          "to": "process_a_id_0088",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0169",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 605,
+        "y": 1275,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0169",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0170",
+          "from": "process_a_id_0169",
+          "to": "process_a_id_0164",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0171",
+          "from": "process_a_id_0169",
+          "to": "process_a_id_0173",
+          "label": "Flow flow",
+          "condition": "var_013 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0173",
+      "parentId": "process_a_id_0067",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 885,
+        "y": 1275,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0173",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0165",
+          "from": "process_a_id_0173",
+          "to": "process_a_id_0166",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0178",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 6915,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0230",
+          "from": "process_a_id_0178",
+          "to": "process_a_id_0363",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0231",
+          "from": "process_a_id_0178",
+          "to": "process_a_id_0388",
+          "condition": "var_016 == false"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0179",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 6275,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0179",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0229",
+          "from": "process_a_id_0179",
+          "to": "process_a_id_0351"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0180",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 6067,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0180",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0234",
+          "from": "process_a_id_0180",
+          "to": "process_a_id_0352"
+        },
+        {
+          "id": "process_a_id_0235",
+          "from": "process_a_id_0180",
+          "to": "process_a_id_0350"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0181",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4955,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0237",
+          "from": "process_a_id_0181",
+          "to": "process_a_id_0363",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0347",
+          "from": "process_a_id_0181",
+          "to": "process_a_id_0187",
+          "condition": "var_016 == false"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0182",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "task",
+      "position": {
+        "x": 5822,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0238",
+          "from": "process_a_id_0182",
+          "to": "process_a_id_0353"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0183",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 5735,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0183",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0239",
+          "from": "process_a_id_0183",
+          "to": "process_a_id_0182",
+          "condition": "true"
+        },
+        {
+          "id": "process_a_id_0241",
+          "from": "process_a_id_0183",
+          "to": "process_a_id_0184",
+          "label": "Flow flow",
+          "condition": "var_017 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0184",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "task",
+      "position": {
+        "x": 6145,
+        "y": 430,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0242",
+          "from": "process_a_id_0184",
+          "to": "process_a_id_0217"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0185",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 5645,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0185",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0240",
+          "from": "process_a_id_0185",
+          "to": "process_a_id_0183",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0186",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 5140,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0247",
+          "from": "process_a_id_0186",
+          "to": "process_a_id_0188"
+        }
+      ],
+      "topic": "handler_topic_027",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0187",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 5045,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0244",
+          "from": "process_a_id_0187",
+          "to": "process_a_id_0185",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0246",
+          "from": "process_a_id_0187",
+          "to": "process_a_id_0186",
+          "label": "Flow flow",
+          "condition": "var_018 == 'var_019' \u0026\u0026 var_020 == 'var_021'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0188",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 5280,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0248",
+          "from": "process_a_id_0188",
+          "to": "process_a_id_0190"
+        }
+      ],
+      "topic": "message_016",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0189",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 5565,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0245",
+          "from": "process_a_id_0189",
+          "to": "process_a_id_0185",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0250",
+          "from": "process_a_id_0189",
+          "to": "process_a_id_0363",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0190",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 5430,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0249",
+          "from": "process_a_id_0190",
+          "to": "process_a_id_0189"
+        }
+      ],
+      "topic": "handler_topic_028",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0191",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "task",
+      "position": {
+        "x": 2550,
+        "y": 810,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0256",
+          "from": "process_a_id_0191",
+          "to": "process_a_id_0192"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0192",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 2665,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0192",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0258",
+          "from": "process_a_id_0192",
+          "to": "process_a_id_0437",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0193",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 2325,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0257",
+          "from": "process_a_id_0193",
+          "to": "process_a_id_0192",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0260",
+          "from": "process_a_id_0193",
+          "to": "process_a_id_0194",
+          "label": "Flow flow",
+          "condition": "var_022 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0194",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "task",
+      "position": {
+        "x": 2400,
+        "y": 810,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0255",
+          "from": "process_a_id_0194",
+          "to": "process_a_id_0191"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0195",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1770,
+        "y": 550,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0251",
+          "from": "process_a_id_0195",
+          "to": "process_a_id_0348"
+        }
+      ],
+      "topic": "handler_topic_029",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0196",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 4445,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0196",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0263",
+          "from": "process_a_id_0196",
+          "to": "process_a_id_0333"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0197",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 3355,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0197",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0266",
+          "from": "process_a_id_0197",
+          "to": "process_a_id_0220"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0198",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 2090,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0270",
+          "from": "process_a_id_0198",
+          "to": "process_a_id_0208"
+        }
+      ],
+      "topic": "handler_topic_030",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0199",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 4300,
+        "y": 820,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0262",
+          "from": "process_a_id_0199",
+          "to": "process_a_id_0196"
+        }
+      ],
+      "topic": "handler_topic_031",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0200",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 4205,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0200",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0271",
+          "from": "process_a_id_0200",
+          "to": "process_a_id_0199"
+        },
+        {
+          "id": "process_a_id_0272",
+          "from": "process_a_id_0200",
+          "to": "process_a_id_0365"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0201",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4695,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0243",
+          "from": "process_a_id_0201",
+          "to": "process_a_id_0334",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0273",
+          "from": "process_a_id_0201",
+          "to": "process_a_id_0363",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0202",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 4025,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0253",
+          "from": "process_a_id_0202",
+          "to": "process_a_id_0349",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0274",
+          "from": "process_a_id_0202",
+          "to": "process_a_id_0363",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0203",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3210,
+        "y": 820,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0264",
+          "from": "process_a_id_0203",
+          "to": "process_a_id_0197"
+        }
+      ],
+      "topic": "handler_topic_032",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0204",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1805,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0227",
+          "from": "process_a_id_0204",
+          "to": "process_a_id_0067",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0278",
+          "from": "process_a_id_0204",
+          "to": "process_a_id_0363",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0205",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 3105,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0205",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0275",
+          "from": "process_a_id_0205",
+          "to": "process_a_id_0203"
+        },
+        {
+          "id": "process_a_id_0276",
+          "from": "process_a_id_0205",
+          "to": "process_a_id_0367"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0206",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 1545,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0206",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0261",
+          "from": "process_a_id_0206",
+          "to": "process_a_id_0195",
+          "label": "Flow flow",
+          "condition": "var_001 == true"
+        },
+        {
+          "id": "process_a_id_0267",
+          "from": "process_a_id_0206",
+          "to": "process_a_id_0329",
+          "label": "Flow flow",
+          "condition": "var_023 != 'var_012' \u0026\u0026 var_013 == false"
+        },
+        {
+          "id": "process_a_id_0280",
+          "from": "process_a_id_0206",
+          "to": "process_a_id_0328",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0207",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3585,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0252",
+          "from": "process_a_id_0207",
+          "to": "process_a_id_0348",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0282",
+          "from": "process_a_id_0207",
+          "to": "process_a_id_0363",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0208",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 2235,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0259",
+          "from": "process_a_id_0208",
+          "to": "process_a_id_0193",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0283",
+          "from": "process_a_id_0208",
+          "to": "process_a_id_0363",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0209",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1390,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0279",
+          "from": "process_a_id_0209",
+          "to": "process_a_id_0206"
+        }
+      ],
+      "topic": "handler_topic_033",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0210",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 1110,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0286",
+          "from": "process_a_id_0210",
+          "to": "process_a_id_0212"
+        }
+      ],
+      "topic": "process_a_id_0210",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0211",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 960,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0285",
+          "from": "process_a_id_0211",
+          "to": "process_a_id_0210"
+        }
+      ],
+      "topic": "handler_topic_034",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0212",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1255,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0212",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0284",
+          "from": "process_a_id_0212",
+          "to": "process_a_id_0209",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0213",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 865,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0287",
+          "from": "process_a_id_0213",
+          "to": "process_a_id_0211",
+          "label": "Flow flow",
+          "condition": "var_024 ==\n          true"
+        },
+        {
+          "id": "process_a_id_0289",
+          "from": "process_a_id_0213",
+          "to": "process_a_id_0212",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0214",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 8552,
+        "y": 902,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0214",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0215",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 492,
+        "y": 902,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0215",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0291",
+          "from": "process_a_id_0215",
+          "to": "process_a_id_0218"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0216",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 8308,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "inputMappings": [
+        {
+          "name": "mapping_015",
+          "value": "value_002"
+        }
+      ],
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0293",
+          "from": "process_a_id_0216",
+          "to": "process_a_id_0360"
+        }
+      ],
+      "topic": "handler_topic_035",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0217",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 6280,
+        "y": 445,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0217",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0298",
+          "from": "process_a_id_0217",
+          "to": "process_a_id_0360",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0218",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 600,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0302",
+          "from": "process_a_id_0218",
+          "to": "process_a_id_0219"
+        }
+      ],
+      "topic": "handler_topic_036",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0219",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 755,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0299",
+          "from": "process_a_id_0219",
+          "to": "process_a_id_0363",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0301",
+          "from": "process_a_id_0219",
+          "to": "process_a_id_0213",
+          "condition": "var_016 == false"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0220",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3440,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0281",
+          "from": "process_a_id_0220",
+          "to": "process_a_id_0207"
+        }
+      ],
+      "topic": "handler_topic_037",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0221",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 6197,
+        "y": 492,
+        "width": 36,
+        "height": 36
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0300",
+          "from": "process_a_id_0221",
+          "to": "process_a_id_0217"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0223",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 1172,
+        "y": 942,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0223",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0288",
+          "from": "process_a_id_0223",
+          "to": "process_a_id_0212"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0303",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 8185,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0304",
+          "from": "process_a_id_0303",
+          "to": "process_a_id_0216",
+          "label": "Flow flow",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0306",
+          "from": "process_a_id_0303",
+          "to": "process_a_id_0308",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0308",
+      "parentId": "process_a_id_0011",
+      "childStart": "process_a_id_0309",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 8160,
+        "y": 740,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_a_id_0307",
+          "from": "process_a_id_0308",
+          "to": "process_a_id_0334"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0309",
+      "parentId": "process_a_id_0308",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 142,
+        "y": 182,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0309",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0311",
+          "from": "process_a_id_0309",
+          "to": "process_a_id_0317"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0310",
+      "parentId": "process_a_id_0308",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 872,
+        "y": 182,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0310",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0312",
+      "parentId": "process_a_id_0308",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 362,
+        "y": 182,
+        "width": 36,
+        "height": 36
+      },
+      "title": "Node node",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_a_id_0314",
+          "from": "process_a_id_0312",
+          "to": "process_a_id_0315"
+        }
+      ],
+      "input": {},
+      "duration": "PT3M"
+    },
+    {
+      "id": "process_a_id_0315",
+      "parentId": "process_a_id_0308",
+      "sourceKind": "task",
+      "position": {
+        "x": 460,
+        "y": 160,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0316",
+          "from": "process_a_id_0315",
+          "to": "process_a_id_0321"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0317",
+      "parentId": "process_a_id_0308",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 235,
+        "y": 175,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0317",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0318",
+          "from": "process_a_id_0317",
+          "to": "process_a_id_0312",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0319",
+      "parentId": "process_a_id_0308",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 765,
+        "y": 175,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0319",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0320",
+          "from": "process_a_id_0319",
+          "to": "process_a_id_0310",
+          "label": "Flow flow",
+          "condition": "var_025==false"
+        },
+        {
+          "id": "process_a_id_0323",
+          "from": "process_a_id_0319",
+          "to": "process_a_id_0317",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0321",
+      "parentId": "process_a_id_0308",
+      "sourceKind": "task",
+      "position": {
+        "x": 620,
+        "y": 160,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0322",
+          "from": "process_a_id_0321",
+          "to": "process_a_id_0319"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0328",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1650,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0277",
+          "from": "process_a_id_0328",
+          "to": "process_a_id_0204"
+        }
+      ],
+      "topic": "handler_topic_038",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0329",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1650,
+        "y": 470,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0435",
+          "from": "process_a_id_0329",
+          "to": "process_a_id_0349"
+        }
+      ],
+      "topic": "handler_topic_039",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0331",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 2870,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0433",
+          "from": "process_a_id_0331",
+          "to": "process_a_id_0432"
+        }
+      ],
+      "topic": "handler_topic_040",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0332",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 3880,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0269",
+          "from": "process_a_id_0332",
+          "to": "process_a_id_0202"
+        }
+      ],
+      "topic": "handler_topic_041",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0333",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 4540,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0268",
+          "from": "process_a_id_0333",
+          "to": "process_a_id_0201"
+        }
+      ],
+      "topic": "handler_topic_042",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0334",
+      "parentId": "process_a_id_0011",
+      "childStart": "process_a_id_0335",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 4800,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_a_id_0236",
+          "from": "process_a_id_0334",
+          "to": "process_a_id_0181"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0335",
+      "parentId": "process_a_id_0334",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 152,
+        "y": 182,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0335",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0339",
+          "from": "process_a_id_0335",
+          "to": "process_a_id_0337"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0336",
+      "parentId": "process_a_id_0334",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 602,
+        "y": 182,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0336",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0337",
+      "parentId": "process_a_id_0334",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 245,
+        "y": 175,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0337",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0341",
+          "from": "process_a_id_0337",
+          "to": "process_a_id_0345"
+        },
+        {
+          "id": "process_a_id_0342",
+          "from": "process_a_id_0337",
+          "to": "process_a_id_0346"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0338",
+      "parentId": "process_a_id_0334",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 505,
+        "y": 175,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0338",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0340",
+          "from": "process_a_id_0338",
+          "to": "process_a_id_0336"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0345",
+      "parentId": "process_a_id_0334",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 350,
+        "y": 80,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0343",
+          "from": "process_a_id_0345",
+          "to": "process_a_id_0338"
+        }
+      ],
+      "topic": "handler_topic_043",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0346",
+      "parentId": "process_a_id_0334",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 350,
+        "y": 230,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0344",
+          "from": "process_a_id_0346",
+          "to": "process_a_id_0338"
+        }
+      ],
+      "topic": "handler_topic_044",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0348",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 3665,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0348",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0225",
+          "from": "process_a_id_0348",
+          "to": "process_a_id_0012",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0349",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 4115,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0254",
+          "from": "process_a_id_0349",
+          "to": "process_a_id_0200",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0350",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 6152,
+        "y": 820,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0233",
+          "from": "process_a_id_0350",
+          "to": "process_a_id_0179"
+        }
+      ],
+      "topic": "handler_topic_045",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0351",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 6360,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0379",
+          "from": "process_a_id_0351",
+          "to": "process_a_id_0381"
+        }
+      ],
+      "topic": "handler_topic_046",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0352",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 6152,
+        "y": 930,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0232",
+          "from": "process_a_id_0352",
+          "to": "process_a_id_0179"
+        }
+      ],
+      "topic": "message_019",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0353",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 5977,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0353",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0354",
+          "from": "process_a_id_0353",
+          "to": "process_a_id_0180",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0356",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 7085,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0355",
+          "from": "process_a_id_0356",
+          "to": "process_a_id_0391",
+          "label": "Flow flow",
+          "condition": "var_018 == 'var_019' \u0026\u0026 var_026 == true"
+        },
+        {
+          "id": "process_a_id_0380",
+          "from": "process_a_id_0356",
+          "to": "process_a_id_0370",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0357",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 8095,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0358",
+          "from": "process_a_id_0357",
+          "to": "process_a_id_0303",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0359",
+          "from": "process_a_id_0357",
+          "to": "process_a_id_0363",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0360",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 8465,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0360",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0290",
+          "from": "process_a_id_0360",
+          "to": "process_a_id_0214",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0361",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 6600,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0362",
+          "from": "process_a_id_0361",
+          "to": "process_a_id_0383"
+        }
+      ],
+      "topic": "handler_topic_047",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0363",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 8522,
+        "y": 1322,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0363",
+      "kind": "kill",
+      "input": {},
+      "endStatus": "terminate",
+      "throwKind": "terminate"
+    },
+    {
+      "id": "process_a_id_0365",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 4300,
+        "y": 930,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0366",
+          "from": "process_a_id_0365",
+          "to": "process_a_id_0196"
+        }
+      ],
+      "topic": "message_013",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0367",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 3210,
+        "y": 930,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0265",
+          "from": "process_a_id_0367",
+          "to": "process_a_id_0197"
+        }
+      ],
+      "topic": "message_014",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0368",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 7370,
+        "y": 630,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0295",
+          "from": "process_a_id_0368",
+          "to": "process_a_id_0371"
+        }
+      ],
+      "topic": "handler_topic_048",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0369",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 7370,
+        "y": 720,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0294",
+          "from": "process_a_id_0369",
+          "to": "process_a_id_0371"
+        }
+      ],
+      "topic": "handler_topic_049",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0370",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 7273,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0370",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0296",
+          "from": "process_a_id_0370",
+          "to": "process_a_id_0369",
+          "condition": "var_018 == 'var_019'"
+        },
+        {
+          "id": "process_a_id_0297",
+          "from": "process_a_id_0370",
+          "to": "process_a_id_0368",
+          "condition": "var_018 == 'var_019'"
+        },
+        {
+          "id": "process_a_id_0372",
+          "from": "process_a_id_0370",
+          "to": "process_a_id_0377",
+          "condition": "var_018 == 'var_019'"
+        },
+        {
+          "id": "process_a_id_0374",
+          "from": "process_a_id_0370",
+          "to": "process_a_id_0371",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0371",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 7515,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0371",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0292",
+          "from": "process_a_id_0371",
+          "to": "process_a_id_0376",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0376",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 7610,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0375",
+          "from": "process_a_id_0376",
+          "to": "process_a_id_0426"
+        }
+      ],
+      "topic": "handler_topic_050",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0377",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 7370,
+        "y": 810,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0373",
+          "from": "process_a_id_0377",
+          "to": "process_a_id_0371"
+        }
+      ],
+      "topic": "handler_topic_051",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0378",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 7950,
+        "y": 880,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0305",
+          "from": "process_a_id_0378",
+          "to": "process_a_id_0357"
+        }
+      ],
+      "topic": "handler_topic_052",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0381",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 6505,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0382",
+          "from": "process_a_id_0381",
+          "to": "process_a_id_0361",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0385",
+          "from": "process_a_id_0381",
+          "to": "process_a_id_0383",
+          "label": "Flow flow",
+          "condition": "var_027 == 'var_028' \u0026\u0026 var_013 == false"
+        },
+        {
+          "id": "process_a_id_0436",
+          "from": "process_a_id_0381",
+          "to": "process_a_id_0439",
+          "label": "Flow flow",
+          "condition": "var_013 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0383",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 6735,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0383",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0384",
+          "from": "process_a_id_0383",
+          "to": "process_a_id_0439",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0443",
+          "from": "process_a_id_0383",
+          "to": "process_a_id_0363",
+          "label": "Flow flow",
+          "condition": "var_013 == true \u0026\u0026 var_016 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0386",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "task",
+      "position": {
+        "x": 6152,
+        "y": 710,
+        "width": 100,
+        "height": 80
+      },
+      "outputMappings": [
+        {
+          "name": "mapping_030",
+          "value": "True"
+        },
+        {
+          "name": "mapping_031",
+          "value": "True"
+        }
+      ],
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0387",
+          "from": "process_a_id_0386",
+          "to": "process_a_id_0353"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0388",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 6995,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0389",
+          "from": "process_a_id_0388",
+          "to": "process_a_id_0356",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0390",
+          "from": "process_a_id_0388",
+          "to": "process_a_id_0386",
+          "condition": "var_032 ==  'var_033'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0391",
+      "parentId": "process_a_id_0011",
+      "childStart": "process_a_id_0392",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 7370,
+        "y": 958,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_a_id_0425",
+          "from": "process_a_id_0391",
+          "to": "process_a_id_0426"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0392",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 152,
+        "y": 272,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0392",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0394",
+          "from": "process_a_id_0392",
+          "to": "process_a_id_0393"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0393",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 225,
+        "y": 265,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0393",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0395",
+          "from": "process_a_id_0393",
+          "to": "process_a_id_0417"
+        },
+        {
+          "id": "process_a_id_0396",
+          "from": "process_a_id_0393",
+          "to": "process_a_id_0416"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0397",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 445,
+        "y": 265,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0397",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0405",
+          "from": "process_a_id_0397",
+          "to": "process_a_id_0418"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0400",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 850,
+        "y": 90,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0410",
+          "from": "process_a_id_0400",
+          "to": "process_a_id_0409"
+        }
+      ],
+      "topic": "handler_topic_053",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0401",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 850,
+        "y": 190,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0411",
+          "from": "process_a_id_0401",
+          "to": "process_a_id_0409"
+        }
+      ],
+      "topic": "handler_topic_054",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0402",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1070,
+        "y": 250,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0415",
+          "from": "process_a_id_0402",
+          "to": "process_a_id_0422"
+        }
+      ],
+      "topic": "handler_topic_055",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0403",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 850,
+        "y": 310,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0412",
+          "from": "process_a_id_0403",
+          "to": "process_a_id_0409"
+        }
+      ],
+      "topic": "handler_topic_056",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0404",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 755,
+        "y": 265,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0404",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0406",
+          "from": "process_a_id_0404",
+          "to": "process_a_id_0400"
+        },
+        {
+          "id": "process_a_id_0407",
+          "from": "process_a_id_0404",
+          "to": "process_a_id_0401"
+        },
+        {
+          "id": "process_a_id_0408",
+          "from": "process_a_id_0404",
+          "to": "process_a_id_0403"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0409",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 975,
+        "y": 265,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0409",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0413",
+          "from": "process_a_id_0409",
+          "to": "process_a_id_0402"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0414",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 1352,
+        "y": 272,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0414",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0416",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 310,
+        "y": 320,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0399",
+          "from": "process_a_id_0416",
+          "to": "process_a_id_0397"
+        }
+      ],
+      "topic": "message_019",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0417",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 310,
+        "y": 170,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0398",
+          "from": "process_a_id_0417",
+          "to": "process_a_id_0397"
+        }
+      ],
+      "topic": "handler_topic_057",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0418",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 530,
+        "y": 250,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0419",
+          "from": "process_a_id_0418",
+          "to": "process_a_id_0420"
+        }
+      ],
+      "topic": "handler_topic_058",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0420",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 665,
+        "y": 265,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0421",
+          "from": "process_a_id_0420",
+          "to": "process_a_id_0404",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0424",
+          "from": "process_a_id_0420",
+          "to": "process_a_id_0422",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0422",
+      "parentId": "process_a_id_0391",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 1235,
+        "y": 265,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0422",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0423",
+          "from": "process_a_id_0422",
+          "to": "process_a_id_0414",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0426",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 7745,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0426",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0427",
+          "from": "process_a_id_0426",
+          "to": "process_a_id_0428",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0428",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 7815,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0429",
+          "from": "process_a_id_0428",
+          "to": "process_a_id_0441",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0430",
+          "from": "process_a_id_0428",
+          "to": "process_a_id_0363",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0432",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 3025,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0432",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0330",
+          "from": "process_a_id_0432",
+          "to": "process_a_id_0205",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0437",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 2765,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0437",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0431",
+          "from": "process_a_id_0437",
+          "to": "process_a_id_0432",
+          "label": "Flow flow",
+          "condition": "var_013 == true"
+        },
+        {
+          "id": "process_a_id_0438",
+          "from": "process_a_id_0437",
+          "to": "process_a_id_0331",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0439",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 6825,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0439",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0440",
+          "from": "process_a_id_0439",
+          "to": "process_a_id_0178",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0441",
+      "parentId": "process_a_id_0011",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 7885,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0434",
+          "from": "process_a_id_0441",
+          "to": "process_a_id_0216",
+          "label": "Flow flow",
+          "condition": "var_013 == true"
+        },
+        {
+          "id": "process_a_id_0442",
+          "from": "process_a_id_0441",
+          "to": "process_a_id_0378",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0445",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 8875,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0455",
+          "from": "process_a_id_0445",
+          "to": "process_a_id_0463",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0461",
+          "from": "process_a_id_0445",
+          "to": "process_a_id_0447",
+          "condition": "var_016 == false"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0446",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 13435,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0446",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0462",
+          "from": "process_a_id_0446",
+          "to": "process_a_id_0471",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0447",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 8955,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0459",
+          "from": "process_a_id_0447",
+          "to": "process_a_id_0540",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0539",
+          "from": "process_a_id_0447",
+          "to": "process_a_id_0446",
+          "condition": "var_013 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0463",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 12685,
+        "y": 1245,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0463",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0469",
+          "from": "process_a_id_0463",
+          "to": "process_a_id_0643",
+          "condition": "var_013 == false"
+        },
+        {
+          "id": "process_a_id_0489",
+          "from": "process_a_id_0463",
+          "to": "process_a_id_0493",
+          "condition": "var_037=='var_038'"
+        },
+        {
+          "id": "process_a_id_0490",
+          "from": "process_a_id_0463",
+          "to": "process_a_id_0494",
+          "condition": "var_037=='var_039'"
+        },
+        {
+          "id": "process_a_id_0531",
+          "from": "process_a_id_0463",
+          "to": "process_a_id_0532",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0464",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 8730,
+        "y": 1220,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0453",
+          "from": "process_a_id_0464",
+          "to": "process_a_id_0463"
+        }
+      ],
+      "topic": "handler_topic_059",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0467",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 265,
+        "y": 895,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0467",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0466",
+          "from": "process_a_id_0467",
+          "to": "process_a_id_0011"
+        },
+        {
+          "id": "process_a_id_0468",
+          "from": "process_a_id_0467",
+          "to": "process_a_id_0536"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0470",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12870,
+        "y": 1175,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0534",
+          "from": "process_a_id_0470",
+          "to": "process_a_id_0645"
+        }
+      ],
+      "topic": "handler_topic_060",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0471",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 13555,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0471",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0465",
+          "from": "process_a_id_0471",
+          "to": "process_a_id_0010"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0474",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1410,
+        "y": 270,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0475",
+          "from": "process_a_id_0474",
+          "to": "process_a_id_0537"
+        }
+      ],
+      "topic": "handler_topic_061",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0477",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1410,
+        "y": 120,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0478",
+          "from": "process_a_id_0477",
+          "to": "process_a_id_0479"
+        }
+      ],
+      "topic": "handler_topic_062",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0479",
+      "sourceKind": "task",
+      "position": {
+        "x": 1550,
+        "y": 120,
+        "width": 100,
+        "height": 80
+      },
+      "outputMappings": [
+        {
+          "name": "mapping_035",
+          "value": "True"
+        }
+      ],
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0480",
+          "from": "process_a_id_0479",
+          "to": "process_a_id_0537"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0481",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 13872,
+        "y": 814,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0481",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0482",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 8652,
+        "y": 1242,
+        "width": 36,
+        "height": 36
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0458",
+          "from": "process_a_id_0482",
+          "to": "process_a_id_0464"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0484",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12990,
+        "y": 1118,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0651",
+          "from": "process_a_id_0484",
+          "to": "process_a_id_0645"
+        }
+      ],
+      "topic": "handler_topic_063",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0485",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 8652,
+        "y": 1332,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0485",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0487",
+          "from": "process_a_id_0485",
+          "to": "process_a_id_0463"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0488",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 11200,
+        "y": 1141,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0454",
+          "from": "process_a_id_0488",
+          "to": "process_a_id_0463"
+        }
+      ],
+      "topic": "handler_topic_064",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0493",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12870,
+        "y": 1290,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0491",
+          "from": "process_a_id_0493",
+          "to": "process_a_id_0495"
+        }
+      ],
+      "topic": "handler_topic_065",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0494",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12990,
+        "y": 1350,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0492",
+          "from": "process_a_id_0494",
+          "to": "process_a_id_0495"
+        }
+      ],
+      "topic": "handler_topic_066",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0495",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 13215,
+        "y": 1245,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0495",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0456",
+          "from": "process_a_id_0495",
+          "to": "process_a_id_0006",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0496",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12990,
+        "y": 1000,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0649",
+          "from": "process_a_id_0496",
+          "to": "process_a_id_0645"
+        }
+      ],
+      "topic": "handler_topic_067",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0497",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 11840,
+        "y": 792,
+        "width": 100,
+        "height": 80
+      },
+      "inputMappings": [
+        {
+          "name": "mapping_015",
+          "value": "value_009"
+        }
+      ],
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0514",
+          "from": "process_a_id_0497",
+          "to": "process_a_id_0507"
+        }
+      ],
+      "topic": "handler_topic_035",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0498",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 12435,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0498",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0516",
+          "from": "process_a_id_0498",
+          "to": "process_a_id_0501",
+          "label": "Flow flow",
+          "condition": "var_040 == true"
+        },
+        {
+          "id": "process_a_id_0517",
+          "from": "process_a_id_0498",
+          "to": "process_a_id_0500",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0499",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12220,
+        "y": 792,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0519",
+          "from": "process_a_id_0499",
+          "to": "process_a_id_0511"
+        }
+      ],
+      "topic": "handler_topic_001",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0500",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 12695,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0500",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0521",
+          "from": "process_a_id_0500",
+          "to": "process_a_id_0502",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0501",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 12540,
+        "y": 792,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0520",
+          "from": "process_a_id_0501",
+          "to": "process_a_id_0500"
+        }
+      ],
+      "topic": "message_022",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0502",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12800,
+        "y": 792,
+        "width": 100,
+        "height": 80
+      },
+      "inputMappings": [
+        {
+          "name": "mapping_015",
+          "value": "value_010"
+        }
+      ],
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0522",
+          "from": "process_a_id_0502",
+          "to": "process_a_id_0503"
+        }
+      ],
+      "topic": "handler_topic_035",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0503",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 12945,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0503",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0523",
+          "from": "process_a_id_0503",
+          "to": "process_a_id_0513",
+          "condition": "var_041 == true"
+        },
+        {
+          "id": "process_a_id_0524",
+          "from": "process_a_id_0503",
+          "to": "process_a_id_0512",
+          "condition": "var_013 == false"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0504",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 13215,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0504",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0530",
+          "from": "process_a_id_0504",
+          "to": "process_a_id_0004",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0505",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12100,
+        "y": 731,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0527",
+          "from": "process_a_id_0505",
+          "to": "process_a_id_0511"
+        }
+      ],
+      "topic": "handler_topic_060",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0506",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 12035,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0506",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0518",
+          "from": "process_a_id_0506",
+          "to": "process_a_id_0499"
+        },
+        {
+          "id": "process_a_id_0526",
+          "from": "process_a_id_0506",
+          "to": "process_a_id_0505"
+        },
+        {
+          "id": "process_a_id_0528",
+          "from": "process_a_id_0506",
+          "to": "process_a_id_0510"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0507",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 11960,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0507",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0508",
+          "from": "process_a_id_0507",
+          "to": "process_a_id_0506",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0509",
+          "from": "process_a_id_0507",
+          "to": "process_a_id_0498",
+          "label": "Flow flow",
+          "condition": "var_013 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0510",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12100,
+        "y": 850,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0529",
+          "from": "process_a_id_0510",
+          "to": "process_a_id_0511"
+        }
+      ],
+      "topic": "handler_topic_063",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0511",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 12345,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0511",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0515",
+          "from": "process_a_id_0511",
+          "to": "process_a_id_0498"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0512",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 13050,
+        "y": 721,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0535",
+          "from": "process_a_id_0512",
+          "to": "process_a_id_0504"
+        }
+      ],
+      "topic": "handler_topic_001",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0513",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 13050,
+        "y": 850,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0525",
+          "from": "process_a_id_0513",
+          "to": "process_a_id_0504"
+        }
+      ],
+      "topic": "handler_topic_068",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0532",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 12990,
+        "y": 1230,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0533",
+          "from": "process_a_id_0532",
+          "to": "process_a_id_0495"
+        }
+      ],
+      "topic": "handler_topic_069",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0536",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 1335,
+        "y": 210,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0536",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0472",
+          "from": "process_a_id_0536",
+          "to": "process_a_id_0474",
+          "condition": "var_013 == false"
+        },
+        {
+          "id": "process_a_id_0476",
+          "from": "process_a_id_0536",
+          "to": "process_a_id_0477",
+          "condition": "var_013 == false"
+        },
+        {
+          "id": "process_a_id_0538",
+          "from": "process_a_id_0536",
+          "to": "process_a_id_0537",
+          "label": "Flow flow",
+          "condition": "var_013 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0537",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 1665,
+        "y": 210,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0537",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0473",
+          "from": "process_a_id_0537",
+          "to": "process_a_id_0471",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0540",
+      "childStart": "process_a_id_0581",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 9040,
+        "y": 560,
+        "width": 2660,
+        "height": 530
+      },
+      "title": "process_a_id_0540",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_a_id_0639",
+          "from": "process_a_id_0540",
+          "to": "process_a_id_0009"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0541",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 9400,
+        "y": 712,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0603",
+          "from": "process_a_id_0541",
+          "to": "process_a_id_0600"
+        }
+      ],
+      "topic": "handler_topic_001",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0542",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 9665,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0605",
+          "from": "process_a_id_0542",
+          "to": "process_a_id_0577",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0606",
+          "from": "process_a_id_0542",
+          "to": "process_a_id_0543",
+          "label": "Flow flow",
+          "condition": "var_018 == 'var_019' \u0026\u0026  var_020 == 'var_042' \u0026\u0026 var_044 == true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0543",
+      "parentId": "process_a_id_0540",
+      "childStart": "process_a_id_0544",
+      "sourceKind": "subProcess",
+      "position": {
+        "x": 9780,
+        "y": 712,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "subprocess",
+      "outgoing": [
+        {
+          "id": "process_a_id_0607",
+          "from": "process_a_id_0543",
+          "to": "process_a_id_0577"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0544",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 180,
+        "y": 362,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0544",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0558",
+          "from": "process_a_id_0544",
+          "to": "process_a_id_0546"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0545",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 1420,
+        "y": 362,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0545",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0546",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 273,
+        "y": 355,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0546",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0560",
+          "from": "process_a_id_0546",
+          "to": "process_a_id_0548"
+        },
+        {
+          "id": "process_a_id_0561",
+          "from": "process_a_id_0546",
+          "to": "process_a_id_0549"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0547",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 513,
+        "y": 355,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0547",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0564",
+          "from": "process_a_id_0547",
+          "to": "process_a_id_0550"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0548",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 368,
+        "y": 270,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0563",
+          "from": "process_a_id_0548",
+          "to": "process_a_id_0547"
+        }
+      ],
+      "topic": "handler_topic_070",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0549",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 368,
+        "y": 410,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0562",
+          "from": "process_a_id_0549",
+          "to": "process_a_id_0547"
+        }
+      ],
+      "topic": "message_019",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0550",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 618,
+        "y": 340,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0565",
+          "from": "process_a_id_0550",
+          "to": "process_a_id_0555"
+        }
+      ],
+      "topic": "handler_topic_071",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0551",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1108,
+        "y": 340,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0567",
+          "from": "process_a_id_0551",
+          "to": "process_a_id_0552"
+        }
+      ],
+      "topic": "handler_topic_050",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0552",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 1258,
+        "y": 340,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0559",
+          "from": "process_a_id_0552",
+          "to": "process_a_id_0545"
+        }
+      ],
+      "topic": "handler_topic_072",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0553",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 868,
+        "y": 240,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0569",
+          "from": "process_a_id_0553",
+          "to": "process_a_id_0556"
+        }
+      ],
+      "topic": "handler_topic_048",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0554",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 868,
+        "y": 340,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0571",
+          "from": "process_a_id_0554",
+          "to": "process_a_id_0556"
+        }
+      ],
+      "topic": "handler_topic_049",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0555",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 771,
+        "y": 355,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0555",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0568",
+          "from": "process_a_id_0555",
+          "to": "process_a_id_0553",
+          "condition": "var_018 == 'var_019'"
+        },
+        {
+          "id": "process_a_id_0570",
+          "from": "process_a_id_0555",
+          "to": "process_a_id_0554",
+          "condition": "var_018 == 'var_019'"
+        },
+        {
+          "id": "process_a_id_0572",
+          "from": "process_a_id_0555",
+          "to": "process_a_id_0557",
+          "label": "Flow flow",
+          "condition": "var_018 == 'var_019' \u0026\u0026 var_020 == 'var_042'"
+        },
+        {
+          "id": "process_a_id_0573",
+          "from": "process_a_id_0555",
+          "to": "process_a_id_0556",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0556",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "inclusiveGateway",
+      "position": {
+        "x": 1013,
+        "y": 355,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0556",
+      "kind": "inclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0566",
+          "from": "process_a_id_0556",
+          "to": "process_a_id_0551",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "inclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0557",
+      "parentId": "process_a_id_0543",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 868,
+        "y": 450,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0574",
+          "from": "process_a_id_0557",
+          "to": "process_a_id_0556"
+        }
+      ],
+      "topic": "handler_topic_051",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0577",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 9945,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0577",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0608",
+          "from": "process_a_id_0577",
+          "to": "process_a_id_0598",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0578",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 10495,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0610",
+          "from": "process_a_id_0578",
+          "to": "process_a_id_0579",
+          "condition": "var_016 == false"
+        },
+        {
+          "id": "process_a_id_0611",
+          "from": "process_a_id_0578",
+          "to": "process_a_id_0585",
+          "label": "Flow flow",
+          "default": true
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0579",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 10600,
+        "y": 792,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0612",
+          "from": "process_a_id_0579",
+          "to": "process_a_id_0591"
+        }
+      ],
+      "topic": "handler_topic_067",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0580",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "endEvent",
+      "position": {
+        "x": 11592,
+        "y": 814,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0580",
+      "kind": "end",
+      "input": {},
+      "endStatus": "token"
+    },
+    {
+      "id": "process_a_id_0581",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "startEvent",
+      "position": {
+        "x": 9072,
+        "y": 814,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0581",
+      "kind": "start",
+      "outgoing": [
+        {
+          "id": "process_a_id_0614",
+          "from": "process_a_id_0581",
+          "to": "process_a_id_0584"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0582",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 9250,
+        "y": 650,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0616",
+          "from": "process_a_id_0582",
+          "to": "process_a_id_0595"
+        }
+      ],
+      "topic": "handler_topic_060",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0583",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 9250,
+        "y": 930,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0618",
+          "from": "process_a_id_0583",
+          "to": "process_a_id_0594"
+        }
+      ],
+      "topic": "handler_topic_063",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0584",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 9155,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0584",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0615",
+          "from": "process_a_id_0584",
+          "to": "process_a_id_0582"
+        },
+        {
+          "id": "process_a_id_0617",
+          "from": "process_a_id_0584",
+          "to": "process_a_id_0583"
+        },
+        {
+          "id": "process_a_id_0619",
+          "from": "process_a_id_0584",
+          "to": "process_a_id_0599"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0585",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 11405,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0585",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0622",
+          "from": "process_a_id_0585",
+          "to": "process_a_id_0594",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0586",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 10240,
+        "y": 792,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0624",
+          "from": "process_a_id_0586",
+          "to": "process_a_id_0595"
+        }
+      ],
+      "topic": "handler_topic_038",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0587",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 11170,
+        "y": 732,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0626",
+          "from": "process_a_id_0587",
+          "to": "process_a_id_0589"
+        }
+      ],
+      "topic": "message_020",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0588",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 11170,
+        "y": 852,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0628",
+          "from": "process_a_id_0588",
+          "to": "process_a_id_0589"
+        }
+      ],
+      "topic": "message_021",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0589",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 11305,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0589",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0620",
+          "from": "process_a_id_0589",
+          "to": "process_a_id_0585",
+          "condition": "true"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0590",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 10925,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0590",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0630",
+          "from": "process_a_id_0590",
+          "to": "process_a_id_0596",
+          "label": "Flow flow",
+          "condition": "var_018 == 'var_019'"
+        },
+        {
+          "id": "process_a_id_0631",
+          "from": "process_a_id_0590",
+          "to": "process_a_id_0597",
+          "label": "Flow flow",
+          "condition": "var_018 == 'var_045'"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0591",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "intermediateCatchEvent",
+      "position": {
+        "x": 10752,
+        "y": 814,
+        "width": 36,
+        "height": 36
+      },
+      "title": "Node node",
+      "kind": "timer",
+      "outgoing": [
+        {
+          "id": "process_a_id_0632",
+          "from": "process_a_id_0591",
+          "to": "process_a_id_0593"
+        }
+      ],
+      "input": {},
+      "throwCode": "mapping_034== 'var_028'",
+      "throwKind": "conditionCatch"
+    },
+    {
+      "id": "process_a_id_0593",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "exclusiveGateway",
+      "position": {
+        "x": 10825,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "Node node",
+      "kind": "exclusive_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0621",
+          "from": "process_a_id_0593",
+          "to": "process_a_id_0585",
+          "label": "Flow flow",
+          "default": true
+        },
+        {
+          "id": "process_a_id_0629",
+          "from": "process_a_id_0593",
+          "to": "process_a_id_0590",
+          "condition": "var_016 == false"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "exclusive"
+      }
+    },
+    {
+      "id": "process_a_id_0594",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 11495,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0594",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0613",
+          "from": "process_a_id_0594",
+          "to": "process_a_id_0580"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0595",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 10405,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0595",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0609",
+          "from": "process_a_id_0595",
+          "to": "process_a_id_0578"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0596",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 11010,
+        "y": 732,
+        "width": 100,
+        "height": 80
+      },
+      "outputMappings": [
+        {
+          "name": "mapping_043",
+          "value": "value_007"
+        }
+      ],
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0625",
+          "from": "process_a_id_0596",
+          "to": "process_a_id_0587"
+        }
+      ],
+      "topic": "handler_topic_073",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0597",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 11010,
+        "y": 852,
+        "width": 100,
+        "height": 80
+      },
+      "outputMappings": [
+        {
+          "name": "mapping_043",
+          "value": "value_008"
+        }
+      ],
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0627",
+          "from": "process_a_id_0597",
+          "to": "process_a_id_0588"
+        }
+      ],
+      "topic": "handler_topic_074",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0598",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "serviceTask",
+      "position": {
+        "x": 10070,
+        "y": 792,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "service",
+      "outgoing": [
+        {
+          "id": "process_a_id_0623",
+          "from": "process_a_id_0598",
+          "to": "process_a_id_0586"
+        }
+      ],
+      "topic": "handler_topic_075",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0599",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 9275,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0599",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0602",
+          "from": "process_a_id_0599",
+          "to": "process_a_id_0541"
+        },
+        {
+          "id": "process_a_id_0633",
+          "from": "process_a_id_0599",
+          "to": "process_a_id_0601"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0600",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 9565,
+        "y": 807,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0600",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0604",
+          "from": "process_a_id_0600",
+          "to": "process_a_id_0542"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0601",
+      "parentId": "process_a_id_0540",
+      "sourceKind": "receiveTask",
+      "position": {
+        "x": 9400,
+        "y": 860,
+        "width": 100,
+        "height": 80
+      },
+      "title": "Node node",
+      "kind": "receive",
+      "outgoing": [
+        {
+          "id": "process_a_id_0634",
+          "from": "process_a_id_0601",
+          "to": "process_a_id_0600"
+        }
+      ],
+      "topic": "message_015",
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0635",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 9112,
+        "y": 1072,
+        "width": 36,
+        "height": 36
+      },
+      "title": "process_a_id_0635",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0640",
+          "from": "process_a_id_0635",
+          "to": "process_a_id_0463"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0637",
+      "sourceKind": "boundaryEvent",
+      "position": {
+        "x": 11232,
+        "y": 1072,
+        "width": 36,
+        "height": 36
+      },
+      "title": "Node node",
+      "kind": "task",
+      "outgoing": [
+        {
+          "id": "process_a_id_0641",
+          "from": "process_a_id_0637",
+          "to": "process_a_id_0488"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "id": "process_a_id_0643",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 12745,
+        "y": 1133,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0643",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0642",
+          "from": "process_a_id_0643",
+          "to": "process_a_id_0470"
+        },
+        {
+          "id": "process_a_id_0646",
+          "from": "process_a_id_0643",
+          "to": "process_a_id_0008"
+        },
+        {
+          "id": "process_a_id_0647",
+          "from": "process_a_id_0643",
+          "to": "process_a_id_0484"
+        },
+        {
+          "id": "process_a_id_0648",
+          "from": "process_a_id_0643",
+          "to": "process_a_id_0496"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    },
+    {
+      "id": "process_a_id_0645",
+      "sourceKind": "parallelGateway",
+      "position": {
+        "x": 13135,
+        "y": 1133,
+        "width": 50,
+        "height": 50
+      },
+      "title": "process_a_id_0645",
+      "kind": "parallel_gateway",
+      "outgoing": [
+        {
+          "id": "process_a_id_0644",
+          "from": "process_a_id_0645",
+          "to": "process_a_id_0495"
+        }
+      ],
+      "input": {},
+      "gateway": {
+        "mode": "parallel"
+      }
+    }
+  ],
+  "scopes": [
+    {
+      "id": "process_a_id_0011::scope",
+      "activityId": "process_a_id_0011",
+      "blocks": [
+        "process_a_id_0011",
+        "process_a_id_0012",
+        "process_a_id_0013",
+        "process_a_id_0014",
+        "process_a_id_0015",
+        "process_a_id_0016",
+        "process_a_id_0017",
+        "process_a_id_0019",
+        "process_a_id_0020",
+        "process_a_id_0021",
+        "process_a_id_0022",
+        "process_a_id_0023",
+        "process_a_id_0024",
+        "process_a_id_0025",
+        "process_a_id_0026",
+        "process_a_id_0027",
+        "process_a_id_0028",
+        "process_a_id_0030",
+        "process_a_id_0032",
+        "process_a_id_0067",
+        "process_a_id_0068",
+        "process_a_id_0069",
+        "process_a_id_0070",
+        "process_a_id_0071",
+        "process_a_id_0072",
+        "process_a_id_0073",
+        "process_a_id_0074",
+        "process_a_id_0075",
+        "process_a_id_0076",
+        "process_a_id_0077",
+        "process_a_id_0078",
+        "process_a_id_0079",
+        "process_a_id_0080",
+        "process_a_id_0081",
+        "process_a_id_0082",
+        "process_a_id_0083",
+        "process_a_id_0084",
+        "process_a_id_0085",
+        "process_a_id_0086",
+        "process_a_id_0087",
+        "process_a_id_0088",
+        "process_a_id_0089",
+        "process_a_id_0090",
+        "process_a_id_0091",
+        "process_a_id_0092",
+        "process_a_id_0093",
+        "process_a_id_0094",
+        "process_a_id_0095",
+        "process_a_id_0096",
+        "process_a_id_0097",
+        "process_a_id_0098",
+        "process_a_id_0099",
+        "process_a_id_0100",
+        "process_a_id_0150",
+        "process_a_id_0152",
+        "process_a_id_0157",
+        "process_a_id_0161",
+        "process_a_id_0164",
+        "process_a_id_0166",
+        "process_a_id_0168",
+        "process_a_id_0169",
+        "process_a_id_0173",
+        "process_a_id_0178",
+        "process_a_id_0179",
+        "process_a_id_0180",
+        "process_a_id_0181",
+        "process_a_id_0182",
+        "process_a_id_0183",
+        "process_a_id_0184",
+        "process_a_id_0185",
+        "process_a_id_0186",
+        "process_a_id_0187",
+        "process_a_id_0188",
+        "process_a_id_0189",
+        "process_a_id_0190",
+        "process_a_id_0191",
+        "process_a_id_0192",
+        "process_a_id_0193",
+        "process_a_id_0194",
+        "process_a_id_0195",
+        "process_a_id_0196",
+        "process_a_id_0197",
+        "process_a_id_0198",
+        "process_a_id_0199",
+        "process_a_id_0200",
+        "process_a_id_0201",
+        "process_a_id_0202",
+        "process_a_id_0203",
+        "process_a_id_0204",
+        "process_a_id_0205",
+        "process_a_id_0206",
+        "process_a_id_0207",
+        "process_a_id_0208",
+        "process_a_id_0209",
+        "process_a_id_0210",
+        "process_a_id_0211",
+        "process_a_id_0212",
+        "process_a_id_0213",
+        "process_a_id_0214",
+        "process_a_id_0215",
+        "process_a_id_0216",
+        "process_a_id_0217",
+        "process_a_id_0218",
+        "process_a_id_0219",
+        "process_a_id_0220",
+        "process_a_id_0221",
+        "process_a_id_0223",
+        "process_a_id_0303",
+        "process_a_id_0308",
+        "process_a_id_0309",
+        "process_a_id_0310",
+        "process_a_id_0312",
+        "process_a_id_0315",
+        "process_a_id_0317",
+        "process_a_id_0319",
+        "process_a_id_0321",
+        "process_a_id_0328",
+        "process_a_id_0329",
+        "process_a_id_0331",
+        "process_a_id_0332",
+        "process_a_id_0333",
+        "process_a_id_0334",
+        "process_a_id_0335",
+        "process_a_id_0336",
+        "process_a_id_0337",
+        "process_a_id_0338",
+        "process_a_id_0345",
+        "process_a_id_0346",
+        "process_a_id_0348",
+        "process_a_id_0349",
+        "process_a_id_0350",
+        "process_a_id_0351",
+        "process_a_id_0352",
+        "process_a_id_0353",
+        "process_a_id_0356",
+        "process_a_id_0357",
+        "process_a_id_0360",
+        "process_a_id_0361",
+        "process_a_id_0363",
+        "process_a_id_0365",
+        "process_a_id_0367",
+        "process_a_id_0368",
+        "process_a_id_0369",
+        "process_a_id_0370",
+        "process_a_id_0371",
+        "process_a_id_0376",
+        "process_a_id_0377",
+        "process_a_id_0378",
+        "process_a_id_0381",
+        "process_a_id_0383",
+        "process_a_id_0386",
+        "process_a_id_0388",
+        "process_a_id_0391",
+        "process_a_id_0392",
+        "process_a_id_0393",
+        "process_a_id_0397",
+        "process_a_id_0400",
+        "process_a_id_0401",
+        "process_a_id_0402",
+        "process_a_id_0403",
+        "process_a_id_0404",
+        "process_a_id_0409",
+        "process_a_id_0414",
+        "process_a_id_0416",
+        "process_a_id_0417",
+        "process_a_id_0418",
+        "process_a_id_0420",
+        "process_a_id_0422",
+        "process_a_id_0426",
+        "process_a_id_0428",
+        "process_a_id_0432",
+        "process_a_id_0437",
+        "process_a_id_0439",
+        "process_a_id_0441"
+      ],
+      "interrupts": [
+        {
+          "id": "process_a_id_0482",
+          "target": "process_a_id_0482",
+          "duration": "PT1H"
+        },
+        {
+          "id": "process_a_id_0485",
+          "target": "process_a_id_0485",
+          "condition": "var_036 == true"
+        }
+      ]
+    },
+    {
+      "id": "process_a_id_0012::scope",
+      "activityId": "process_a_id_0012",
+      "blocks": [
+        "process_a_id_0012",
+        "process_a_id_0013",
+        "process_a_id_0014",
+        "process_a_id_0015",
+        "process_a_id_0016",
+        "process_a_id_0017",
+        "process_a_id_0019",
+        "process_a_id_0020",
+        "process_a_id_0021",
+        "process_a_id_0022",
+        "process_a_id_0023",
+        "process_a_id_0024",
+        "process_a_id_0025",
+        "process_a_id_0026",
+        "process_a_id_0027",
+        "process_a_id_0028",
+        "process_a_id_0030",
+        "process_a_id_0032"
+      ],
+      "interrupts": null
+    },
+    {
+      "id": "process_a_id_0020::boundary",
+      "activityId": "process_a_id_0020",
+      "blocks": [
+        "process_a_id_0020"
+      ],
+      "interrupts": [
+        {
+          "id": "process_a_id_0028",
+          "target": "process_a_id_0028",
+          "errorCode": "*"
+        }
+      ]
+    },
+    {
+      "id": "process_a_id_0021::boundary",
+      "activityId": "process_a_id_0021",
+      "blocks": [
+        "process_a_id_0021"
+      ],
+      "interrupts": [
+        {
+          "id": "process_a_id_0030",
+          "target": "process_a_id_0030",
+          "errorCode": "*"
+        }
+      ]
+    },
+    {
+      "id": "process_a_id_0022::boundary",
+      "activityId": "process_a_id_0022",
+      "blocks": [
+        "process_a_id_0022"
+      ],
+      "interrupts": [
+        {
+          "id": "process_a_id_0032",
+          "target": "process_a_id_0032",
+          "errorCode": "*"
+        }
+      ]
+    },
+    {
+      "id": "process_a_id_0067::scope",
+      "activityId": "process_a_id_0067",
+      "blocks": [
+        "process_a_id_0067",
+        "process_a_id_0068",
+        "process_a_id_0069",
+        "process_a_id_0070",
+        "process_a_id_0071",
+        "process_a_id_0072",
+        "process_a_id_0073",
+        "process_a_id_0074",
+        "process_a_id_0075",
+        "process_a_id_0076",
+        "process_a_id_0077",
+        "process_a_id_0078",
+        "process_a_id_0079",
+        "process_a_id_0080",
+        "process_a_id_0081",
+        "process_a_id_0082",
+        "process_a_id_0083",
+        "process_a_id_0084",
+        "process_a_id_0085",
+        "process_a_id_0086",
+        "process_a_id_0087",
+        "process_a_id_0088",
+        "process_a_id_0089",
+        "process_a_id_0090",
+        "process_a_id_0091",
+        "process_a_id_0092",
+        "process_a_id_0093",
+        "process_a_id_0094",
+        "process_a_id_0095",
+        "process_a_id_0096",
+        "process_a_id_0097",
+        "process_a_id_0098",
+        "process_a_id_0099",
+        "process_a_id_0100",
+        "process_a_id_0150",
+        "process_a_id_0152",
+        "process_a_id_0157",
+        "process_a_id_0161",
+        "process_a_id_0164",
+        "process_a_id_0166",
+        "process_a_id_0168",
+        "process_a_id_0169",
+        "process_a_id_0173"
+      ],
+      "interrupts": null
+    },
+    {
+      "id": "process_a_id_0184::boundary",
+      "activityId": "process_a_id_0184",
+      "blocks": [
+        "process_a_id_0184"
+      ],
+      "interrupts": [
+        {
+          "id": "process_a_id_0221",
+          "target": "process_a_id_0221",
+          "duration": "PT15S"
+        }
+      ]
+    },
+    {
+      "id": "process_a_id_0210::boundary",
+      "activityId": "process_a_id_0210",
+      "blocks": [
+        "process_a_id_0210"
+      ],
+      "interrupts": [
+        {
+          "id": "process_a_id_0223",
+          "target": "process_a_id_0223",
+          "duration": "P1D"
+        }
+      ]
+    },
+    {
+      "id": "process_a_id_0308::scope",
+      "activityId": "process_a_id_0308",
+      "blocks": [
+        "process_a_id_0308",
+        "process_a_id_0309",
+        "process_a_id_0310",
+        "process_a_id_0312",
+        "process_a_id_0315",
+        "process_a_id_0317",
+        "process_a_id_0319",
+        "process_a_id_0321"
+      ],
+      "interrupts": null
+    },
+    {
+      "id": "process_a_id_0334::scope",
+      "activityId": "process_a_id_0334",
+      "blocks": [
+        "process_a_id_0334",
+        "process_a_id_0335",
+        "process_a_id_0336",
+        "process_a_id_0337",
+        "process_a_id_0338",
+        "process_a_id_0345",
+        "process_a_id_0346"
+      ],
+      "interrupts": null
+    },
+    {
+      "id": "process_a_id_0391::scope",
+      "activityId": "process_a_id_0391",
+      "blocks": [
+        "process_a_id_0391",
+        "process_a_id_0392",
+        "process_a_id_0393",
+        "process_a_id_0397",
+        "process_a_id_0400",
+        "process_a_id_0401",
+        "process_a_id_0402",
+        "process_a_id_0403",
+        "process_a_id_0404",
+        "process_a_id_0409",
+        "process_a_id_0414",
+        "process_a_id_0416",
+        "process_a_id_0417",
+        "process_a_id_0418",
+        "process_a_id_0420",
+        "process_a_id_0422"
+      ],
+      "interrupts": null
+    },
+    {
+      "id": "process_a_id_0540::scope",
+      "activityId": "process_a_id_0540",
+      "blocks": [
+        "process_a_id_0540",
+        "process_a_id_0541",
+        "process_a_id_0542",
+        "process_a_id_0543",
+        "process_a_id_0544",
+        "process_a_id_0545",
+        "process_a_id_0546",
+        "process_a_id_0547",
+        "process_a_id_0548",
+        "process_a_id_0549",
+        "process_a_id_0550",
+        "process_a_id_0551",
+        "process_a_id_0552",
+        "process_a_id_0553",
+        "process_a_id_0554",
+        "process_a_id_0555",
+        "process_a_id_0556",
+        "process_a_id_0557",
+        "process_a_id_0577",
+        "process_a_id_0578",
+        "process_a_id_0579",
+        "process_a_id_0580",
+        "process_a_id_0581",
+        "process_a_id_0582",
+        "process_a_id_0583",
+        "process_a_id_0584",
+        "process_a_id_0585",
+        "process_a_id_0586",
+        "process_a_id_0587",
+        "process_a_id_0588",
+        "process_a_id_0589",
+        "process_a_id_0590",
+        "process_a_id_0591",
+        "process_a_id_0593",
+        "process_a_id_0594",
+        "process_a_id_0595",
+        "process_a_id_0596",
+        "process_a_id_0597",
+        "process_a_id_0598",
+        "process_a_id_0599",
+        "process_a_id_0600",
+        "process_a_id_0601"
+      ],
+      "interrupts": [
+        {
+          "id": "process_a_id_0635",
+          "target": "process_a_id_0635",
+          "condition": "var_036 == true"
+        },
+        {
+          "id": "process_a_id_0637",
+          "target": "process_a_id_0637",
+          "duration": "P10D"
+        }
+      ]
+    },
+    {
+      "id": "process_a_id_0543::scope",
+      "activityId": "process_a_id_0543",
+      "blocks": [
+        "process_a_id_0543",
+        "process_a_id_0544",
+        "process_a_id_0545",
+        "process_a_id_0546",
+        "process_a_id_0547",
+        "process_a_id_0548",
+        "process_a_id_0549",
+        "process_a_id_0550",
+        "process_a_id_0551",
+        "process_a_id_0552",
+        "process_a_id_0553",
+        "process_a_id_0554",
+        "process_a_id_0555",
+        "process_a_id_0556",
+        "process_a_id_0557"
+      ],
+      "interrupts": null
+    }
+  ]
+}

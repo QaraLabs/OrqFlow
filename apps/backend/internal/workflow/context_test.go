@@ -2,6 +2,23 @@ package workflow
 
 import "testing"
 
+func TestMutationsMustCommute(t *testing.T) {
+	for _, changes := range []map[string]any{
+		{"customer": map[string]any{}, "customer.name": "Ada"},
+		{"a.b": true, "a.b.c": false},
+		{"a..b": true},
+		{"a.": true},
+		{" a": true},
+	} {
+		if err := ValidateUserContextMutations(changes); err == nil {
+			t.Fatalf("accepted order-dependent or malformed mutations: %#v", changes)
+		}
+	}
+	if err := ValidateUserContextMutations(map[string]any{"customer.name": "Ada", "customer.age": 37, "customers": 2}); err != nil {
+		t.Fatalf("disjoint updates should commute: %v", err)
+	}
+}
+
 func TestSetAndGetContextValue(t *testing.T) {
 	ctx := map[string]any{}
 	if err := Set(ctx, "decision.status", "approved"); err != nil {

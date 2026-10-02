@@ -2,20 +2,27 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 	"github.com/QaraLabs/OrqFlow/packages/go/orqgen"
+	"github.com/QaraLabs/OrqFlow/packages/go/orqgraph"
 	"github.com/spf13/cobra"
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	runAndExit(os.Args[1:], os.Stdout, os.Stderr, os.Exit)
+}
+
+func runAndExit(args []string, stdout, stderr io.Writer, exit func(int)) {
+	if err := run(args, stdout, stderr); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		exit(1)
 	}
 }
 
@@ -34,19 +41,55 @@ func newRootCommand() *cobra.Command {
 			return cmd.Help()
 		},
 	}
-	cmd.AddCommand(newCheckCommand(), newGenerateCommand(), newCompatibilityCommand())
+	cmd.AddCommand(newCheckCommand(), newGenerateCommand(), newCompatibilityCommand(), newDiffCommand(), newImportBPMNCommand())
 	return cmd
+}
+
+func newDiffCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "diff <before.orq.json> <after.orq.json>",
+		Short: "Compare executable and presentation changes between native graphs",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !isGraphSource(args[0]) || !isGraphSource(args[1]) {
+				return fmt.Errorf("diff currently accepts native .orq.json graph files")
+			}
+			before, err := readGraph(args[0])
+			if err != nil {
+				return fmt.Errorf("read before graph: %w", err)
+			}
+			after, err := readGraph(args[1])
+			if err != nil {
+				return fmt.Errorf("read after graph: %w", err)
+			}
+			result, err := orqgraph.Compare(before, after)
+			if err != nil {
+				return err
+			}
+			encoder := json.NewEncoder(cmd.OutOrStdout())
+			encoder.SetIndent("", "  ")
+			return encoder.Encode(result)
+		},
+	}
 }
 
 func newCheckCommand() *cobra.Command {
 	var input string
 	cmd := &cobra.Command{
 		Use:   "check [workflow.orq]",
-		Short: "Validate an .orq contract",
+		Short: "Validate an .orq contract, explicit graph, or BPMN process",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			resolvedInput, err := resolveOrqcCheckInput(args, input, cmd.Flags().Changed("in"))
 			if err != nil {
+				return err
+			}
+			if isGraphSource(resolvedInput) {
+				graph, err := readGraph(resolvedInput)
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "graph %s is valid (%d nodes)\n", graph.Name, len(graph.Blocks))
 				return err
 			}
 			doc, _, err := orqcontract.ResolveFile(resolvedInput)
@@ -65,7 +108,7 @@ func newCheckCommand() *cobra.Command {
 }
 
 func newGenerateCommand() *cobra.Command {
-	var input, out string
+	var input, out, packageName, bindingsPath string
 	cmd := &cobra.Command{
 		Use:   "generate [workflow.orq] [outdir]",
 		Short: "Generate Go contract code",
@@ -74,6 +117,47 @@ func newGenerateCommand() *cobra.Command {
 			resolvedInput, resolvedOut, err := resolveOrqcGenerateInputs(args, input, out, cmd.Flags().Changed("in"), cmd.Flags().Changed("out"))
 			if err != nil {
 				return err
+			}
+			if isGraphSource(resolvedInput) {
+				if cmd.Flags().Changed("bindings") && !strings.HasSuffix(strings.ToLower(resolvedInput), ".orq.json") {
+					return fmt.Errorf("--bindings is supported only for native .orq.json graphs")
+				}
+				graph, err := readGraph(resolvedInput)
+				if err != nil {
+					return err
+				}
+				var bindings *orqgen.GraphBindings
+				if bindingsPath != "" {
+					raw, err := os.ReadFile(bindingsPath)
+					if err != nil {
+						return fmt.Errorf("read bindings: %w", err)
+					}
+					decoder := json.NewDecoder(strings.NewReader(string(raw)))
+					decoder.DisallowUnknownFields()
+					var parsed orqgen.GraphBindings
+					if err := decoder.Decode(&parsed); err != nil {
+						return fmt.Errorf("decode bindings: %w", err)
+					}
+					if err := decoder.Decode(new(any)); err != io.EOF {
+						return fmt.Errorf("decode bindings: expected one JSON value")
+					}
+					bindings = &parsed
+				} else if cmd.Flags().Changed("bindings") {
+					return fmt.Errorf("--bindings requires a JSON file path")
+				}
+				if bindings != nil {
+					err = orqgen.GenerateGraphGoWithBindings(graph, orqgen.Options{OutDir: resolvedOut, Package: packageName}, bindings)
+				} else {
+					err = orqgen.GenerateGraphGo(graph, orqgen.Options{OutDir: resolvedOut, Package: packageName})
+				}
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "generated Go graph workers in %s\n", resolvedOut)
+				return err
+			}
+			if cmd.Flags().Changed("bindings") {
+				return fmt.Errorf("--bindings is supported only for native graph inputs")
 			}
 			doc, _, err := orqcontract.ResolveFile(resolvedInput)
 			if err != nil {
@@ -88,6 +172,8 @@ func newGenerateCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&input, "in", "", "path to .orq contract")
 	cmd.Flags().StringVar(&out, "out", "", "directory for generated Go packages")
+	cmd.Flags().StringVar(&packageName, "package", "workflow", "Go package name for graph bindings")
+	cmd.Flags().StringVar(&bindingsPath, "bindings", "", "JSON file with explicit Go types for native graph bindings")
 	return cmd
 }
 

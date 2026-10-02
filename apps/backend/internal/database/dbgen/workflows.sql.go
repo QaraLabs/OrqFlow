@@ -54,6 +54,27 @@ func (q *Queries) ActiveWorkflow(ctx context.Context, workflowID string) (Workfl
 	return i, err
 }
 
+const countTaskRequests = `-- name: CountTaskRequests :one
+SELECT COUNT(DISTINCT r.request_id)::bigint
+FROM requests r
+WHERE ($1::text = '' OR r.workflow_name = $1)
+  AND jsonb_path_exists(CASE WHEN jsonb_typeof(r.executions) = 'array' THEN r.executions ELSE '[]'::jsonb END,
+                        '$[*] ? (@.taskId != "" && @.status == $state)',
+                        jsonb_build_object('state', $2::text))
+`
+
+type CountTaskRequestsParams struct {
+	WorkflowID    string `json:"workflow_id"`
+	WaitingStatus string `json:"waiting_status"`
+}
+
+func (q *Queries) CountTaskRequests(ctx context.Context, arg CountTaskRequestsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTaskRequests, arg.WorkflowID, arg.WaitingStatus)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createWorkflowDeployment = `-- name: CreateWorkflowDeployment :exec
 INSERT INTO workflow_deployments (
   deployment_id,
@@ -272,14 +293,14 @@ func (q *Queries) GetWorkflowSnapshotByCommitHash(ctx context.Context, commitHas
 	return i, err
 }
 
-const latestSnapshotRevision = `-- name: LatestSnapshotRevision :one
+const latestWorkflowSnapshotRevision = `-- name: LatestWorkflowSnapshotRevision :one
 SELECT COALESCE(MAX(revision), 0)::integer
 FROM workflow_snapshots
-WHERE source_graph_hash = $1
+WHERE workflow_id = $1
 `
 
-func (q *Queries) LatestSnapshotRevision(ctx context.Context, sourceGraphHash string) (int32, error) {
-	row := q.db.QueryRow(ctx, latestSnapshotRevision, sourceGraphHash)
+func (q *Queries) LatestWorkflowSnapshotRevision(ctx context.Context, workflowID string) (int32, error) {
+	row := q.db.QueryRow(ctx, latestWorkflowSnapshotRevision, workflowID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -341,6 +362,49 @@ func (q *Queries) ListActiveWorkflows(ctx context.Context) ([]WorkflowSnapshot, 
 	return items, nil
 }
 
+const listTaskRequestIDs = `-- name: ListTaskRequestIDs :many
+SELECT request_id
+FROM requests r
+WHERE ($1::text = '' OR r.workflow_name = $1)
+  AND jsonb_path_exists(CASE WHEN jsonb_typeof(r.executions) = 'array' THEN r.executions ELSE '[]'::jsonb END,
+                        '$[*] ? (@.taskId != "" && @.status == $state)',
+                        jsonb_build_object('state', $2::text))
+ORDER BY r.updated_at DESC, r.request_id
+LIMIT $4 OFFSET $3
+`
+
+type ListTaskRequestIDsParams struct {
+	WorkflowID    string `json:"workflow_id"`
+	WaitingStatus string `json:"waiting_status"`
+	OffsetRows    int32  `json:"offset_rows"`
+	LimitRows     int32  `json:"limit_rows"`
+}
+
+func (q *Queries) ListTaskRequestIDs(ctx context.Context, arg ListTaskRequestIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listTaskRequestIDs,
+		arg.WorkflowID,
+		arg.WaitingStatus,
+		arg.OffsetRows,
+		arg.LimitRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var request_id string
+		if err := rows.Scan(&request_id); err != nil {
+			return nil, err
+		}
+		items = append(items, request_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkflowDeployments = `-- name: ListWorkflowDeployments :many
 SELECT deployment_id,
        workflow_id,
@@ -390,6 +454,50 @@ func (q *Queries) ListWorkflowDeployments(ctx context.Context, limitCount int32)
 	return items, nil
 }
 
+const listWorkflowSnapshots = `-- name: ListWorkflowSnapshots :many
+SELECT snapshot_id, workflow_id, commit_hash, short_commit_hash, source_ref,
+       source_graph_hash, source_graph, revision, lifecycle, definition,
+       source_contract, validation, published_at, contract_updated_at
+FROM workflow_snapshots
+WHERE workflow_id = $1
+ORDER BY revision DESC, published_at DESC
+`
+
+func (q *Queries) ListWorkflowSnapshots(ctx context.Context, workflowID string) ([]WorkflowSnapshot, error) {
+	rows, err := q.db.Query(ctx, listWorkflowSnapshots, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowSnapshot{}
+	for rows.Next() {
+		var i WorkflowSnapshot
+		if err := rows.Scan(
+			&i.SnapshotID,
+			&i.WorkflowID,
+			&i.CommitHash,
+			&i.ShortCommitHash,
+			&i.SourceRef,
+			&i.SourceGraphHash,
+			&i.SourceGraph,
+			&i.Revision,
+			&i.Lifecycle,
+			&i.Definition,
+			&i.SourceContract,
+			&i.Validation,
+			&i.PublishedAt,
+			&i.ContractUpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertActiveWorkflow = `-- name: UpsertActiveWorkflow :exec
 INSERT INTO active_workflows (
   workflow_id,
@@ -414,4 +522,129 @@ type UpsertActiveWorkflowParams struct {
 func (q *Queries) UpsertActiveWorkflow(ctx context.Context, arg UpsertActiveWorkflowParams) error {
 	_, err := q.db.Exec(ctx, upsertActiveWorkflow, arg.WorkflowID, arg.ActiveSnapshotID, arg.UpdatedAt)
 	return err
+}
+
+const workflowExecutionActivity = `-- name: WorkflowExecutionActivity :many
+SELECT block_id,
+       COUNT(*) FILTER (WHERE status = ANY($1::text[]))::bigint AS active,
+       COUNT(*) FILTER (WHERE status = $2)::bigint AS waiting,
+       COUNT(*) FILTER (WHERE status = $3)::bigint AS incidents
+FROM workflow_executions
+WHERE workflow_snapshot_id = $4
+GROUP BY block_id
+ORDER BY block_id
+`
+
+type WorkflowExecutionActivityParams struct {
+	ActiveStatuses []string `json:"active_statuses"`
+	WaitingStatus  string   `json:"waiting_status"`
+	IncidentStatus string   `json:"incident_status"`
+	SnapshotID     string   `json:"snapshot_id"`
+}
+
+type WorkflowExecutionActivityRow struct {
+	BlockID   string `json:"block_id"`
+	Active    int64  `json:"active"`
+	Waiting   int64  `json:"waiting"`
+	Incidents int64  `json:"incidents"`
+}
+
+func (q *Queries) WorkflowExecutionActivity(ctx context.Context, arg WorkflowExecutionActivityParams) ([]WorkflowExecutionActivityRow, error) {
+	rows, err := q.db.Query(ctx, workflowExecutionActivity,
+		arg.ActiveStatuses,
+		arg.WaitingStatus,
+		arg.IncidentStatus,
+		arg.SnapshotID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowExecutionActivityRow{}
+	for rows.Next() {
+		var i WorkflowExecutionActivityRow
+		if err := rows.Scan(
+			&i.BlockID,
+			&i.Active,
+			&i.Waiting,
+			&i.Incidents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const workflowOverviewCounts = `-- name: WorkflowOverviewCounts :one
+SELECT COUNT(*) FILTER (WHERE status = $1)::bigint AS active,
+       COUNT(*) FILTER (WHERE status = $2)::bigint AS incidents,
+       COUNT(*) FILTER (WHERE status = ANY($3::text[]))::bigint AS history
+FROM requests
+WHERE workflow_name = $4
+  AND ($5::text = '' OR workflow_snapshot_id = $5)
+`
+
+type WorkflowOverviewCountsParams struct {
+	ActiveStatus    string   `json:"active_status"`
+	IncidentStatus  string   `json:"incident_status"`
+	HistoryStatuses []string `json:"history_statuses"`
+	WorkflowID      string   `json:"workflow_id"`
+	SnapshotID      string   `json:"snapshot_id"`
+}
+
+type WorkflowOverviewCountsRow struct {
+	Active    int64 `json:"active"`
+	Incidents int64 `json:"incidents"`
+	History   int64 `json:"history"`
+}
+
+func (q *Queries) WorkflowOverviewCounts(ctx context.Context, arg WorkflowOverviewCountsParams) (WorkflowOverviewCountsRow, error) {
+	row := q.db.QueryRow(ctx, workflowOverviewCounts,
+		arg.ActiveStatus,
+		arg.IncidentStatus,
+		arg.HistoryStatuses,
+		arg.WorkflowID,
+		arg.SnapshotID,
+	)
+	var i WorkflowOverviewCountsRow
+	err := row.Scan(&i.Active, &i.Incidents, &i.History)
+	return i, err
+}
+
+const workflowSnapshotRequestCounts = `-- name: WorkflowSnapshotRequestCounts :many
+SELECT snapshot.snapshot_id, COUNT(request.request_id)::bigint AS count
+FROM workflow_snapshots snapshot
+LEFT JOIN requests request ON request.workflow_snapshot_id = snapshot.snapshot_id
+WHERE snapshot.workflow_id = $1
+GROUP BY snapshot.snapshot_id
+ORDER BY MAX(snapshot.revision) DESC, snapshot.snapshot_id
+`
+
+type WorkflowSnapshotRequestCountsRow struct {
+	SnapshotID string `json:"snapshot_id"`
+	Count      int64  `json:"count"`
+}
+
+func (q *Queries) WorkflowSnapshotRequestCounts(ctx context.Context, workflowID string) ([]WorkflowSnapshotRequestCountsRow, error) {
+	rows, err := q.db.Query(ctx, workflowSnapshotRequestCounts, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowSnapshotRequestCountsRow{}
+	for rows.Next() {
+		var i WorkflowSnapshotRequestCountsRow
+		if err := rows.Scan(&i.SnapshotID, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

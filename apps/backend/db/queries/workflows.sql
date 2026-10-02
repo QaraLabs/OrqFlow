@@ -127,10 +127,62 @@ WHERE commit_hash = sqlc.arg(commit_hash)
 ORDER BY published_at DESC
 LIMIT 1;
 
--- name: LatestSnapshotRevision :one
+-- name: LatestWorkflowSnapshotRevision :one
 SELECT COALESCE(MAX(revision), 0)::integer
 FROM workflow_snapshots
-WHERE source_graph_hash = sqlc.arg(source_graph_hash);
+WHERE workflow_id = sqlc.arg(workflow_id);
+
+-- name: ListTaskRequestIDs :many
+SELECT request_id
+FROM requests r
+WHERE (sqlc.arg(workflow_id)::text = '' OR r.workflow_name = sqlc.arg(workflow_id))
+  AND jsonb_path_exists(CASE WHEN jsonb_typeof(r.executions) = 'array' THEN r.executions ELSE '[]'::jsonb END,
+                        '$[*] ? (@.taskId != "" && @.status == $state)',
+                        jsonb_build_object('state', sqlc.arg(waiting_status)::text))
+ORDER BY r.updated_at DESC, r.request_id
+LIMIT sqlc.arg(limit_rows) OFFSET sqlc.arg(offset_rows);
+
+-- name: CountTaskRequests :one
+SELECT COUNT(DISTINCT r.request_id)::bigint
+FROM requests r
+WHERE (sqlc.arg(workflow_id)::text = '' OR r.workflow_name = sqlc.arg(workflow_id))
+  AND jsonb_path_exists(CASE WHEN jsonb_typeof(r.executions) = 'array' THEN r.executions ELSE '[]'::jsonb END,
+                        '$[*] ? (@.taskId != "" && @.status == $state)',
+                        jsonb_build_object('state', sqlc.arg(waiting_status)::text));
+
+-- name: ListWorkflowSnapshots :many
+SELECT snapshot_id, workflow_id, commit_hash, short_commit_hash, source_ref,
+       source_graph_hash, source_graph, revision, lifecycle, definition,
+       source_contract, validation, published_at, contract_updated_at
+FROM workflow_snapshots
+WHERE workflow_id = sqlc.arg(workflow_id)
+ORDER BY revision DESC, published_at DESC;
+
+-- name: WorkflowOverviewCounts :one
+SELECT COUNT(*) FILTER (WHERE status = sqlc.arg(active_status))::bigint AS active,
+       COUNT(*) FILTER (WHERE status = sqlc.arg(incident_status))::bigint AS incidents,
+       COUNT(*) FILTER (WHERE status = ANY(sqlc.arg(history_statuses)::text[]))::bigint AS history
+FROM requests
+WHERE workflow_name = sqlc.arg(workflow_id)
+  AND (sqlc.arg(snapshot_id)::text = '' OR workflow_snapshot_id = sqlc.arg(snapshot_id));
+
+-- name: WorkflowSnapshotRequestCounts :many
+SELECT snapshot.snapshot_id, COUNT(request.request_id)::bigint AS count
+FROM workflow_snapshots snapshot
+LEFT JOIN requests request ON request.workflow_snapshot_id = snapshot.snapshot_id
+WHERE snapshot.workflow_id = sqlc.arg(workflow_id)
+GROUP BY snapshot.snapshot_id
+ORDER BY MAX(snapshot.revision) DESC, snapshot.snapshot_id;
+
+-- name: WorkflowExecutionActivity :many
+SELECT block_id,
+       COUNT(*) FILTER (WHERE status = ANY(sqlc.arg(active_statuses)::text[]))::bigint AS active,
+       COUNT(*) FILTER (WHERE status = sqlc.arg(waiting_status))::bigint AS waiting,
+       COUNT(*) FILTER (WHERE status = sqlc.arg(incident_status))::bigint AS incidents
+FROM workflow_executions
+WHERE workflow_snapshot_id = sqlc.arg(snapshot_id)
+GROUP BY block_id
+ORDER BY block_id;
 
 -- name: ListActiveWorkflows :many
 SELECT snapshot.snapshot_id,

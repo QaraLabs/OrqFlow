@@ -1,4 +1,4 @@
-import { MessageSquareText, RefreshCcw, XCircle } from "lucide-react";
+import { RefreshCcw, XCircle } from "lucide-react";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +19,7 @@ import type { FlowToken } from "./flow-canvas";
 import type { Request, WorkflowBlock } from "./types";
 
 import { blockKindLabel } from "./block-metadata";
+import { MessageComposer } from "./message-composer";
 import {
   CompactTimeline,
   InfoCard,
@@ -44,17 +45,17 @@ export function RequestDetailsPanel(props: {
   isPending: boolean;
   onRestart: () => void;
   onCancel: () => void;
-  onSendMessage: (executionId: string, topic: string) => void;
+  onSendMessage: (
+    executionId: string,
+    topic: string,
+    payload: Record<string, unknown>,
+  ) => Promise<unknown>;
 }) {
   const request = props.request;
   const canCancel = !isTerminalRequest(request);
   const events = request.events ?? [];
   const step = currentStep(request);
   const key = businessKey(request);
-  const waitingExecution = request.activeExecutions.find(
-    (execution) => execution.status === "waiting" && execution.waitingTopic,
-  );
-  const waitingTopic = waitingExecution?.waitingTopic ?? "";
 
   type RequestCancelActionProps = {
     label: string;
@@ -189,30 +190,12 @@ export function RequestDetailsPanel(props: {
         </InfoCard>
       ) : null}
 
-      {waitingExecution && waitingTopic ? (
-        <InfoCard title="Waiting for Message" meta={waitingTopic}>
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div className="min-w-0 space-y-1">
-              <p className="font-medium text-foreground">
-                This receive task is paused until a message arrives.
-              </p>
-              <p className="text-muted-foreground">
-                Send a test message to continue the request to the next block.
-              </p>
-            </div>
-            <Button
-              variant="default"
-              disabled={props.isPending}
-              onClick={() =>
-                props.onSendMessage(waitingExecution.executionId, waitingTopic)
-              }
-            >
-              <MessageSquareText className="mr-2 h-4 w-4" />
-              Send Message
-            </Button>
-          </div>
-        </InfoCard>
-      ) : null}
+      <MessageComposer
+        key={request.requestId}
+        executions={request.activeExecutions}
+        isPending={props.isPending}
+        onSend={props.onSendMessage}
+      />
 
       <InfoCard
         title="Recent Activity"
@@ -260,10 +243,12 @@ export function BlockDetailsPanel(props: {
   block: WorkflowBlock;
   tokens: FlowToken[];
 }) {
-  const incidentCount = props.tokens.filter(
-    (token) => token.tone === "incident",
-  ).length;
-  const activeCount = props.tokens.length - incidentCount;
+  const incidentCount = props.tokens
+    .filter((token) => token.tone === "incident")
+    .reduce((total, token) => total + (token.count ?? 1), 0);
+  const activeCount =
+    props.tokens.reduce((total, token) => total + (token.count ?? 1), 0) -
+    incidentCount;
   const outgoing = props.block.outgoing ?? [];
   const channelLabel = props.block.kind === "receive" ? "Message" : "Topic";
   const nextWakeUpAt = props.tokens.find((token) => token.wakeUpAt)?.wakeUpAt;
@@ -304,6 +289,12 @@ export function BlockDetailsPanel(props: {
             label="Type"
             value={blockKindLabel(props.block.kind)}
           />
+          {props.block.sourceKind ? (
+            <SummaryMetric
+              label="Source"
+              value={props.block.sourceKind.toUpperCase()}
+            />
+          ) : null}
           <SummaryMetric label="Color" value={props.block.color ?? "white"} />
           {props.block.topic ? (
             <SummaryMetric label={channelLabel} value={props.block.topic} />
@@ -340,9 +331,46 @@ export function BlockDetailsPanel(props: {
         </InfoCard>
       ) : null}
 
+      {props.block.position && props.block.sourceKind ? (
+        <InfoCard title="BPMN Details">
+          <div className="grid gap-3 md:grid-cols-2">
+            <KV label="Source element ID" value={props.block.id} />
+            <KV label="Source element type" value={props.block.sourceKind} />
+            {props.block.parentId ? (
+              <KV label="Subprocess" value={props.block.parentId} />
+            ) : null}
+            {props.block.childStart ? (
+              <KV label="Child start" value={props.block.childStart} />
+            ) : null}
+          </div>
+          {props.block.inputMappings?.length ? (
+            <MappingDetails
+              title="Input mappings"
+              mappings={props.block.inputMappings}
+            />
+          ) : null}
+          {props.block.outputMappings?.length ? (
+            <MappingDetails
+              title="Output mappings"
+              mappings={props.block.outputMappings}
+            />
+          ) : null}
+        </InfoCard>
+      ) : null}
+
       {props.tokens.length > 0 ? (
-        <InfoCard title="Requests Here" meta={`${props.tokens.length} tokens`}>
-          <TokenList tokens={props.tokens} />
+        <InfoCard
+          title="Activity Here"
+          meta={`${activeCount + incidentCount} tokens`}
+        >
+          {props.tokens.some((token) => token.count !== undefined) ? (
+            <p className="text-sm text-muted-foreground">
+              {activeCount} active or waiting · {incidentCount} incident. Use
+              the request list to inspect individual executions.
+            </p>
+          ) : (
+            <TokenList tokens={props.tokens} />
+          )}
         </InfoCard>
       ) : null}
 
@@ -369,6 +397,22 @@ export function BlockDetailsPanel(props: {
         </div>
       </TechnicalDetails>
     </Stack>
+  );
+}
+
+function MappingDetails(props: {
+  title: string;
+  mappings: NonNullable<WorkflowBlock["inputMappings"]>;
+}) {
+  return (
+    <section className="space-y-2">
+      <h4 className="text-xs font-medium text-muted-foreground">
+        {props.title}
+      </h4>
+      <pre className="max-h-48 overflow-auto rounded-lg bg-background p-3 text-xs text-muted-foreground">
+        {JSON.stringify(props.mappings, null, 2)}
+      </pre>
+    </section>
   );
 }
 

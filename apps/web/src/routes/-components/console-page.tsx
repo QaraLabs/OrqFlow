@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+import { ExecutionDebugger } from "./execution-debugger";
 import { FlowPanel } from "./flow-panel";
 import { JobsPanel } from "./jobs-panel";
 import { Empty } from "./operator-components";
@@ -10,8 +13,10 @@ import {
 } from "./request-details-panel";
 import { RuntimeHeader } from "./runtime-header";
 import { SyncErrorToast } from "./sync-error-toast";
+import { TaskWorkspace } from "./task-workspace";
 import { useOperatorRuntime } from "./use-operator-runtime";
 import { useRequestSelection } from "./use-request-selection";
+import { RequestMigration } from "./version-panel";
 
 export function ConsolePage() {
   const selection = useRequestSelection();
@@ -25,25 +30,45 @@ export function ConsolePage() {
 
   return (
     <ConsoleShell operator={operator}>
-      <FlowPanel
-        workflow={operator.workflow}
-        tokens={operator.tokens}
-        onSelectBlock={selection.openBlockDetails}
-        requests={{
-          activeTab: operator.requestTab,
-          counts: operator.counts,
-          requests: operator.visibleRequests,
-          isLoading: operator.pagedRequests.isLoading,
-          total: operator.pagedRequests.data?.total ?? 0,
-          page: operator.pagedRequests.data?.page ?? operator.requestPage,
-          pageSize: operator.pagedRequests.data?.pageSize ?? 30,
-          requestFilter: operator.requestFilter,
-          onChangeTab: operator.changeRequestTab,
-          onChangeRequestFilter: operator.changeRequestFilter,
-          onChangePage: operator.setRequestPage,
-          onOpenDetails: selection.openRequestDetails,
-        }}
-      />
+      <Tabs defaultValue="graph" className="h-full min-h-0">
+        <TabsList>
+          <TabsTrigger value="graph">Workflow</TabsTrigger>
+          <TabsTrigger value="tasks">Human tasks</TabsTrigger>
+        </TabsList>
+        <TabsContent value="graph" className="min-h-0">
+          <FlowPanel
+            workflow={operator.workflow}
+            snapshot={operator.workflowSnapshot}
+            versions={operator.versions.data}
+            activeSnapshotId={operator.activeSnapshot?.snapshotId}
+            snapshotCounts={operator.overview.data?.snapshots}
+            onSelectSnapshot={operator.setSelectedSnapshotId}
+            tokens={operator.tokens}
+            onSelectBlock={selection.openBlockDetails}
+            requests={{
+              activeTab: operator.requestTab,
+              counts: operator.counts,
+              requests: operator.visibleRequests,
+              isLoading: operator.pagedRequests.isLoading,
+              total: operator.pagedRequests.data?.total ?? 0,
+              page: operator.pagedRequests.data?.page ?? operator.requestPage,
+              pageSize: operator.pagedRequests.data?.pageSize ?? 30,
+              requestFilter: operator.requestFilter,
+              onChangeTab: operator.changeRequestTab,
+              onChangeRequestFilter: operator.changeRequestFilter,
+              onChangePage: operator.setRequestPage,
+              onOpenDetails: selection.openRequestDetails,
+            }}
+          />
+        </TabsContent>
+        <TabsContent value="tasks" className="min-h-0 overflow-auto">
+          <TaskWorkspace
+            key={operator.effectiveWorkflowId}
+            workflowId={operator.effectiveWorkflowId}
+            onOpenRequest={selection.openRequestDetails}
+          />
+        </TabsContent>
+      </Tabs>
 
       <OperatorDialog
         title="Request Details"
@@ -52,15 +77,30 @@ export function ConsolePage() {
         onClose={selection.closeRequestDetails}
       >
         {detailRequest ? (
-          <RequestDetailsPanel
-            request={detailRequest}
-            isPending={operator.isRequestActionPending}
-            onRestart={() => operator.restartRequest(detailRequest)}
-            onCancel={() => operator.cancelRequest(detailRequest)}
-            onSendMessage={(executionId, topic) =>
-              operator.sendRequestMessage(detailRequest, executionId, topic)
-            }
-          />
+          <>
+            <RequestDetailsPanel
+              request={detailRequest}
+              isPending={operator.isRequestActionPending}
+              onRestart={() => operator.restartRequest(detailRequest)}
+              onCancel={() => operator.cancelRequest(detailRequest)}
+              onSendMessage={(executionId, topic, payload) =>
+                operator.sendRequestMessage(
+                  detailRequest,
+                  executionId,
+                  topic,
+                  payload,
+                )
+              }
+            />
+            <ExecutionDebugger
+              key={detailRequest.requestId}
+              request={detailRequest}
+            />
+            <RequestMigration
+              key={`migration:${detailRequest.requestId}`}
+              request={detailRequest}
+            />
+          </>
         ) : (
           <Empty text="Loading Request Details..." />
         )}

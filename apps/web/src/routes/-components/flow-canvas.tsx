@@ -44,7 +44,13 @@ import {
   isCompactBlockKind,
   isGatewayBlockKind,
 } from "./block-metadata";
-import { layoutBlocks, routeEdges } from "./flow-layout";
+import {
+  layoutBlocks,
+  routeEdges,
+  withScopeInterruptEdges,
+} from "./flow-layout";
+
+export { withScopeInterruptEdges } from "./flow-layout";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 1.7;
@@ -66,6 +72,7 @@ const FLOW_TYPES_REGISTRY = "__orqflowWorkflowFlowTypes";
 const HANDLE_SIZE = 12;
 
 export type FlowToken = {
+  count?: number;
   requestId: string;
   executionId?: string;
   blockId: string;
@@ -78,6 +85,7 @@ export type FlowToken = {
 
 type WorkflowNodeData = {
   block: WorkflowBlock;
+  container?: boolean;
   sourceHandles: RoutedHandle[];
   targetHandles: RoutedHandle[];
   tokens: FlowToken[];
@@ -197,9 +205,18 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
     }
     return handles;
   }, [routedEdges]);
-  const nodes = useMemo<WorkflowNode[]>(
-    () =>
-      canvasNodes.map(({ block, x, y, width, height }) => {
+  const nodes = useMemo<WorkflowNode[]>(() => {
+    const positions = new Map(canvasNodes.map((node) => [node.block.id, node]));
+    const depth = (block: WorkflowBlock, seen = new Set<string>()): number => {
+      if (!block.parentId || seen.has(block.id)) return 0;
+      const parent = graphBlocks.find(
+        (candidate) => candidate.id === block.parentId,
+      );
+      return parent ? 1 + depth(parent, new Set([...seen, block.id])) : 0;
+    };
+    return [...canvasNodes]
+      .sort((a, b) => depth(a.block) - depth(b.block))
+      .map(({ block, x, y, width, height }) => {
         const sourceHandles = handlesByNode.get(block.id)?.sourceHandles ?? [];
         const targetHandles =
           block.id === "start"
@@ -208,9 +225,21 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
         return {
           id: block.id,
           type: "workflow",
-          position: { x, y },
+          ...(block.parentId && positions.has(block.parentId)
+            ? { parentId: block.parentId }
+            : {}),
+          position:
+            block.parentId && positions.has(block.parentId)
+              ? {
+                  x: x - (positions.get(block.parentId)?.x ?? 0),
+                  y: y - (positions.get(block.parentId)?.y ?? 0),
+                }
+              : { x, y },
           data: {
             block,
+            container: canvasNodes.some(
+              (node) => node.block.parentId === block.id,
+            ),
             sourceHandles,
             targetHandles,
             tokens: tokensByBlock.get(block.id) ?? [],
@@ -233,9 +262,8 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
           style: { width, height },
           ariaLabel: `${block.title} ${blockKindLabel(block.kind)} block`,
         };
-      }),
-    [canvasNodes, handlesByNode, props.now, tokensByBlock],
-  );
+      });
+  }, [canvasNodes, graphBlocks, handlesByNode, props.now, tokensByBlock]);
   const edges = useMemo<WorkflowEdge[]>(
     () =>
       routedEdges.map((edge) => {
@@ -379,46 +407,6 @@ function FlowCanvasBase(props: RuntimeFlowCanvasProps) {
   );
 }
 
-export function withScopeInterruptEdges(
-  blocks: WorkflowBlock[],
-  scopes: WorkflowScope[],
-) {
-  const blockIDs = new Set(blocks.map((block) => block.id));
-  const extraEdges = new Map<string, NonNullable<WorkflowBlock["outgoing"]>>();
-  for (const scope of scopes) {
-    for (const source of scope.blocks) {
-      if (!blockIDs.has(source)) {
-        continue;
-      }
-      for (const interrupt of scope.interrupts) {
-        if (!blockIDs.has(interrupt.target)) {
-          continue;
-        }
-        const label = interrupt.duration
-          ? `after ${interrupt.duration}`
-          : interrupt.condition
-            ? `when ${interrupt.condition}`
-            : "interrupt";
-        extraEdges.set(source, [
-          ...(extraEdges.get(source) ?? []),
-          {
-            id: `scope:${scope.id}:${source}:${interrupt.id}`,
-            from: source,
-            to: interrupt.target,
-            label,
-          },
-        ]);
-      }
-    }
-  }
-  return blocks.map((block) => {
-    const edges = extraEdges.get(block.id);
-    return edges
-      ? { ...block, outgoing: [...(block.outgoing ?? []), ...edges] }
-      : block;
-  });
-}
-
 export function nodeHandles(
   nodeWidth: number,
   nodeHeight: number,
@@ -485,11 +473,13 @@ const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
     <BaseNode
       aria-label={`${data.block.title} ${blockKindLabel(data.block.kind)} block with ${data.tokens.length} tokens`}
       className={cn(
-        "group h-full w-full border text-left shadow-sm shadow-background/10 transition-[box-shadow,border-color,background-color,color]",
-        "hover:border-primary/45 hover:shadow-md",
-        blockShapeClass(data.block.kind),
+        "group h-full w-full border text-left transition-[box-shadow,border-color,background-color,color]",
+        data.container
+          ? "rounded-lg border-dashed border-muted-foreground/45 bg-muted/25 shadow-none"
+          : "shadow-sm shadow-background/10 hover:border-primary/45 hover:shadow-md",
+        !data.container && blockShapeClass(data.block.kind),
         nodeTone(data.tokens),
-        blockColor(data.block.color),
+        !data.container && blockColor(data.block.color),
         selected && "border-primary shadow-lg shadow-primary/20",
         "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none",
       )}
@@ -502,7 +492,13 @@ const WorkflowNodeComponent = memo(function WorkflowNodeComponent({
           corner={isGatewayBlockKind(data.block.kind)}
         />
       ))}
-      <BlockContent block={data.block} tokens={data.tokens} now={data.now} />
+      {data.container ? (
+        <div className="pointer-events-none absolute top-1 left-3 z-10 max-w-[calc(100%-3rem)] truncate rounded bg-background/85 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+          {data.block.title} · subprocess
+        </div>
+      ) : (
+        <BlockContent block={data.block} tokens={data.tokens} now={data.now} />
+      )}
       {data.sourceHandles.map((handle) => (
         <WorkflowHandle
           key={handle.id}
@@ -763,6 +759,27 @@ function BlockContent(props: {
   tokens: FlowToken[];
   now?: string;
 }) {
+  if (props.block.position && props.block.sourceKind) {
+    return (
+      <div
+        className={cn(
+          "flex h-full w-full flex-col items-center justify-center gap-1 overflow-hidden px-2 text-center",
+          isGatewayBlockKind(props.block.kind) && "-rotate-45",
+        )}
+      >
+        <span className="text-[9px] font-medium tracking-wide text-muted-foreground uppercase">
+          {blockKindLabel(props.block.kind)}
+        </span>
+        <span
+          title={props.block.title}
+          className="line-clamp-2 max-w-full text-[11px] leading-tight font-semibold text-pretty break-words text-card-foreground"
+        >
+          {props.block.title}
+        </span>
+        <BlockTokenBadge tokens={props.tokens} />
+      </div>
+    );
+  }
   if (isCompactBlockKind(props.block.kind)) {
     const waitingToken = props.tokens.find((token) => token.wakeUpAt);
     const marker = blockMarker(props.block.kind);
@@ -919,12 +936,12 @@ function formatCountdown(wakeUpAt: string, now?: string) {
 }
 
 function BlockTokenBadge(props: { tokens: FlowToken[] }) {
-  const activeCount = props.tokens.filter(
-    (token) => token.tone === "active",
-  ).length;
-  const incidentCount = props.tokens.filter(
-    (token) => token.tone === "incident",
-  ).length;
+  const activeCount = props.tokens
+    .filter((token) => token.tone === "active")
+    .reduce((total, token) => total + (token.count ?? 1), 0);
+  const incidentCount = props.tokens
+    .filter((token) => token.tone === "incident")
+    .reduce((total, token) => total + (token.count ?? 1), 0);
   if (activeCount > 0 && incidentCount > 0) {
     return (
       <span

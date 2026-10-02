@@ -11,5 +11,12 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    maxWorkers: 4,
+    testTimeout: 15000,
+    coverage: {
+      include: ["src/**/*.{ts,tsx}"],
+      reporter: ["text", "json-summary", "json"],
+      thresholds: { statements: 95, lines: 95 },
+    },
   },
 });

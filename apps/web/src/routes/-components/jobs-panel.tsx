@@ -1,5 +1,5 @@
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -24,7 +24,7 @@ export function JobsPanel(props: { jobs: ServiceJob[]; isLoading: boolean }) {
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle>Service Jobs</CardTitle>
+              <h1 className="leading-none font-semibold">Service Jobs</h1>
               <p className="text-sm text-muted-foreground">
                 Leased and queued service work across operator topics.
               </p>
@@ -47,7 +47,7 @@ export function JobsPanel(props: { jobs: ServiceJob[]; isLoading: boolean }) {
 
       <Card>
         <CardHeader>
-          <CardTitle>Recent Queue</CardTitle>
+          <h2 className="leading-none font-semibold">Recent Queue</h2>
           <p className="text-sm text-muted-foreground">
             Latest jobs ordered by backend recency.
           </p>

@@ -46,7 +46,9 @@ type deployEnvConfig struct {
 }
 
 func LoadDeploy() (DeployConfig, error) {
-	_ = loadDotenv()
+	if err := loadDotenv(); err != nil {
+		return DeployConfig{}, err
+	}
 
 	raw := deployEnvConfig{
 		BaseURL:           os.Getenv("ORQFLOW_URL"),

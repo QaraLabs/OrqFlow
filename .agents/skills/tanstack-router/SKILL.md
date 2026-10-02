@@ -21,5 +21,6 @@ and run the repository generator rather than hand-editing the generated tree.
 - When changing routes, run the narrow web type-check/test and regenerate the
   route tree if the repository task does not do it automatically.
 
-Current user-facing routes are `/` and `/runtime`; treat removed routes as
-dead code and remove their links, tests, and API hooks in the same change.
+Current user-facing routes are `/`, `/jobs`, `/swagger`, and `/modeler`.
+Treat removed routes as dead code and remove their links, tests, and API hooks
+in the same change.

@@ -8,12 +8,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/operator"
 	appruntime "github.com/QaraLabs/OrqFlow/apps/backend/internal/runtime"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/system"
 	"github.com/QaraLabs/OrqFlow/apps/backend/internal/workflow"
+	"github.com/QaraLabs/OrqFlow/packages/go/orqgraph"
 )
 
 type workflowService interface {
@@ -32,9 +35,21 @@ type workflowService interface {
 	ExtendJob(ctx context.Context, jobID string, input workflow.LeaseJobInput) (workflow.ServiceCallResult, error)
 	ReleaseJob(ctx context.Context, jobID string, input workflow.LeaseJobInput) (workflow.ServiceCallResult, error)
 	HandleReceive(ctx context.Context, requestID, executionID, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
+	HandleReceiveWithID(ctx context.Context, messageID, requestID, executionID, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
 	CorrelateMessage(ctx context.Context, requestID, businessKey, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
+	CorrelateMessageWithID(ctx context.Context, messageID, requestID, businessKey, topic string, payload map[string]any, correlationID string) (workflow.Request, error)
+	PublishMessage(ctx context.Context, input appruntime.PublishMessageInput) (appruntime.MessageReceipt, error)
 	UpdateVariables(ctx context.Context, requestID string, input workflow.UpdateVariablesInput, correlationID string) (workflow.Request, error)
 	CompleteTask(ctx context.Context, input workflow.TaskCompletionInput, correlationID string) (workflow.Request, error)
+	ListTasks(ctx context.Context, workflowID string, page, pageSize int) (workflow.TaskListPage, error)
+	ClaimTask(ctx context.Context, input workflow.TaskClaimInput, correlationID string) (workflow.Request, error)
+	ListRequestEvents(ctx context.Context, requestID string, page, pageSize int) (workflow.RequestEventPage, error)
+	WorkflowVersions(ctx context.Context, workflowID string) ([]workflow.WorkflowSnapshot, error)
+	Snapshot(ctx context.Context, snapshotID string) (workflow.WorkflowSnapshot, error)
+	CompareWorkflowVersions(ctx context.Context, workflowID, fromID, toID string) (orqgraph.Diff, error)
+	WorkflowOperatorOverview(ctx context.Context, workflowID, snapshotID string) (workflow.WorkflowOverview, error)
+	PreviewMigration(ctx context.Context, requestID string, input appruntime.MigrationInput) (appruntime.MigrationPreview, error)
+	ApplyMigration(ctx context.Context, requestID string, input appruntime.MigrationInput, correlationID string) (workflow.Request, error)
 	ApplyOperatorAction(ctx context.Context, requestID string, action appruntime.OperatorAction) (workflow.Request, error)
 	DeployWorkflow(ctx context.Context, input workflow.CreateDeploymentInput) (workflow.WorkflowDeployment, error)
 }
@@ -83,14 +98,19 @@ func New(service workflowService, options ...Options) http.Handler {
 	mux.HandleFunc(routeOperatorRequestsByID, h.operatorRequestByID)
 	mux.HandleFunc(routeOperatorRuntime, h.operatorRuntime)
 	mux.HandleFunc(routeOperatorJobs, h.operatorJobs)
+	mux.HandleFunc(routeOperatorTasks, h.operatorTasks)
+	mux.HandleFunc(routeOperatorTasksByID, h.operatorTaskByID)
+	mux.HandleFunc(routeOperatorWorkflows, h.operatorWorkflowVersions)
+	mux.HandleFunc(routeOperatorSnapshots, h.operatorSnapshot)
 	mux.HandleFunc(routeOperatorStream, h.operatorStream)
+	h.registerModelerRoutes(mux)
 	mux.HandleFunc("/", h.web)
 	return withMetadata(h.withControlAuth(mux))
 }
 
 func (h *Handler) withControlAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.controlToken != "" && strings.HasPrefix(r.URL.Path, "/api/v1/operator/") && !authorizedBearer(r, h.controlToken) {
+		if h.controlToken != "" && (strings.HasPrefix(r.URL.Path, "/api/v1/operator/") || strings.HasPrefix(r.URL.Path, "/api/v1/modeler/")) && !authorizedBearer(r, h.controlToken) {
 			writeJSON(w, http.StatusUnauthorized, APIError{Error: ErrorBody{Code: ErrorCodeUnauthorized, Message: "control token is required"}})
 			return
 		}
@@ -264,8 +284,8 @@ func (h *Handler) deployments(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateDeploymentSource(source workflow.DeploymentSource) error {
-	if source.Path == "" || !strings.HasSuffix(strings.ToLower(source.Path), ".orq") {
-		return errors.New("deployment source must include a .orq path")
+	if !workflow.IsWorkflowPath(source.Path) {
+		return errors.New("deployment source must include a .orq, .orq.json, or .bpmn path")
 	}
 	switch source.Type {
 	case "git":
@@ -308,7 +328,13 @@ func (h *Handler) requestByID(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		request, err := h.service.HandleReceive(r.Context(), parts[0], parts[2], parts[4], input.Payload, correlationID(r.Context()))
+		var request workflow.Request
+		var err error
+		if strings.TrimSpace(input.MessageID) == "" {
+			request, err = h.service.HandleReceive(r.Context(), parts[0], parts[2], parts[4], input.Payload, correlationID(r.Context()))
+		} else {
+			request, err = h.service.HandleReceiveWithID(r.Context(), input.MessageID, parts[0], parts[2], parts[4], input.Payload, correlationID(r.Context()))
+		}
 		if err != nil {
 			writeError(w, err)
 			return
@@ -338,6 +364,13 @@ func (h *Handler) correlateMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	topic := strings.TrimSpace(strings.TrimPrefix(r.URL.Path, routeMessages))
+	if strings.HasSuffix(topic, "/publish") {
+		topic = strings.TrimSuffix(topic, "/publish")
+		if topic == "" || strings.Contains(topic, "/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+	}
 	if topic == "" || strings.Contains(topic, "/") {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -346,11 +379,30 @@ func (h *Handler) correlateMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if strings.TrimSpace(input.WorkflowID) != "" {
+		if input.TTLSeconds < 0 || input.TTLSeconds > int64((30*24*time.Hour)/time.Second) {
+			badRequest(w, ErrorCodeInvalidRequest, "ttlSeconds must be between 0 and 2592000")
+			return
+		}
+		receipt, err := h.service.PublishMessage(r.Context(), appruntime.PublishMessageInput{WorkflowID: input.WorkflowID, RequestID: input.RequestID, BusinessKey: input.BusinessKey, MessageID: input.MessageID, Topic: topic, Payload: input.Payload, TTL: time.Duration(input.TTLSeconds) * time.Second})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusAccepted, receipt)
+		return
+	}
 	if strings.TrimSpace(input.RequestID) == "" && strings.TrimSpace(input.BusinessKey) == "" {
 		badRequest(w, ErrorCodeInvalidRequest, "requestId or businessKey is required")
 		return
 	}
-	request, err := h.service.CorrelateMessage(r.Context(), input.RequestID, input.BusinessKey, topic, input.Payload, correlationID(r.Context()))
+	var request workflow.Request
+	var err error
+	if strings.TrimSpace(input.MessageID) == "" {
+		request, err = h.service.CorrelateMessage(r.Context(), input.RequestID, input.BusinessKey, topic, input.Payload, correlationID(r.Context()))
+	} else {
+		request, err = h.service.CorrelateMessageWithID(r.Context(), input.MessageID, input.RequestID, input.BusinessKey, topic, input.Payload, correlationID(r.Context()))
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -390,7 +442,61 @@ func (h *Handler) operatorRequestsSearch(w http.ResponseWriter, r *http.Request)
 func (h *Handler) operatorRequestByID(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, routeOperatorRequestsByID)
 	parts := strings.Split(path, "/")
-	if len(parts) != 2 || r.Method != http.MethodPost {
+	if len(parts) == 2 && parts[1] == "migration" && r.Method == http.MethodPost {
+		input, ok := decodeJSON[appruntime.MigrationInput](w, r, ErrorCodeInvalidRequest, "invalid migration payload")
+		if !ok {
+			return
+		}
+		request, err := h.service.ApplyMigration(r.Context(), parts[0], input, correlationID(r.Context()))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, request)
+		return
+	}
+	if len(parts) == 3 && parts[1] == "migration" && r.Method == http.MethodPost {
+		input, ok := decodeJSON[appruntime.MigrationInput](w, r, ErrorCodeInvalidRequest, "invalid migration payload")
+		if !ok {
+			return
+		}
+		if parts[2] == "preview" {
+			result, err := h.service.PreviewMigration(r.Context(), parts[0], input)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, result)
+			return
+		}
+		if parts[2] == "apply" {
+			request, err := h.service.ApplyMigration(r.Context(), parts[0], input, correlationID(r.Context()))
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, request)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if len(parts) != 2 {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if parts[1] == "events" && r.Method == http.MethodGet {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		pageSize, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
+		result, err := h.service.ListRequestEvents(r.Context(), parts[0], page, pageSize)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
+	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -440,6 +546,120 @@ func (h *Handler) operatorJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, jobs)
+}
+
+func (h *Handler) operatorTasks(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	pageSize, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
+	result, err := h.service.ListTasks(r.Context(), r.URL.Query().Get("workflowId"), page, pageSize)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) operatorSnapshot(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, routeOperatorSnapshots)
+	if id == "" || strings.Contains(id, "/") {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	snapshot, err := h.service.Snapshot(r.Context(), id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (h *Handler) operatorWorkflowVersions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, routeOperatorWorkflows), "/")
+	if len(parts) != 2 || parts[0] == "" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	switch parts[1] {
+	case "overview":
+		result, err := h.service.WorkflowOperatorOverview(r.Context(), parts[0], r.URL.Query().Get("snapshotId"))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	case "versions":
+		versions, err := h.service.WorkflowVersions(r.Context(), parts[0])
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, versions)
+	case "compare":
+		diff, err := h.service.CompareWorkflowVersions(r.Context(), parts[0], r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, diff)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (h *Handler) operatorTaskByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, routeOperatorTasksByID)
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 || parts[0] == "" || r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	switch parts[1] {
+	case "claim":
+		input, ok := decodeJSON[ClaimTaskInput](w, r, ErrorCodeInvalidRequest, "invalid task claim payload")
+		if !ok {
+			return
+		}
+		if input.Assignee == nil || input.ExpectedRevision == 0 {
+			badRequest(w, ErrorCodeInvalidRequest, "expectedRevision and assignee are required")
+			return
+		}
+		request, err := h.service.ClaimTask(r.Context(), workflow.TaskClaimInput{TaskID: parts[0], ExpectedRevision: input.ExpectedRevision, Assignee: *input.Assignee}, correlationID(r.Context()))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, request)
+	case "complete":
+		input, ok := decodeJSON[workflow.TaskCompletionInput](w, r, ErrorCodeInvalidRequest, "invalid task completion payload")
+		if !ok {
+			return
+		}
+		if input.ExpectedRevision == 0 {
+			badRequest(w, ErrorCodeInvalidRequest, "expectedRevision is required")
+			return
+		}
+		input.TaskID = parts[0]
+		request, err := h.service.CompleteTask(r.Context(), input, correlationID(r.Context()))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, request)
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
 }
 
 func (h *Handler) operatorStream(w http.ResponseWriter, r *http.Request) {

@@ -458,26 +458,39 @@ func TestInclusiveGatewayConditionErrorIncidentsBeforeFanOut(t *testing.T) {
 	}
 }
 
-func TestUnsupportedDocumentedKindCreatesIncident(t *testing.T) {
+func TestNestedBPMNSubprocessMappingsReturnToParent(t *testing.T) {
 	ctx := context.Background()
-	definition := linearDefinition("SubprocessFlow", BlockSpec{ID: "subprocess", Kind: workflow.BlockKindSubprocess, Outgoing: []FlowEdgeSpec{edge("subprocess", "done")}})
+	definition := WorkflowDefinition{
+		Semantics: "bpmn",
+		Name:      "SubprocessFlow",
+		Entry:     EntrySpec{Schema: map[string]any{"type": "object"}},
+		Blocks: []BlockSpec{
+			{ID: "start", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("start", "outer")}},
+			{ID: "outer", Kind: BlockKindSubprocess, ChildStart: "outer-start", InputMappings: []workflow.Mapping{{Name: "copied", Expression: "initial"}}, OutputMappings: []workflow.Mapping{{Name: "outerResult", Expression: "innerResult"}}, Outgoing: []FlowEdgeSpec{edge("outer", "done")}},
+			{ID: "outer-start", ParentID: "outer", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("outer-start", "inner")}},
+			{ID: "inner", ParentID: "outer", Kind: BlockKindSubprocess, ChildStart: "inner-start", InputMappings: []workflow.Mapping{{Name: "innerCopy", Expression: "copied"}}, OutputMappings: []workflow.Mapping{{Name: "innerResult", Expression: "innerCopy"}}, Outgoing: []FlowEdgeSpec{edge("inner", "outer-end")}},
+			{ID: "inner-start", ParentID: "inner", Kind: BlockKindStart, Outgoing: []FlowEdgeSpec{edge("inner-start", "inner-end")}},
+			{ID: "inner-end", ParentID: "inner", Kind: BlockKindEnd, EndStatus: "token"},
+			{ID: "outer-end", ParentID: "outer", Kind: BlockKindEnd, EndStatus: "token"},
+			{ID: "done", Kind: BlockKindFinish},
+		},
+	}
 	repo := newBenchmarkRepo(t, definition)
 	service := NewService(repo)
-	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{}, "create")
+	request, err := service.CreateWorkflowRequest(ctx, definition.Name, map[string]any{"initial": "preserved"}, "create")
 	if err != nil {
 		t.Fatal(err)
 	}
-	advanceRequestTimes(t, service, request.RequestID, 2)
-
-	incident, err := service.GetRequest(ctx, request.RequestID)
+	advanceRequestTimes(t, service, request.RequestID, 12)
+	completed, err := service.GetRequest(ctx, request.RequestID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if incident.Status != RequestStatusIncidentRestartable || incident.Incident == nil || incident.Incident.BlockID != "subprocess" {
-		t.Fatalf("expected unsupported kind incident, got %+v", incident)
+	if completed.Status != RequestStatusCompleted || completed.Context["outerResult"] != "preserved" {
+		t.Fatalf("nested subprocess did not return mapped value to parent: %+v", completed)
 	}
-	if !hasEvent(repo.events, workflow.EventTypeIncidentCreated) {
-		t.Fatalf("expected incident event, got %+v", repo.events)
+	if !hasEvent(repo.events, workflow.EventTypeStepCompleted) {
+		t.Fatalf("expected subprocess completion events, got %+v", repo.events)
 	}
 }
 

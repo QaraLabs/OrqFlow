@@ -5,6 +5,13 @@ import { Card } from "@/components/ui/card";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -18,21 +25,28 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import type { FlowToken } from "./flow-canvas";
 import type { RequestCounts, RequestTab } from "./operator-state";
-import type { Request, WorkflowDoc } from "./types";
+import type { Request, WorkflowDoc, WorkflowSnapshot } from "./types";
 
 import { RuntimeFlowCanvas } from "./flow-canvas";
 import { CopyableText, Empty, RequestStateBadge } from "./operator-components";
 import { businessKey, currentStep, formatDateTime } from "./operator-state";
+import { VersionComparison } from "./version-panel";
 
 export function FlowPanel(props: {
   workflow?: WorkflowDoc;
+  snapshot?: WorkflowSnapshot;
   tokens: FlowToken[];
   now?: string;
   requests: RequestListProps;
   onSelectBlock: (blockId: string) => void;
+  versions?: WorkflowSnapshot[];
+  activeSnapshotId?: string;
+  snapshotCounts?: Array<{ snapshotId: string; count: number }>;
+  onSelectSnapshot?: (snapshotId: string) => void;
 }) {
   return (
-    <div className="grid h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] gap-3">
+    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-3">
+      <WorkflowSummary {...props} />
       <Card className="relative min-h-0 overflow-hidden py-0">
         <RuntimeFlowCanvas
           framed={false}
@@ -44,6 +58,88 @@ export function FlowPanel(props: {
         />
       </Card>
       <RequestList {...props.requests} />
+    </div>
+  );
+}
+
+function WorkflowSummary(props: {
+  workflow?: WorkflowDoc;
+  snapshot?: WorkflowSnapshot;
+  versions?: WorkflowSnapshot[];
+  activeSnapshotId?: string;
+  snapshotCounts?: Array<{ snapshotId: string; count: number }>;
+  onSelectSnapshot?: (snapshotId: string) => void;
+}) {
+  const workflow = props.workflow;
+  const transitions =
+    workflow?.blocks.reduce(
+      (total, block) => total + (block.outgoing?.length ?? 0),
+      0,
+    ) ?? 0;
+  const source = workflow?.semantics === "bpmn" ? "BPMN" : "OrqFlow";
+  const version = workflow
+    ? `${source} · ${workflow.schemaVersion ?? "native graph"}${props.snapshot ? ` · revision ${props.snapshot.revision}` : ""}`
+    : "Choose a workflow to inspect its graph";
+
+  return (
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg border bg-card px-4 py-2">
+      <div className="min-w-0">
+        <h2 className="truncate text-sm font-semibold">
+          {workflow?.name ?? "Workflow"}
+        </h2>
+        <p className="truncate text-xs text-muted-foreground">{version}</p>
+      </div>
+      {props.snapshot && props.versions?.length ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            value={props.snapshot.snapshotId}
+            onValueChange={props.onSelectSnapshot}
+          >
+            <SelectTrigger aria-label="Graph version" className="w-72">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {props.versions.map((snapshot) => (
+                <SelectItem
+                  key={snapshot.snapshotId}
+                  value={snapshot.snapshotId}
+                >
+                  Revision {snapshot.revision}
+                  {snapshot.snapshotId === props.activeSnapshotId
+                    ? " · current"
+                    : ""}{" "}
+                  ·{" "}
+                  {props.snapshotCounts?.find(
+                    (item) => item.snapshotId === snapshot.snapshotId,
+                  )?.count ?? 0}{" "}
+                  live
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <VersionComparison
+            workflowId={props.snapshot.definition.name}
+            snapshots={props.versions}
+            currentId={props.activeSnapshotId ?? props.snapshot.snapshotId}
+          />
+        </div>
+      ) : null}
+      {workflow ? (
+        <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+          <span>
+            <strong className="font-semibold text-foreground">
+              {workflow.blocks.length}
+            </strong>{" "}
+            nodes
+          </span>
+          <span>
+            <strong className="font-semibold text-foreground">
+              {transitions}
+            </strong>{" "}
+            transitions
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }

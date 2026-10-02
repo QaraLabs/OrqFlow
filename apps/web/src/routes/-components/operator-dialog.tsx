@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { useRef } from "react";
+
 import {
   Dialog,
   DialogContent,
@@ -16,6 +18,7 @@ export function OperatorDialog(props: {
   children: ReactNode;
   onClose: () => void;
 }) {
+  const returnFocusTarget = useRef<HTMLElement | null>(null);
   if (!props.open) {
     return null;
   }
@@ -23,6 +26,16 @@ export function OperatorDialog(props: {
     <Dialog open={props.open} onOpenChange={(open) => !open && props.onClose()}>
       <DialogContent
         aria-label={props.title}
+        onOpenAutoFocus={() => {
+          returnFocusTarget.current =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          returnFocusTarget.current?.focus();
+        }}
         className={cn(
           "max-h-[85vh] gap-0 overflow-hidden p-0 sm:max-w-[min(calc(100vw-2rem),42rem)]",
           props.wide && "sm:max-w-[min(calc(100vw-2rem),56rem)]",

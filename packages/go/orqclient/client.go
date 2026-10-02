@@ -23,7 +23,23 @@ type Config struct {
 	LeaseDuration  time.Duration
 	RequestTimeout time.Duration
 	HTTPClient     *http.Client
+	Observer       LifecycleObserver
 }
+
+// LifecycleEvent reports a worker transition without job data, credentials, or lease tokens.
+type LifecycleEvent struct {
+	Type           string
+	WorkerID       string
+	Topic          string
+	IdempotencyKey string
+	Attempt        int
+	Duration       time.Duration
+	ErrorCode      string
+	HTTPStatus     int
+}
+
+// LifecycleObserver receives best-effort worker lifecycle notifications.
+type LifecycleObserver func(LifecycleEvent)
 
 type Job struct {
 	IdempotencyKey string         `json:"idempotencyKey"`
@@ -45,21 +61,91 @@ type Job struct {
 }
 
 type Request struct {
-	RequestID  string `json:"requestId"`
-	WorkflowID string `json:"workflowId"`
-	Status     string `json:"status"`
+	RequestID          string         `json:"requestId"`
+	BusinessKey        string         `json:"businessKey,omitempty"`
+	WorkflowID         string         `json:"workflowId"`
+	WorkflowSnapshotID string         `json:"workflowSnapshotId,omitempty"`
+	Status             string         `json:"status"`
+	Context            map[string]any `json:"context,omitempty"`
+	Revision           int64          `json:"revision"`
+	Incident           *Incident      `json:"incident,omitempty"`
+	ActiveExecutions   []Execution    `json:"activeExecutions,omitempty"`
 }
 
-func StartRequest(ctx context.Context, baseURL, workflowID, businessKey string, input any) (Request, error) {
-	w := New(Config{BaseURL: baseURL})
-	var output Request
+// MessageReceipt is the durable inbox result returned by PublishMessage.
+type MessageReceipt struct {
+	MessageID  string           `json:"messageId"`
+	Status     string           `json:"status"`
+	ExpiresAt  time.Time        `json:"expiresAt"`
+	ConsumedBy *MessageConsumer `json:"consumedBy,omitempty"`
+}
+
+// MessageConsumer identifies the execution that consumed a published message.
+type MessageConsumer struct {
+	RequestID   string `json:"requestId"`
+	ExecutionID string `json:"executionId"`
+}
+
+// PublishMessageOptions describes durable message correlation and expiry.
+type PublishMessageOptions struct {
+	WorkflowID  string
+	MessageID   string
+	RequestID   string
+	BusinessKey string
+	TTL         time.Duration
+}
+
+type Execution struct {
+	ExecutionID  string `json:"executionId"`
+	BlockID      string `json:"blockId"`
+	Status       string `json:"status"`
+	WaitingTopic string `json:"waitingTopic,omitempty"`
+}
+
+type Incident struct {
+	ExecutionID string    `json:"executionId"`
+	BlockID     string    `json:"blockId"`
+	Reason      string    `json:"reason"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+// HTTPError describes a non-successful response from the OrqFlow API.
+type HTTPError struct {
+	StatusCode int
+	Code       string
+	Message    string
+}
+
+func (e *HTTPError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("orqclient: %s: %s", e.Code, e.Message)
+	}
+	return fmt.Sprintf("orqclient: HTTP %d: %s", e.StatusCode, e.Message)
+}
+
+// Client is a reusable, configured client for workflow request APIs.
+type Client struct {
+	baseURL string
+	token   string
+	http    *http.Client
+}
+
+func NewClient(config Config) *Client {
+	httpClient := config.HTTPClient
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	return &Client{baseURL: strings.TrimRight(config.BaseURL, "/"), token: config.Token, http: httpClient}
+}
+
+func (c *Client) StartRequest(ctx context.Context, workflowID, businessKey string, input any) (Request, error) {
 	path := "/api/v1/workflows/" + url.PathEscape(workflowID) + "/requests"
-	err := w.requestWithHeaders(ctx, http.MethodPost, path, input, &output, map[string]string{"X-OrqFlow-Business-Key": businessKey})
+	var output Request
+	err := c.request(ctx, http.MethodPost, path, input, &output, map[string]string{"X-OrqFlow-Business-Key": businessKey})
 	return output, err
 }
 
-func SendMessage(ctx context.Context, baseURL, topic, requestID, businessKey string, payload any) (Request, error) {
-	w := New(Config{BaseURL: baseURL})
+func (c *Client) SendMessage(ctx context.Context, topic, requestID, businessKey string, payload any) (Request, error) {
 	input := map[string]any{"payload": payload}
 	if requestID != "" {
 		input["requestId"] = requestID
@@ -68,11 +154,65 @@ func SendMessage(ctx context.Context, baseURL, topic, requestID, businessKey str
 		input["businessKey"] = businessKey
 	}
 	var output Request
-	err := w.request(ctx, http.MethodPost, "/api/v1/messages/"+url.PathEscape(topic), input, &output)
+	err := c.request(ctx, http.MethodPost, "/api/v1/messages/"+url.PathEscape(topic), input, &output, nil)
 	return output, err
 }
 
+// PublishMessage stores a durable inbox message and returns its receipt. Exactly one of
+// RequestID and BusinessKey must be set. A non-positive TTL selects the server default.
+func (c *Client) PublishMessage(ctx context.Context, topic string, options PublishMessageOptions, payload any) (MessageReceipt, error) {
+	options.WorkflowID, options.MessageID = strings.TrimSpace(options.WorkflowID), strings.TrimSpace(options.MessageID)
+	options.RequestID, options.BusinessKey, topic = strings.TrimSpace(options.RequestID), strings.TrimSpace(options.BusinessKey), strings.TrimSpace(topic)
+	if options.WorkflowID == "" || options.MessageID == "" || topic == "" {
+		return MessageReceipt{}, errors.New("orqclient: workflow ID, topic, and message ID are required")
+	}
+	if (options.RequestID == "") == (options.BusinessKey == "") {
+		return MessageReceipt{}, errors.New("orqclient: exactly one of request ID and business key is required")
+	}
+	input := map[string]any{"workflowId": options.WorkflowID, "messageId": options.MessageID, "payload": payload}
+	if options.RequestID != "" {
+		input["requestId"] = options.RequestID
+	}
+	if options.BusinessKey != "" {
+		input["businessKey"] = options.BusinessKey
+	}
+	if options.TTL > 0 {
+		seconds := int64(options.TTL / time.Second)
+		if options.TTL%time.Second != 0 {
+			seconds++
+		}
+		input["ttlSeconds"] = seconds
+	}
+	var output MessageReceipt
+	err := c.request(ctx, http.MethodPost, "/api/v1/messages/"+url.PathEscape(topic), input, &output, nil)
+	return output, err
+}
+
+func (c *Client) GetRequest(ctx context.Context, requestID string) (Request, error) {
+	var output Request
+	err := c.request(ctx, http.MethodGet, "/api/v1/requests/"+url.PathEscape(requestID), nil, &output, nil)
+	return output, err
+}
+
+// StartRequest uses the default HTTP client and no authorization token.
+func StartRequest(ctx context.Context, baseURL, workflowID, businessKey string, input any) (Request, error) {
+	return NewClient(Config{BaseURL: baseURL}).StartRequest(ctx, workflowID, businessKey, input)
+}
+
+func SendMessage(ctx context.Context, baseURL, topic, requestID, businessKey string, payload any) (Request, error) {
+	return NewClient(Config{BaseURL: baseURL}).SendMessage(ctx, topic, requestID, businessKey, payload)
+}
+
 type Handler func(context.Context, Job) (map[string]any, error)
+
+type jobContextKey struct{}
+
+// JobFromContext returns the leased job currently being processed by a worker.
+// Handlers can use its idempotency key when calling downstream services.
+func JobFromContext(ctx context.Context) (Job, bool) {
+	job, ok := ctx.Value(jobContextKey{}).(Job)
+	return job, ok
+}
 
 type BusinessError struct {
 	Code    string
@@ -141,43 +281,97 @@ func (w *Worker) Run(ctx context.Context) error {
 	if w.baseURL == "" || strings.TrimSpace(w.config.WorkerID) == "" {
 		return errors.New("orqclient: BaseURL and WorkerID are required")
 	}
-	type result struct{ err error }
-	sem := make(chan struct{}, w.config.Concurrency)
-	done := make(chan result, w.config.Concurrency)
-	var wg sync.WaitGroup
-	defer wg.Wait()
+	type workerResult struct{ err error }
+	type activationResult struct {
+		jobs []Job
+		err  error
+	}
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	parentDone := ctx.Done()
+
+	done := make(chan workerResult, w.config.Concurrency)
+	var activateResult <-chan activationResult
+	var cancelActivation context.CancelFunc
+	outstanding := 0
+	stopping := false
+	var runErr error
+	stop := func(err error) {
+		if stopping {
+			return
+		}
+		stopping = true
+		parentDone = nil
+		runErr = err
+		cancelRun()
+		if cancelActivation != nil {
+			cancelActivation()
+		}
+	}
+	startActivation := func(topics []string, maxJobs int) {
+		activateCtx, cancel := context.WithCancel(runCtx)
+		cancelActivation = cancel
+		result := make(chan activationResult, 1)
+		activateResult = result
+		go func() {
+			jobs, err := w.activate(activateCtx, topics, maxJobs)
+			result <- activationResult{jobs: jobs, err: err}
+		}()
+	}
+
 	for {
-		available := cap(sem) - len(sem)
-		if available == 0 {
-			select {
-			case <-ctx.Done():
-				return nil
-			case r := <-done:
-				if r.err != nil {
-					return r.err
+		if ctx.Err() != nil && !stopping {
+			stop(nil)
+		}
+		if !stopping && activateResult == nil && outstanding < w.config.Concurrency {
+			topics := w.topics()
+			if len(topics) == 0 {
+				stop(errors.New("orqclient: no topic handlers registered"))
+			} else {
+				startActivation(topics, w.config.Concurrency-outstanding)
+			}
+		}
+		if stopping && outstanding == 0 && activateResult == nil {
+			return runErr
+		}
+
+		select {
+		case <-parentDone:
+			stop(nil)
+		case activated := <-activateResult:
+			activateResult = nil
+			cancelActivation()
+			cancelActivation = nil
+			if activated.err != nil {
+				if !stopping && ctx.Err() == nil {
+					stop(activated.err)
 				}
+				continue
 			}
-			continue
-		}
-		topics := w.topics()
-		if len(topics) == 0 {
-			return errors.New("orqclient: no topic handlers registered")
-		}
-		jobs, err := w.activate(ctx, topics, available)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
+			if stopping || ctx.Err() != nil {
+				for _, job := range activated.jobs {
+					finalCtx, finalCancel := finalJobContext()
+					_ = w.release(finalCtx, job)
+					finalCancel()
+				}
+				continue
 			}
-			return err
-		}
-		for _, job := range jobs {
-			sem <- struct{}{}
-			wg.Add(1)
-			go func(job Job) {
-				defer wg.Done()
-				defer func() { <-sem }()
-				done <- result{err: w.process(ctx, job)}
-			}(job)
+			available := w.config.Concurrency - outstanding
+			for i, job := range activated.jobs {
+				if i >= available {
+					finalCtx, finalCancel := finalJobContext()
+					_ = w.release(finalCtx, job)
+					finalCancel()
+					continue
+				}
+				outstanding++
+				go func(job Job) { done <- workerResult{err: w.process(runCtx, job)} }(job)
+			}
+		case finished := <-done:
+			outstanding--
+			if finished.err != nil && !stopping {
+				stop(finished.err)
+			}
 		}
 	}
 }
@@ -214,13 +408,18 @@ func (w *Worker) activate(ctx context.Context, topics []string, maxJobs int) ([]
 }
 
 func (w *Worker) process(parent context.Context, job Job) error {
+	started := time.Now()
+	w.observe(LifecycleEvent{Type: "job_started", Topic: job.Topic, IdempotencyKey: job.IdempotencyKey, Attempt: job.Attempt})
 	handler := w.handler(job.Topic)
 	if handler == nil {
 		ctx, cancel := finalJobContext()
 		defer cancel()
-		return w.release(ctx, job)
+		err := w.release(ctx, job)
+		w.observe(w.event("job_released", job, started, err))
+		return err
 	}
 	ctx, cancel := context.WithCancel(parent)
+	ctx = context.WithValue(ctx, jobContextKey{}, job)
 	renewDone := make(chan error, 1)
 	go w.renew(ctx, job, cancel, renewDone)
 	output, handlerErr := handler(ctx, job)
@@ -229,14 +428,37 @@ func (w *Worker) process(parent context.Context, job Job) error {
 	if parent.Err() != nil || errors.Is(handlerErr, context.Canceled) || renewErr != nil {
 		finalCtx, finalCancel := finalJobContext()
 		defer finalCancel()
-		return w.release(finalCtx, job)
+		err := w.release(finalCtx, job)
+		w.observe(w.event("job_released", job, started, err))
+		return err
 	}
 	finalCtx, finalCancel := finalJobContext()
 	defer finalCancel()
 	if handlerErr != nil {
-		return w.fail(finalCtx, job, handlerErr)
+		err := w.fail(finalCtx, job, handlerErr)
+		w.observe(w.event("job_failed", job, started, err))
+		return err
 	}
-	return w.complete(finalCtx, job, output)
+	err := w.complete(finalCtx, job, output)
+	w.observe(w.event("job_completed", job, started, err))
+	return err
+}
+
+func (w *Worker) event(kind string, job Job, started time.Time, err error) LifecycleEvent {
+	e := LifecycleEvent{Type: kind, WorkerID: w.config.WorkerID, Topic: job.Topic, IdempotencyKey: job.IdempotencyKey, Attempt: job.Attempt, Duration: time.Since(started)}
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) {
+		e.HTTPStatus = httpErr.StatusCode
+		e.ErrorCode = httpErr.Code
+	}
+	return e
+}
+
+func (w *Worker) observe(event LifecycleEvent) {
+	if w.config.Observer != nil {
+		event.WorkerID = w.config.WorkerID
+		w.config.Observer(event)
+	}
 }
 
 func finalJobContext() (context.Context, context.CancelFunc) {
@@ -244,31 +466,78 @@ func finalJobContext() (context.Context, context.CancelFunc) {
 }
 
 func (w *Worker) renew(ctx context.Context, job Job, cancel context.CancelFunc, result chan<- error) {
-	duration := w.config.LeaseDuration
-	if job.LeaseExpiresAt != nil {
-		if remaining := time.Until(*job.LeaseExpiresAt); remaining > 0 {
-			duration = remaining
-		}
+	leaseExpiresAt := job.LeaseExpiresAt
+	if leaseExpiresAt == nil {
+		expires := time.Now().Add(w.config.LeaseDuration)
+		leaseExpiresAt = &expires
 	}
-	interval := duration / 3
-	if interval <= 0 {
-		interval = time.Second
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	timer := time.NewTimer(renewalInterval(time.Until(*leaseExpiresAt)))
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			result <- nil
 			return
-		case <-ticker.C:
-			if err := w.extend(context.Background(), job, w.config.LeaseDuration); err != nil {
+		case <-timer.C:
+			renewalStarted := time.Now()
+			requestTimeout := renewalRequestTimeout(w.config.RequestTimeout, time.Until(*leaseExpiresAt))
+			if requestTimeout <= 0 {
+				err := errors.New("orqclient: lease expired before renewal could start")
 				cancel()
+				w.observe(w.event("lease_renewal_failed", job, renewalStarted, err))
 				result <- err
 				return
 			}
+			renewCtx, renewCancel := context.WithTimeout(ctx, requestTimeout)
+			newExpiry, err := w.extendLease(renewCtx, job, w.config.LeaseDuration)
+			renewCancel()
+			if err != nil {
+				cancel()
+				w.observe(w.event("lease_renewal_failed", job, time.Now(), err))
+				result <- err
+				return
+			}
+			if newExpiry == nil {
+				// The request start is a conservative baseline: network and server
+				// time spent renewing already consume the new lease budget.
+				expires := renewalStarted.Add(w.config.LeaseDuration)
+				newExpiry = &expires
+			}
+			if !newExpiry.After(time.Now()) {
+				err := errors.New("orqclient: renewed lease is already expired")
+				cancel()
+				w.observe(w.event("lease_renewal_failed", job, renewalStarted, err))
+				result <- err
+				return
+			}
+			leaseExpiresAt = newExpiry
+			w.observe(w.event("lease_renewed", job, time.Now(), nil))
+			timer.Reset(renewalInterval(time.Until(*leaseExpiresAt)))
 		}
 	}
+}
+
+func renewalInterval(remaining time.Duration) time.Duration {
+	interval := remaining / 3
+	if interval <= 0 {
+		return time.Millisecond
+	}
+	return interval
+}
+
+func renewalRequestTimeout(requestTimeout, remaining time.Duration) time.Duration {
+	if remaining <= 0 {
+		return 0
+	}
+	margin := remaining / 10
+	if margin <= 0 {
+		margin = time.Nanosecond
+	}
+	leaseBudget := remaining - margin
+	if requestTimeout <= 0 || requestTimeout > leaseBudget {
+		return leaseBudget
+	}
+	return requestTimeout
 }
 
 func (w *Worker) complete(ctx context.Context, job Job, output map[string]any) error {
@@ -279,16 +548,32 @@ func (w *Worker) complete(ctx context.Context, job Job, output map[string]any) e
 }
 
 func (w *Worker) fail(ctx context.Context, job Job, err error) error {
+	var pointerBusinessErr *BusinessError
+	if errors.As(err, &pointerBusinessErr) && pointerBusinessErr == nil {
+		err = errors.New("job failed")
+	}
 	payload := map[string]any{"leaseToken": job.LeaseToken, "error": err.Error()}
-	var businessErr BusinessError
-	if errors.As(err, &businessErr) {
+	var businessErr *BusinessError
+	if errors.As(err, &businessErr) && businessErr != nil {
 		payload["errorCode"] = businessErr.Code
+	} else {
+		var value BusinessError
+		if errors.As(err, &value) {
+			payload["errorCode"] = value.Code
+		}
 	}
 	return w.request(ctx, http.MethodPost, "/api/v1/jobs/"+job.IdempotencyKey+"/fail", payload, nil)
 }
 
 func (w *Worker) extend(ctx context.Context, job Job, duration time.Duration) error {
-	return w.request(ctx, http.MethodPost, "/api/v1/jobs/"+job.IdempotencyKey+"/extend", map[string]any{"leaseToken": job.LeaseToken, "leaseDurationMs": duration.Milliseconds()}, nil)
+	_, err := w.extendLease(ctx, job, duration)
+	return err
+}
+
+func (w *Worker) extendLease(ctx context.Context, job Job, duration time.Duration) (*time.Time, error) {
+	var result Job
+	err := w.request(ctx, http.MethodPost, "/api/v1/jobs/"+job.IdempotencyKey+"/extend", map[string]any{"leaseToken": job.LeaseToken, "leaseDurationMs": duration.Milliseconds()}, &result)
+	return result.LeaseExpiresAt, err
 }
 
 func (w *Worker) release(ctx context.Context, job Job) error {
@@ -300,11 +585,18 @@ func (w *Worker) request(ctx context.Context, method, path string, input, output
 }
 
 func (w *Worker) requestWithHeaders(ctx context.Context, method, path string, input, output any, headers map[string]string) error {
+	return (&Client{baseURL: w.baseURL, token: w.config.Token, http: w.client}).request(ctx, method, path, input, output, headers)
+}
+
+func (c *Client) request(ctx context.Context, method, path string, input, output any, headers map[string]string) error {
+	if c.baseURL == "" {
+		return errors.New("orqclient: BaseURL is required")
+	}
 	raw, err := json.Marshal(input)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, method, w.baseURL+path, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
@@ -314,17 +606,27 @@ func (w *Worker) requestWithHeaders(ctx context.Context, method, path string, in
 			req.Header.Set(name, value)
 		}
 	}
-	if w.config.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+w.config.Token)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	response, err := w.client.Do(req)
+	response, err := c.http.Do(req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
-		return fmt.Errorf("orqclient: %s: %s", response.Status, strings.TrimSpace(string(body)))
+		var apiError struct {
+			Error struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		message := strings.TrimSpace(string(body))
+		if json.Unmarshal(body, &apiError) == nil && (apiError.Error.Code != "" || apiError.Error.Message != "") {
+			return &HTTPError{StatusCode: response.StatusCode, Code: apiError.Error.Code, Message: apiError.Error.Message}
+		}
+		return &HTTPError{StatusCode: response.StatusCode, Message: message}
 	}
 	if output == nil {
 		return nil

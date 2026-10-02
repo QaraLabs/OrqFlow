@@ -4,6 +4,7 @@ package worker
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/QaraLabs/OrqFlow/packages/go/orqclient"
 )
@@ -30,6 +31,35 @@ func RegisterPrepareReportWorker(worker *orqclient.Worker, handler PrepareReport
 	worker.Handle("prepare-report", orqclient.Adapt(handler.Run))
 }
 
+type WorkerHandlers struct {
+	PrepareReport PrepareReportCube
+}
+
+func (handlers WorkerHandlers) Register(worker *orqclient.Worker) error {
+	if worker == nil {
+		return fmt.Errorf("worker is required")
+	}
+	if handlers.PrepareReport == nil {
+		return fmt.Errorf("PrepareReport handler is required")
+	}
+	RegisterPrepareReportWorker(worker, handlers.PrepareReport)
+	return nil
+}
+
+type ReportFlowClient struct{ api *orqclient.Client }
+
+func NewReportFlowClient(config orqclient.Config) *ReportFlowClient {
+	return &ReportFlowClient{api: orqclient.NewClient(config)}
+}
+
+func (c *ReportFlowClient) Start(ctx context.Context, businessKey string, input StartReport) (orqclient.Request, error) {
+	return c.api.StartRequest(ctx, "ReportFlow", businessKey, input)
+}
+
 func StartReportFlow(ctx context.Context, baseURL, businessKey string, input StartReport) (orqclient.Request, error) {
 	return orqclient.StartRequest(ctx, baseURL, "ReportFlow", businessKey, input)
+}
+
+func (c *ReportFlowClient) GetRequest(ctx context.Context, requestID string) (orqclient.Request, error) {
+	return c.api.GetRequest(ctx, requestID)
 }

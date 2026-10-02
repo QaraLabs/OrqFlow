@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countRequestEvents = `-- name: CountRequestEvents :one
+SELECT COUNT(*)::bigint FROM request_events WHERE request_id = $1
+`
+
+func (q *Queries) CountRequestEvents(ctx context.Context, requestID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countRequestEvents, requestID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createRequestEvent = `-- name: CreateRequestEvent :exec
 INSERT INTO request_events (
   event_id,
@@ -123,6 +134,49 @@ LIMIT $1
 
 func (q *Queries) ListRecentEvents(ctx context.Context, limitRows int32) ([]RequestEvent, error) {
 	rows, err := q.db.Query(ctx, listRecentEvents, limitRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestEvent{}
+	for rows.Next() {
+		var i RequestEvent
+		if err := rows.Scan(
+			&i.EventID,
+			&i.RequestID,
+			&i.ExecutionID,
+			&i.Type,
+			&i.Message,
+			&i.Payload,
+			&i.CorrelationID,
+			&i.OccurredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRequestEventsPage = `-- name: ListRequestEventsPage :many
+SELECT event_id, request_id, execution_id, type, message, payload, correlation_id, occurred_at
+FROM request_events
+WHERE request_id = $1
+ORDER BY occurred_at DESC, event_id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListRequestEventsPageParams struct {
+	RequestID  string `json:"request_id"`
+	OffsetRows int32  `json:"offset_rows"`
+	LimitRows  int32  `json:"limit_rows"`
+}
+
+func (q *Queries) ListRequestEventsPage(ctx context.Context, arg ListRequestEventsPageParams) ([]RequestEvent, error) {
+	rows, err := q.db.Query(ctx, listRequestEventsPage, arg.RequestID, arg.OffsetRows, arg.LimitRows)
 	if err != nil {
 		return nil, err
 	}

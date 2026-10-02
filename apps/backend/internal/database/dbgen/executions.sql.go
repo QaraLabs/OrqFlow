@@ -45,6 +45,7 @@ RETURNING job.idempotency_key,
           job.status,
           job.response,
           job.error,
+          job.error_code,
           job.worker_id,
           job.lease_token,
           job.lease_expires_at,
@@ -95,6 +96,7 @@ func (q *Queries) ActivateServiceJobs(ctx context.Context, arg ActivateServiceJo
 			&i.Status,
 			&i.Response,
 			&i.Error,
+			&i.ErrorCode,
 			&i.WorkerID,
 			&i.LeaseToken,
 			&i.LeaseExpiresAt,
@@ -298,6 +300,7 @@ UPDATE service_call_results
 SET status = $1,
     response = $2::jsonb,
     error = $3,
+    error_code = NULL,
     updated_at = $4
 WHERE idempotency_key = $5
 `
@@ -327,11 +330,12 @@ WITH completed AS (
   SET status = $1,
       response = $2::jsonb,
       error = NULL,
+      error_code = NULL,
       updated_at = $3
   WHERE job.idempotency_key = $4
     AND job.status = $5
     AND job.lease_token = $6
-  RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+  RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, error_code, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
 ), wake AS (
   UPDATE workflow_executions AS execution
   SET status = $7,
@@ -344,7 +348,7 @@ WITH completed AS (
     AND execution.status = $8
   RETURNING execution.execution_id
 )
-SELECT completed.idempotency_key, completed.request_id, completed.execution_id, completed.block_id, completed.topic, completed.input, completed.status, completed.response, completed.error, completed.worker_id, completed.lease_token, completed.lease_expires_at, completed.attempt, completed.available_at, completed.created_at, completed.updated_at
+SELECT completed.idempotency_key, completed.request_id, completed.execution_id, completed.block_id, completed.topic, completed.input, completed.status, completed.response, completed.error, completed.error_code, completed.worker_id, completed.lease_token, completed.lease_expires_at, completed.attempt, completed.available_at, completed.created_at, completed.updated_at
 FROM completed
 WHERE EXISTS (SELECT 1 FROM wake)
 `
@@ -370,6 +374,7 @@ type CompleteServiceJobRow struct {
 	Status         string             `json:"status"`
 	Response       []byte             `json:"response"`
 	Error          pgtype.Text        `json:"error"`
+	ErrorCode      pgtype.Text        `json:"error_code"`
 	WorkerID       pgtype.Text        `json:"worker_id"`
 	LeaseToken     pgtype.Text        `json:"lease_token"`
 	LeaseExpiresAt pgtype.Timestamptz `json:"lease_expires_at"`
@@ -401,6 +406,7 @@ func (q *Queries) CompleteServiceJob(ctx context.Context, arg CompleteServiceJob
 		&i.Status,
 		&i.Response,
 		&i.Error,
+		&i.ErrorCode,
 		&i.WorkerID,
 		&i.LeaseToken,
 		&i.LeaseExpiresAt,
@@ -419,7 +425,7 @@ SET lease_expires_at = $1,
 WHERE idempotency_key = $3
   AND status = $4
   AND lease_token = $5
-RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, error_code, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
 `
 
 type ExtendServiceJobParams struct {
@@ -449,6 +455,7 @@ func (q *Queries) ExtendServiceJob(ctx context.Context, arg ExtendServiceJobPara
 		&i.Status,
 		&i.Response,
 		&i.Error,
+		&i.ErrorCode,
 		&i.WorkerID,
 		&i.LeaseToken,
 		&i.LeaseExpiresAt,
@@ -466,24 +473,25 @@ WITH failed AS (
   SET status = $1,
       response = '{}'::jsonb,
       error = $2,
-      updated_at = $3
-  WHERE job.idempotency_key = $4
-    AND job.status = $5
-    AND job.lease_token = $6
-  RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+      error_code = $3,
+      updated_at = $4
+  WHERE job.idempotency_key = $5
+    AND job.status = $6
+    AND job.lease_token = $7
+  RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, error_code, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
 ), wake AS (
   UPDATE workflow_executions AS execution
-  SET status = $7,
-      run_at = $3,
+  SET status = $8,
+      run_at = $4,
       lease_owner = NULL,
       lease_expires_at = NULL,
-      updated_at = $3
+      updated_at = $4
   FROM failed
   WHERE execution.execution_id = failed.execution_id
-    AND execution.status = $8
+    AND execution.status = $9
   RETURNING execution.execution_id
 )
-SELECT failed.idempotency_key, failed.request_id, failed.execution_id, failed.block_id, failed.topic, failed.input, failed.status, failed.response, failed.error, failed.worker_id, failed.lease_token, failed.lease_expires_at, failed.attempt, failed.available_at, failed.created_at, failed.updated_at
+SELECT failed.idempotency_key, failed.request_id, failed.execution_id, failed.block_id, failed.topic, failed.input, failed.status, failed.response, failed.error, failed.error_code, failed.worker_id, failed.lease_token, failed.lease_expires_at, failed.attempt, failed.available_at, failed.created_at, failed.updated_at
 FROM failed
 WHERE EXISTS (SELECT 1 FROM wake)
 `
@@ -491,6 +499,7 @@ WHERE EXISTS (SELECT 1 FROM wake)
 type FailServiceJobParams struct {
 	FailedStatus   string             `json:"failed_status"`
 	Error          pgtype.Text        `json:"error"`
+	ErrorCode      pgtype.Text        `json:"error_code"`
 	Now            pgtype.Timestamptz `json:"now"`
 	IdempotencyKey string             `json:"idempotency_key"`
 	LeasedStatus   string             `json:"leased_status"`
@@ -509,6 +518,7 @@ type FailServiceJobRow struct {
 	Status         string             `json:"status"`
 	Response       []byte             `json:"response"`
 	Error          pgtype.Text        `json:"error"`
+	ErrorCode      pgtype.Text        `json:"error_code"`
 	WorkerID       pgtype.Text        `json:"worker_id"`
 	LeaseToken     pgtype.Text        `json:"lease_token"`
 	LeaseExpiresAt pgtype.Timestamptz `json:"lease_expires_at"`
@@ -522,6 +532,7 @@ func (q *Queries) FailServiceJob(ctx context.Context, arg FailServiceJobParams) 
 	row := q.db.QueryRow(ctx, failServiceJob,
 		arg.FailedStatus,
 		arg.Error,
+		arg.ErrorCode,
 		arg.Now,
 		arg.IdempotencyKey,
 		arg.LeasedStatus,
@@ -540,6 +551,7 @@ func (q *Queries) FailServiceJob(ctx context.Context, arg FailServiceJobParams) 
 		&i.Status,
 		&i.Response,
 		&i.Error,
+		&i.ErrorCode,
 		&i.WorkerID,
 		&i.LeaseToken,
 		&i.LeaseExpiresAt,
@@ -622,7 +634,7 @@ func (q *Queries) FindWaitingExecutions(ctx context.Context, arg FindWaitingExec
 }
 
 const getServiceJob = `-- name: GetServiceJob :one
-SELECT idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+SELECT idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, error_code, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
 FROM service_call_results
 WHERE idempotency_key = $1
 `
@@ -640,6 +652,7 @@ func (q *Queries) GetServiceJob(ctx context.Context, idempotencyKey string) (Ser
 		&i.Status,
 		&i.Response,
 		&i.Error,
+		&i.ErrorCode,
 		&i.WorkerID,
 		&i.LeaseToken,
 		&i.LeaseExpiresAt,
@@ -652,7 +665,7 @@ func (q *Queries) GetServiceJob(ctx context.Context, idempotencyKey string) (Ser
 }
 
 const listServiceJobs = `-- name: ListServiceJobs :many
-SELECT idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+SELECT idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, error_code, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
 FROM service_call_results
 ORDER BY updated_at DESC
 LIMIT $1
@@ -677,6 +690,7 @@ func (q *Queries) ListServiceJobs(ctx context.Context, limitRows int32) ([]Servi
 			&i.Status,
 			&i.Response,
 			&i.Error,
+			&i.ErrorCode,
 			&i.WorkerID,
 			&i.LeaseToken,
 			&i.LeaseExpiresAt,
@@ -786,7 +800,7 @@ SET status = $1,
 WHERE idempotency_key = $3
   AND status = $4
   AND lease_token = $5
-RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
+RETURNING idempotency_key, request_id, execution_id, block_id, topic, input, status, response, error, error_code, worker_id, lease_token, lease_expires_at, attempt, available_at, created_at, updated_at
 `
 
 type ReleaseServiceJobParams struct {
@@ -816,6 +830,7 @@ func (q *Queries) ReleaseServiceJob(ctx context.Context, arg ReleaseServiceJobPa
 		&i.Status,
 		&i.Response,
 		&i.Error,
+		&i.ErrorCode,
 		&i.WorkerID,
 		&i.LeaseToken,
 		&i.LeaseExpiresAt,
@@ -832,6 +847,7 @@ UPDATE service_call_results
 SET status = $1,
     response = '{}'::jsonb,
     error = NULL,
+    error_code = NULL,
     worker_id = NULL,
     lease_token = NULL,
     lease_expires_at = NULL,
@@ -858,6 +874,7 @@ SET status = $1,
     worker_id = NULL,
     lease_token = NULL,
     lease_expires_at = NULL,
+    error_code = NULL,
     available_at = $2,
     updated_at = $3
 WHERE idempotency_key = $4
@@ -894,6 +911,8 @@ INSERT INTO service_call_results (
   status,
   response,
   error,
+  error_code,
+  available_at,
   created_at,
   updated_at
 ) VALUES (
@@ -907,7 +926,9 @@ INSERT INTO service_call_results (
   $8::jsonb,
   $9,
   $10,
-  $11
+  $11,
+  $12,
+  $13
 )
 ON CONFLICT (idempotency_key) DO UPDATE
 SET idempotency_key = service_call_results.idempotency_key
@@ -920,6 +941,8 @@ RETURNING idempotency_key,
           status,
           response,
           error,
+          error_code,
+          available_at,
           created_at,
           updated_at,
           (xmax = 0) AS inserted
@@ -935,6 +958,8 @@ type UpsertServiceCallResultParams struct {
 	Status         string             `json:"status"`
 	Response       []byte             `json:"response"`
 	Error          pgtype.Text        `json:"error"`
+	ErrorCode      pgtype.Text        `json:"error_code"`
+	AvailableAt    pgtype.Timestamptz `json:"available_at"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
@@ -949,6 +974,8 @@ type UpsertServiceCallResultRow struct {
 	Status         string             `json:"status"`
 	Response       []byte             `json:"response"`
 	Error          pgtype.Text        `json:"error"`
+	ErrorCode      pgtype.Text        `json:"error_code"`
+	AvailableAt    pgtype.Timestamptz `json:"available_at"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	Inserted       bool               `json:"inserted"`
@@ -965,6 +992,8 @@ func (q *Queries) UpsertServiceCallResult(ctx context.Context, arg UpsertService
 		arg.Status,
 		arg.Response,
 		arg.Error,
+		arg.ErrorCode,
+		arg.AvailableAt,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -979,6 +1008,8 @@ func (q *Queries) UpsertServiceCallResult(ctx context.Context, arg UpsertService
 		&i.Status,
 		&i.Response,
 		&i.Error,
+		&i.ErrorCode,
+		&i.AvailableAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Inserted,

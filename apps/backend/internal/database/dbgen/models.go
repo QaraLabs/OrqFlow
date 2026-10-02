@@ -14,6 +14,20 @@ type ActiveWorkflow struct {
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
+type MessageInbox struct {
+	WorkflowID          string             `json:"workflow_id"`
+	MessageID           string             `json:"message_id"`
+	RequestID           string             `json:"request_id"`
+	BusinessKey         string             `json:"business_key"`
+	Topic               string             `json:"topic"`
+	Payload             []byte             `json:"payload"`
+	ReceivedAt          pgtype.Timestamptz `json:"received_at"`
+	ExpiresAt           pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt          pgtype.Timestamptz `json:"consumed_at"`
+	ConsumedRequestID   string             `json:"consumed_request_id"`
+	ConsumedExecutionID string             `json:"consumed_execution_id"`
+}
+
 type Request struct {
 	RequestID               string           `json:"request_id"`
 	BusinessKey             string           `json:"business_key"`
@@ -55,6 +69,7 @@ type ServiceCallResult struct {
 	Status         string             `json:"status"`
 	Response       []byte             `json:"response"`
 	Error          pgtype.Text        `json:"error"`
+	ErrorCode      pgtype.Text        `json:"error_code"`
 	WorkerID       pgtype.Text        `json:"worker_id"`
 	LeaseToken     pgtype.Text        `json:"lease_token"`
 	LeaseExpiresAt pgtype.Timestamptz `json:"lease_expires_at"`

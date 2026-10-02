@@ -10,7 +10,10 @@ import (
 	"github.com/QaraLabs/OrqFlow/packages/go/orqcontract"
 )
 
-type Options struct{ OutDir string }
+type Options struct {
+	OutDir  string
+	Package string
+}
 
 func GenerateGo(doc *orqcontract.Document, options Options) error {
 	if err := orqcontract.Validate(doc); err != nil {

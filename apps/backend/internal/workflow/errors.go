@@ -13,6 +13,8 @@ var (
 	ErrInvalidOperator     = errors.New("invalid operator action")
 	ErrInvalidReceiveState = errors.New("request is not waiting for this receive topic")
 	ErrInvalidTaskState    = errors.New("request is not waiting for this task")
+	ErrInvalidMessage      = errors.New("invalid correlated message")
+	ErrInvalidMigration    = errors.New("request cannot be migrated safely")
 )
 
 type ValidationIssue struct {

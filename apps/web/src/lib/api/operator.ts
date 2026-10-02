@@ -84,6 +84,16 @@ type WorkflowBlockResponse = {
   title: string;
   kind: string;
   description?: string;
+  parentId?: string;
+  childStart?: string;
+  sourceKind?: string;
+  position?: { x: number; y: number; width: number; height: number };
+  inputMappings?: Array<{ name: string; expression?: string; value?: unknown }>;
+  outputMappings?: Array<{
+    name: string;
+    expression?: string;
+    value?: unknown;
+  }>;
   deprecated?: string;
   outgoing?: WorkflowEdgeResponse[];
   topic?: string;
@@ -119,6 +129,8 @@ type WorkflowEdgeResponse = {
 };
 
 type WorkflowDocResponse = {
+  schemaVersion?: string;
+  semantics?: string;
   name: string;
   description?: string;
   entry?: {
@@ -250,20 +262,30 @@ async function postOperatorAction(input: {
   return response.data;
 }
 
+async function postWorkflowRequest(input: {
+  workflowId: string;
+  payload: Record<string, unknown>;
+  businessKey?: string;
+}) {
+  const response = await api.post(
+    `/api/v1/workflows/${encodeURIComponent(input.workflowId)}/requests`,
+    input.payload,
+    input.businessKey
+      ? { headers: { "X-OrqFlow-Business-Key": input.businessKey } }
+      : undefined,
+  );
+  return response.data;
+}
+
 async function postRequestMessage(input: {
   requestId: string;
   executionId: string;
   topic: string;
+  payload: Record<string, unknown>;
 }) {
   const response = await api.post(
-    `/api/v1/requests/${input.requestId}/executions/${input.executionId}/messages/${input.topic}`,
-    {
-      payload: {
-        approved_by: "operator",
-        comment: "Approved from OrqFlow Operator",
-        received_at: new Date().toISOString(),
-      },
-    },
+    `/api/v1/requests/${encodeURIComponent(input.requestId)}/executions/${encodeURIComponent(input.executionId)}/messages/${encodeURIComponent(input.topic)}`,
+    { payload: input.payload },
   );
   return response.data;
 }
@@ -375,6 +397,28 @@ export function useOperatorActionMutation(
     mutationFn: postOperatorAction,
     onSuccess: (data, variables, onMutateResult, context) => {
       invalidateOperatorQueries(queryClient, detailRequestId);
+      options?.onSuccess?.(data, variables, onMutateResult, context);
+    },
+  });
+}
+
+export function useStartWorkflowRequestMutation(
+  options?: UseMutationOptions<
+    unknown,
+    Error,
+    {
+      workflowId: string;
+      payload: Record<string, unknown>;
+      businessKey?: string;
+    }
+  >,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...options,
+    mutationFn: postWorkflowRequest,
+    onSuccess: (data, variables, onMutateResult, context) => {
+      invalidateOperatorQueries(queryClient);
       options?.onSuccess?.(data, variables, onMutateResult, context);
     },
   });

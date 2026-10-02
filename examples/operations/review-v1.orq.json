@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "orqflow/v1",
+  "semantics": "bpmn",
+  "name": "OperationsReview",
+  "entry": {},
+  "blocks": [
+    {
+      "id": "start",
+      "title": "Review begins",
+      "kind": "start",
+      "input": {},
+      "outgoing": [{ "id": "a", "from": "start", "to": "review" }]
+    },
+    {
+      "id": "review",
+      "title": "Review application",
+      "kind": "task",
+      "sourceKind": "userTask",
+      "task": "review.application",
+      "mode": "manual",
+      "input": {},
+      "humanTask": {
+        "candidateGroups": "reviewers",
+        "formKey": "application-review"
+      },
+      "outgoing": [
+        { "id": "b", "from": "review", "to": "confirmation" }
+      ]
+    },
+    {
+      "id": "confirmation",
+      "title": "Wait for confirmation",
+      "kind": "receive",
+      "topic": "confirmed",
+      "input": {},
+      "outgoing": [{ "id": "c", "from": "confirmation", "to": "end" }]
+    },
+    {
+      "id": "end",
+      "title": "Review complete",
+      "kind": "end",
+      "endStatus": "token",
+      "input": {}
+    }
+  ]
+}

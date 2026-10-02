@@ -31,10 +31,7 @@ func (step advanceStep) routeServiceFailure(idx int, execution ExecutionState, b
 		return
 	}
 	if retryAt, ok := nextRetryAt(block, step.request.ActiveExecutions[idx].Attempts, step.now); ok {
-		if err := step.service.repo.RetryServiceJob(step.ctx, serviceCallID(step.request.RequestID, execution.ExecutionID, block.ID), retryAt, step.now); err != nil {
-			step.markIncident(idx, execution, block, err.Error(), "service job retry persistence failed", workflow.NewEventPayload(workflow.PayloadBlockID(block.ID)))
-			return
-		}
+		*step.jobWrites = append(*step.jobWrites, ServiceJobWrite{Kind: ServiceJobRetry, Result: ServiceCallResult{IdempotencyKey: serviceCallID(step.request.RequestID, execution.ExecutionID, block.ID, execution.ActivationSequence)}, AvailableAt: retryAt, Now: step.now})
 		current.Status = BlockRuntimeStatusWaiting
 		current.LastError = execErr.Error()
 		current.WakeUpAt = &retryAt

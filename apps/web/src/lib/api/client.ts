@@ -13,6 +13,7 @@ type ErrorEnvelope = {
 type RequestOptions = {
   signal?: AbortSignal;
   params?: Record<string, string | number | boolean | undefined>;
+  headers?: Record<string, string>;
 };
 
 function requestURL(path: string, params?: RequestOptions["params"]) {
@@ -36,6 +37,7 @@ async function request<T>(
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options?.headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+  targetNamespace="https://orqflow.dev/examples">
+  <bpmn:message id="DispatchApproval" name="dispatch-approved" />
+  <bpmn:error id="PaymentDeclined" errorCode="PAYMENT_DECLINED" />
+  <bpmn:process id="OrderFulfillment" name="Order fulfillment" isExecutable="true">
+    <bpmn:startEvent id="start" name="Order received" />
+    <bpmn:serviceTask id="validate" name="Validate order" camunda:type="external" camunda:topic="validate-order" />
+    <bpmn:exclusiveGateway id="decision" name="Valid amount?" default="invalid" />
+    <bpmn:subProcess id="fulfillment" name="Fulfillment">
+      <bpmn:startEvent id="fulfillment-start" name="Begin fulfillment" />
+      <bpmn:parallelGateway id="split" name="Reserve and charge" />
+      <bpmn:serviceTask id="reserve" name="Reserve inventory" camunda:type="external" camunda:topic="reserve-stock" />
+      <bpmn:serviceTask id="charge" name="Charge payment" camunda:type="external" camunda:topic="charge-payment" />
+      <bpmn:parallelGateway id="join" name="Ready to dispatch" />
+      <bpmn:receiveTask id="approval" name="Dispatch approval" messageRef="DispatchApproval" />
+      <bpmn:serviceTask id="dispatch" name="Dispatch order" camunda:type="external" camunda:topic="dispatch-order" />
+      <bpmn:endEvent id="fulfillment-end" name="Fulfilled" />
+      <bpmn:sequenceFlow id="inside-start" sourceRef="fulfillment-start" targetRef="split" />
+      <bpmn:sequenceFlow id="reserve-branch" sourceRef="split" targetRef="reserve" />
+      <bpmn:sequenceFlow id="charge-branch" sourceRef="split" targetRef="charge" />
+      <bpmn:sequenceFlow id="inventory-ready" sourceRef="reserve" targetRef="join" />
+      <bpmn:sequenceFlow id="payment-ready" sourceRef="charge" targetRef="join" />
+      <bpmn:sequenceFlow id="approval-ready" sourceRef="join" targetRef="approval" />
+      <bpmn:sequenceFlow id="approved" sourceRef="approval" targetRef="dispatch" />
+      <bpmn:sequenceFlow id="dispatched" sourceRef="dispatch" targetRef="fulfillment-end" />
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="deadline" name="Deadline expired" attachedToRef="fulfillment">
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT5M</bpmn:timeDuration></bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="payment-error" name="Payment declined" attachedToRef="fulfillment">
+      <bpmn:errorEventDefinition errorRef="PaymentDeclined" />
+    </bpmn:boundaryEvent>
+    <bpmn:serviceTask id="reject" name="Notify cancellation" camunda:type="external" camunda:topic="notify-cancellation" />
+    <bpmn:endEvent id="cancelled" name="Cancelled" />
+    <bpmn:endEvent id="completed" name="Completed" />
+    <bpmn:sequenceFlow id="received" sourceRef="start" targetRef="validate" />
+    <bpmn:sequenceFlow id="validated" sourceRef="validate" targetRef="decision" />
+    <bpmn:sequenceFlow id="valid" sourceRef="decision" targetRef="fulfillment"><bpmn:conditionExpression>${amount &gt; 0}</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="invalid" sourceRef="decision" targetRef="reject" />
+    <bpmn:sequenceFlow id="fulfilled" sourceRef="fulfillment" targetRef="completed" />
+    <bpmn:sequenceFlow id="expired" sourceRef="deadline" targetRef="reject" />
+    <bpmn:sequenceFlow id="declined" sourceRef="payment-error" targetRef="reject" />
+    <bpmn:sequenceFlow id="notified" sourceRef="reject" targetRef="cancelled" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="diagram"><bpmndi:BPMNPlane id="plane" bpmnElement="OrderFulfillment">
+    <bpmndi:BPMNShape id="start-shape" bpmnElement="start"><dc:Bounds x="40" y="260" width="60" height="60"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="validate-shape" bpmnElement="validate"><dc:Bounds x="150" y="245" width="150" height="90"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="decision-shape" bpmnElement="decision"><dc:Bounds x="350" y="260" width="60" height="60"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="fulfillment-shape" bpmnElement="fulfillment" isExpanded="true"><dc:Bounds x="480" y="100" width="1230" height="350"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="fs-shape" bpmnElement="fulfillment-start"><dc:Bounds x="520" y="255" width="60" height="60"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="split-shape" bpmnElement="split"><dc:Bounds x="640" y="255" width="60" height="60"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="reserve-shape" bpmnElement="reserve"><dc:Bounds x="780" y="150" width="160" height="90"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="charge-shape" bpmnElement="charge"><dc:Bounds x="780" y="335" width="160" height="90"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="join-shape" bpmnElement="join"><dc:Bounds x="1020" y="255" width="60" height="60"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="approval-shape" bpmnElement="approval"><dc:Bounds x="1150" y="240" width="160" height="90"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="dispatch-shape" bpmnElement="dispatch"><dc:Bounds x="1380" y="240" width="160" height="90"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="fe-shape" bpmnElement="fulfillment-end"><dc:Bounds x="1610" y="255" width="60" height="60"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="deadline-shape" bpmnElement="deadline"><dc:Bounds x="550" y="425" width="50" height="50"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="error-shape" bpmnElement="payment-error"><dc:Bounds x="700" y="425" width="50" height="50"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="reject-shape" bpmnElement="reject"><dc:Bounds x="520" y="580" width="160" height="90"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="cancelled-shape" bpmnElement="cancelled"><dc:Bounds x="780" y="595" width="60" height="60"/></bpmndi:BPMNShape>
+    <bpmndi:BPMNShape id="completed-shape" bpmnElement="completed"><dc:Bounds x="1780" y="260" width="60" height="60"/></bpmndi:BPMNShape>
+  </bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
+</bpmn:definitions>

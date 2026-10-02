@@ -1,4 +1,4 @@
-package workflow
+package orqgraph
 
 func (d WorkflowDefinition) BlockMap() map[string]BlockSpec {
 	items := make(map[string]BlockSpec, len(d.Blocks))
@@ -10,7 +10,7 @@ func (d WorkflowDefinition) BlockMap() map[string]BlockSpec {
 
 func (d WorkflowDefinition) StartBlock() BlockSpec {
 	for _, block := range d.Blocks {
-		if block.Kind == BlockKindStart {
+		if block.Kind == BlockKindStart && block.ParentID == "" {
 			return block
 		}
 	}

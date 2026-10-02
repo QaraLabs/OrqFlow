@@ -151,6 +151,19 @@ func (s *Store) RequestStatusCounts(ctx context.Context) (workflow.RequestStatus
 	return workflow.RequestStatusCounts{Active: int(row.Active), Completed: int(row.Completed), Incident: int(row.Incident)}, nil
 }
 
+func (s *Store) TaskRequestIDs(ctx context.Context, workflowID string, offset, limit int) ([]string, int, error) {
+	if offset < 0 || limit <= 0 {
+		return nil, 0, fmt.Errorf("invalid task page")
+	}
+	waitingStatus := string(workflow.ExecutionStatusWaiting)
+	total, err := s.queries.CountTaskRequests(ctx, dbgen.CountTaskRequestsParams{WorkflowID: workflowID, WaitingStatus: waitingStatus})
+	if err != nil {
+		return nil, 0, err
+	}
+	ids, err := s.queries.ListTaskRequestIDs(ctx, dbgen.ListTaskRequestIDsParams{WorkflowID: workflowID, WaitingStatus: waitingStatus, OffsetRows: int32(offset), LimitRows: int32(limit)})
+	return ids, int(total), err
+}
+
 func (s *Store) RequestWorkflowCommitSummaries(ctx context.Context) ([]workflow.WorkflowCommitSummary, error) {
 	rows, err := s.queries.RequestWorkflowCommitSummaries(ctx, dbgen.RequestWorkflowCommitSummariesParams{
 		TerminalStatuses: requestTerminalStatuses(),
@@ -258,11 +271,18 @@ func (s *Store) CreateRequest(ctx context.Context, request workflow.Request, eve
 		if err := syncWorkflowExecutions(ctx, q, request); err != nil {
 			return err
 		}
+		if err := q.WakeExecutionsWithPendingInbox(ctx, dbgen.WakeExecutionsWithPendingInboxParams{ReadyStatus: string(workflow.WorkflowExecutionStatusReady), Now: pgtype.Timestamptz{Time: request.UpdatedAt, Valid: true}, WaitingStatus: string(workflow.WorkflowExecutionStatusWaiting), RequestID: request.RequestID}); err != nil {
+			return err
+		}
 		return appendEvents(ctx, q, events)
 	})
 }
 
 func (s *Store) UpdateRequest(ctx context.Context, request workflow.Request, events []workflow.RequestEvent, expectedRevision int64) error {
+	return s.CommitRequestTransition(ctx, request, events, expectedRevision, nil)
+}
+
+func (s *Store) CommitRequestTransition(ctx context.Context, request workflow.Request, events []workflow.RequestEvent, expectedRevision int64, jobWrites []appruntime.ServiceJobWrite) error {
 	return s.withTx(ctx, func(q *dbgen.Queries) error {
 		affected, err := q.UpdateRequest(ctx, dbgen.UpdateRequestParams{
 			RequestID:               request.RequestID,
@@ -289,11 +309,108 @@ func (s *Store) UpdateRequest(ctx context.Context, request workflow.Request, eve
 		if affected == 0 {
 			return workflow.ErrConflict
 		}
+		for _, write := range jobWrites {
+			switch write.Kind {
+			case appruntime.ServiceJobReserve:
+				if _, _, err := upsertServiceCall(ctx, q, write.Result); err != nil {
+					return err
+				}
+			case appruntime.ServiceJobRetry:
+				if err := q.RetryServiceJob(ctx, dbgen.RetryServiceJobParams{IdempotencyKey: write.Result.IdempotencyKey, AvailableAt: pgtype.Timestamptz{Time: write.AvailableAt, Valid: true}, Now: pgtype.Timestamptz{Time: write.Now, Valid: true}, AvailableStatus: string(workflow.ServiceCallStatusAvailable), FailedStatus: string(workflow.ServiceCallStatusFailed)}); err != nil {
+					return err
+				}
+			case appruntime.ServiceJobReset:
+				if err := q.ResetServiceJob(ctx, dbgen.ResetServiceJobParams{IdempotencyKey: write.Result.IdempotencyKey, Now: pgtype.Timestamptz{Time: write.Now, Valid: true}, AvailableStatus: string(workflow.ServiceCallStatusAvailable)}); err != nil {
+					return err
+				}
+			case appruntime.ServiceJobConsumeInbox:
+				affected, err := q.ConsumeInboxMessage(ctx, dbgen.ConsumeInboxMessageParams{MessageID: write.MessageID, Now: pgtype.Timestamptz{Time: write.Now, Valid: true}, ConsumedRequestID: request.RequestID, ConsumedExecutionID: write.ExecutionID})
+				if err != nil {
+					return err
+				}
+				if affected == 0 {
+					return workflow.ErrConflict
+				}
+			default:
+				return fmt.Errorf("unknown service job write kind %q", write.Kind)
+			}
+		}
 		if err := syncWorkflowExecutions(ctx, q, request); err != nil {
+			return err
+		}
+		if err := q.WakeExecutionsWithPendingInbox(ctx, dbgen.WakeExecutionsWithPendingInboxParams{ReadyStatus: string(workflow.WorkflowExecutionStatusReady), Now: pgtype.Timestamptz{Time: request.UpdatedAt, Valid: true}, WaitingStatus: string(workflow.WorkflowExecutionStatusWaiting), RequestID: request.RequestID}); err != nil {
 			return err
 		}
 		return appendEvents(ctx, q, events)
 	})
+}
+
+func (s *Store) StoreInboxMessage(ctx context.Context, message appruntime.InboxMessage) (appruntime.InboxMessage, bool, error) {
+	inserted := false
+	stored := message
+	err := s.withTx(ctx, func(q *dbgen.Queries) error {
+		if err := q.DeleteExpiredInboxMessages(ctx, pgtype.Timestamptz{Time: message.ReceivedAt, Valid: true}); err != nil {
+			return err
+		}
+		rows, err := q.StoreInboxMessage(ctx, dbgen.StoreInboxMessageParams{
+			WorkflowID: message.WorkflowID, MessageID: message.MessageID, RequestID: message.RequestID, BusinessKey: message.BusinessKey,
+			Topic: message.Topic, Payload: encode(message.Payload),
+			ReceivedAt: pgtype.Timestamptz{Time: message.ReceivedAt, Valid: true},
+			ExpiresAt:  pgtype.Timestamptz{Time: message.ExpiresAt, Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		inserted = rows == 1
+		if inserted {
+			return q.WakeInboxExecutions(ctx, dbgen.WakeInboxExecutionsParams{WorkflowID: message.WorkflowID, ReadyStatus: string(workflow.WorkflowExecutionStatusReady), Now: pgtype.Timestamptz{Time: message.ReceivedAt, Valid: true}, WaitingStatus: string(workflow.WorkflowExecutionStatusWaiting), Topic: pgtype.Text{String: message.Topic, Valid: true}, RequestID: message.RequestID, BusinessKey: message.BusinessKey})
+		}
+		row, err := q.GetInboxMessage(ctx, message.MessageID)
+		if err != nil {
+			return err
+		}
+		stored, err = decodeInboxMessage(row)
+		return err
+	})
+	return stored, inserted, err
+}
+
+func (s *Store) InboxMessage(ctx context.Context, messageID string) (appruntime.InboxMessage, error) {
+	row, err := s.queries.GetInboxMessage(ctx, messageID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return appruntime.InboxMessage{}, workflow.ErrNotFound
+	}
+	if err != nil {
+		return appruntime.InboxMessage{}, err
+	}
+	return decodeInboxMessage(row)
+}
+
+func (s *Store) PendingInboxMessage(ctx context.Context, workflowID, requestID, businessKey, topic string, now time.Time) (appruntime.InboxMessage, error) {
+	row, err := s.queries.FindPendingInboxMessage(ctx, dbgen.FindPendingInboxMessageParams{Now: pgtype.Timestamptz{Time: now, Valid: true}, Topic: topic, WorkflowID: workflowID, RequestID: requestID, BusinessKey: businessKey})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return appruntime.InboxMessage{}, workflow.ErrNotFound
+	}
+	if err != nil {
+		return appruntime.InboxMessage{}, err
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(row.Payload, &payload); err != nil {
+		return appruntime.InboxMessage{}, err
+	}
+	return appruntime.InboxMessage{WorkflowID: workflowID, MessageID: row.MessageID, RequestID: row.RequestID, BusinessKey: row.BusinessKey, Topic: row.Topic, Payload: payload, ReceivedAt: row.ReceivedAt.Time, ExpiresAt: row.ExpiresAt.Time}, nil
+}
+
+func decodeInboxMessage(row dbgen.MessageInbox) (appruntime.InboxMessage, error) {
+	var payload map[string]any
+	if err := json.Unmarshal(row.Payload, &payload); err != nil {
+		return appruntime.InboxMessage{}, err
+	}
+	message := appruntime.InboxMessage{WorkflowID: row.WorkflowID, MessageID: row.MessageID, RequestID: row.RequestID, BusinessKey: row.BusinessKey, Topic: row.Topic, Payload: payload, ReceivedAt: row.ReceivedAt.Time, ExpiresAt: row.ExpiresAt.Time, ConsumedRequestID: row.ConsumedRequestID, ConsumedExecutionID: row.ConsumedExecutionID}
+	if row.ConsumedAt.Valid {
+		message.ConsumedAt = &row.ConsumedAt.Time
+	}
+	return message, nil
 }
 
 func (s *Store) ClaimReadyExecutions(ctx context.Context, owner string, limit int, leaseExpiresAt time.Time, now time.Time) ([]workflow.WorkflowExecution, error) {
@@ -319,7 +436,17 @@ func (s *Store) ClaimReadyExecutions(ctx context.Context, owner string, limit in
 }
 
 func (s *Store) ReserveServiceCall(ctx context.Context, result workflow.ServiceCallResult) (workflow.ServiceCallResult, bool, error) {
-	row, err := s.queries.UpsertServiceCallResult(ctx, dbgen.UpsertServiceCallResultParams{
+	return upsertServiceCall(ctx, s.queries, result)
+}
+
+func upsertServiceCall(ctx context.Context, q *dbgen.Queries, result workflow.ServiceCallResult) (workflow.ServiceCallResult, bool, error) {
+	if result.AvailableAt.IsZero() {
+		result.AvailableAt = result.CreatedAt
+		if result.AvailableAt.IsZero() {
+			result.AvailableAt = result.UpdatedAt
+		}
+	}
+	row, err := q.UpsertServiceCallResult(ctx, dbgen.UpsertServiceCallResultParams{
 		IdempotencyKey: result.IdempotencyKey,
 		RequestID:      result.RequestID,
 		ExecutionID:    result.ExecutionID,
@@ -329,6 +456,8 @@ func (s *Store) ReserveServiceCall(ctx context.Context, result workflow.ServiceC
 		Status:         string(result.Status),
 		Response:       encode(result.Response),
 		Error:          pgtype.Text{String: result.Error, Valid: result.Error != ""},
+		ErrorCode:      pgtype.Text{String: result.ErrorCode, Valid: result.ErrorCode != ""},
+		AvailableAt:    pgtype.Timestamptz{Time: result.AvailableAt, Valid: true},
 		CreatedAt:      pgtype.Timestamptz{Time: result.CreatedAt, Valid: true},
 		UpdatedAt:      pgtype.Timestamptz{Time: result.UpdatedAt, Valid: true},
 	})
@@ -336,6 +465,17 @@ func (s *Store) ReserveServiceCall(ctx context.Context, result workflow.ServiceC
 		return workflow.ServiceCallResult{}, false, err
 	}
 	return decodeServiceCallResult(row), row.Inserted, nil
+}
+
+func (s *Store) ServiceCall(ctx context.Context, jobID string) (workflow.ServiceCallResult, error) {
+	row, err := s.queries.GetServiceJob(ctx, jobID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflow.ServiceCallResult{}, workflow.ErrNotFound
+	}
+	if err != nil {
+		return workflow.ServiceCallResult{}, err
+	}
+	return decodeDBServiceJob(row), nil
 }
 
 func (s *Store) CompleteServiceCall(ctx context.Context, result workflow.ServiceCallResult) error {
@@ -368,7 +508,7 @@ func (s *Store) ActivateServiceJobs(ctx context.Context, workerID string, topics
 	}
 	jobs := make([]workflow.ServiceCallResult, 0, len(rows))
 	for _, row := range rows {
-		jobs = append(jobs, decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt))
+		jobs = append(jobs, decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.ErrorCode, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt))
 	}
 	return jobs, nil
 }
@@ -390,14 +530,15 @@ func (s *Store) CompleteServiceJob(ctx context.Context, jobID, leaseToken string
 	if err != nil {
 		return workflow.ServiceCallResult{}, err
 	}
-	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt), nil
+	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.ErrorCode, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
-func (s *Store) FailServiceJob(ctx context.Context, jobID, leaseToken, failure string, now time.Time) (workflow.ServiceCallResult, error) {
+func (s *Store) FailServiceJob(ctx context.Context, jobID, leaseToken, failure, errorCode string, now time.Time) (workflow.ServiceCallResult, error) {
 	row, err := s.queries.FailServiceJob(ctx, dbgen.FailServiceJobParams{
 		IdempotencyKey: jobID,
 		LeaseToken:     pgtype.Text{String: leaseToken, Valid: leaseToken != ""},
 		Error:          pgtype.Text{String: failure, Valid: failure != ""},
+		ErrorCode:      pgtype.Text{String: errorCode, Valid: errorCode != ""},
 		Now:            pgtype.Timestamptz{Time: now, Valid: true},
 		FailedStatus:   string(workflow.ServiceCallStatusFailed),
 		LeasedStatus:   string(workflow.ServiceCallStatusLeased),
@@ -410,7 +551,7 @@ func (s *Store) FailServiceJob(ctx context.Context, jobID, leaseToken, failure s
 	if err != nil {
 		return workflow.ServiceCallResult{}, err
 	}
-	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt), nil
+	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.ErrorCode, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
 func (s *Store) terminalServiceJob(ctx context.Context, jobID, leaseToken string, status workflow.ServiceCallStatus) (workflow.ServiceCallResult, error) {
@@ -479,6 +620,22 @@ func (s *Store) ListEvents(ctx context.Context, requestID string, limit int) ([]
 		return nil, err
 	}
 	return decodeEvents(rows)
+}
+
+func (s *Store) ListEventsPage(ctx context.Context, requestID string, offset, limit int) ([]workflow.RequestEvent, int, error) {
+	if offset < 0 || limit <= 0 {
+		return nil, 0, fmt.Errorf("invalid event page")
+	}
+	total, err := s.queries.CountRequestEvents(ctx, requestID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.queries.ListRequestEventsPage(ctx, dbgen.ListRequestEventsPageParams{RequestID: requestID, OffsetRows: int32(offset), LimitRows: int32(limit)})
+	if err != nil {
+		return nil, 0, err
+	}
+	items, err := decodeEvents(rows)
+	return items, int(total), err
 }
 
 func (s *Store) ListRecentEvents(ctx context.Context, limit int) ([]workflow.RequestEvent, error) {
@@ -552,6 +709,47 @@ func (s *Store) WorkflowSnapshot(ctx context.Context, snapshotID string) (workfl
 	return s.getSnapshot(ctx, snapshotID)
 }
 
+func (s *Store) ListWorkflowSnapshots(ctx context.Context, workflowID string) ([]workflow.WorkflowSnapshot, error) {
+	rows, err := s.queries.ListWorkflowSnapshots(ctx, workflowID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]workflow.WorkflowSnapshot, 0, len(rows))
+	for _, row := range rows {
+		item, err := decodeSnapshot(row)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func (s *Store) WorkflowOverview(ctx context.Context, workflowID, snapshotID string) (workflow.WorkflowOverview, error) {
+	counts, err := s.queries.WorkflowOverviewCounts(ctx, dbgen.WorkflowOverviewCountsParams{ActiveStatus: string(workflow.RequestStatusActive), IncidentStatus: string(workflow.RequestStatusIncidentRestartable), HistoryStatuses: requestTerminalStatuses(), WorkflowID: workflowID, SnapshotID: snapshotID})
+	if err != nil {
+		return workflow.WorkflowOverview{}, err
+	}
+	result := workflow.WorkflowOverview{Counts: workflow.WorkflowOverviewCounts{Active: int(counts.Active), Incidents: int(counts.Incidents), History: int(counts.History)}, Activity: []workflow.WorkflowActivityCount{}, Snapshots: []workflow.WorkflowSnapshotCount{}}
+	snapshots, err := s.queries.WorkflowSnapshotRequestCounts(ctx, workflowID)
+	if err != nil {
+		return workflow.WorkflowOverview{}, err
+	}
+	for _, row := range snapshots {
+		result.Snapshots = append(result.Snapshots, workflow.WorkflowSnapshotCount{SnapshotID: row.SnapshotID, Count: int(row.Count)})
+	}
+	if snapshotID != "" {
+		rows, err := s.queries.WorkflowExecutionActivity(ctx, dbgen.WorkflowExecutionActivityParams{ActiveStatuses: []string{string(workflow.WorkflowExecutionStatusReady), string(workflow.WorkflowExecutionStatusLeased)}, WaitingStatus: string(workflow.WorkflowExecutionStatusWaiting), IncidentStatus: string(workflow.WorkflowExecutionStatusIncident), SnapshotID: snapshotID})
+		if err != nil {
+			return workflow.WorkflowOverview{}, err
+		}
+		for _, row := range rows {
+			result.Activity = append(result.Activity, workflow.WorkflowActivityCount{BlockID: row.BlockID, Active: int(row.Active), Waiting: int(row.Waiting), Incidents: int(row.Incidents)})
+		}
+	}
+	return result, nil
+}
+
 func (s *Store) WorkflowSnapshotByCommitHash(ctx context.Context, commitHash string) (workflow.WorkflowSnapshot, error) {
 	row, err := s.queries.GetWorkflowSnapshotByCommitHash(ctx, commitHash)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -563,8 +761,8 @@ func (s *Store) WorkflowSnapshotByCommitHash(ctx context.Context, commitHash str
 	return decodeSnapshot(row)
 }
 
-func (s *Store) LatestSnapshotRevision(ctx context.Context, sourceGraphHash string) (int, error) {
-	revision, err := s.queries.LatestSnapshotRevision(ctx, sourceGraphHash)
+func (s *Store) LatestWorkflowSnapshotRevision(ctx context.Context, workflowID string) (int, error) {
+	revision, err := s.queries.LatestWorkflowSnapshotRevision(ctx, workflowID)
 	return int(revision), err
 }
 
@@ -965,17 +1163,19 @@ func decodeServiceCallResult(row dbgen.UpsertServiceCallResultRow) workflow.Serv
 		Status:         workflow.ServiceCallStatus(row.Status),
 		Response:       response,
 		Error:          row.Error.String,
+		ErrorCode:      row.ErrorCode.String,
+		AvailableAt:    row.AvailableAt.Time,
 		CreatedAt:      row.CreatedAt.Time,
 		UpdatedAt:      row.UpdatedAt.Time,
 	}
 }
 
 func decodeDBServiceJob(row dbgen.ServiceCallResult) workflow.ServiceCallResult {
-	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt)
+	return decodeServiceJob(row.IdempotencyKey, row.RequestID, row.ExecutionID, row.BlockID, row.Topic, row.Input, row.Status, row.Response, row.Error, row.ErrorCode, row.WorkerID, row.LeaseToken, row.LeaseExpiresAt, row.Attempt, row.AvailableAt, row.CreatedAt, row.UpdatedAt)
 }
 
-func decodeServiceJob(jobID, requestID, executionID, blockID, topic string, input []byte, status string, response []byte, failure, workerID, leaseToken pgtype.Text, leaseExpiresAt pgtype.Timestamptz, attempt int32, availableAt, createdAt, updatedAt pgtype.Timestamptz) workflow.ServiceCallResult {
-	job := workflow.ServiceCallResult{IdempotencyKey: jobID, RequestID: requestID, ExecutionID: executionID, BlockID: blockID, Topic: topic, Status: workflow.ServiceCallStatus(status), Error: failure.String, WorkerID: workerID.String, LeaseToken: leaseToken.String, LeaseExpiresAt: timestamptzPtr(leaseExpiresAt), Attempt: int(attempt), AvailableAt: availableAt.Time, CreatedAt: createdAt.Time, UpdatedAt: updatedAt.Time}
+func decodeServiceJob(jobID, requestID, executionID, blockID, topic string, input []byte, status string, response []byte, failure, errorCode, workerID, leaseToken pgtype.Text, leaseExpiresAt pgtype.Timestamptz, attempt int32, availableAt, createdAt, updatedAt pgtype.Timestamptz) workflow.ServiceCallResult {
+	job := workflow.ServiceCallResult{IdempotencyKey: jobID, RequestID: requestID, ExecutionID: executionID, BlockID: blockID, Topic: topic, Status: workflow.ServiceCallStatus(status), Error: failure.String, ErrorCode: errorCode.String, WorkerID: workerID.String, LeaseToken: leaseToken.String, LeaseExpiresAt: timestamptzPtr(leaseExpiresAt), Attempt: int(attempt), AvailableAt: availableAt.Time, CreatedAt: createdAt.Time, UpdatedAt: updatedAt.Time}
 	_ = json.Unmarshal(input, &job.Input)
 	_ = json.Unmarshal(response, &job.Response)
 	return job
