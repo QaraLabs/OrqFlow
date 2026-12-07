@@ -1,5 +1,11 @@
 # OrqFlow
 
+> [!IMPORTANT]
+> **This project is archived and no longer developed.**
+> OrqFlow was built to test a hypothesis. The idea has been abandoned, and the
+> repository is kept public and read-only for reference. No further development,
+> releases, issue triage or pull request reviews will happen.
+
 OrqFlow is a Go workflow runtime with explicit, versioned execution graphs,
 Postgres durability, generated worker bindings and an operator console. Import
 Camunda BPMN into `.orq.json`, or author typed contracts in `.orq`. Nested
